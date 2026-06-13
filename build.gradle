@@ -1,0 +1,55 @@
+plugins {
+    id 'org.springframework.boot' version '3.5.3'
+    id 'io.spring.dependency-management' version '1.1.7'
+    id 'java'
+    id 'jacoco'
+    id 'pmd'
+    id 'com.diffplug.spotless' version '8.6.0'
+}
+
+spotless {
+    java {
+        removeUnusedImports()
+        googleJavaFormat()
+    }
+}
+tasks.named('compileJava') { dependsOn 'spotlessApply' }
+
+pmd {
+    toolVersion   = '7.3.0'
+    consoleOutput = true
+    ruleSets      = []
+    ruleSetFiles  = files('pmd-ruleset.xml')
+}
+tasks.named('pmdTest') { enabled = false }
+tasks.named('pmdMain') { mustRunAfter test }
+
+group   = 'com.lantz'
+version = '0.0.1-SNAPSHOT'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+}
+
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+
+dependencyManagement {
+    imports {
+        mavenBom "dev.langchain4j:langchain4j-bom:1.0.0-beta1"
+    }
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'dev.langchain4j:langchain4j-ollama'
+    implementation 'com.lantz:mcpserver:1.6.0'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+test {
+    useJUnitPlatform()
+}
