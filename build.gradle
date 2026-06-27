@@ -38,7 +38,17 @@ repositories {
 
 dependencyManagement {
     imports {
-        mavenBom "dev.langchain4j:langchain4j-bom:1.0.0-beta1"
+        mavenBom "dev.langchain4j:langchain4j-bom:1.0.0"
+    }
+}
+
+// Prevent transitive dependencies from downgrading logback-classic below the version
+// required by Spring Boot 3.5.x — a mismatch with logback-core causes AbstractMethodError.
+configurations.all {
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == 'ch.qos.logback') {
+            details.useVersion '1.5.18'
+        }
     }
 }
 

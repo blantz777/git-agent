@@ -13,6 +13,8 @@ public class GitAgentProperties {
   private String workspace;
   private String sshKey;
   private Map<String, String> repos = new HashMap<>();
+  private String commitName = "git-agent";
+  private String commitEmail = "git-agent@local";
 
   public String getWorkspace() {
     return workspace;
@@ -36,5 +38,21 @@ public class GitAgentProperties {
 
   public void setRepos(Map<String, String> repos) {
     this.repos = repos;
+  }
+
+  public String getCommitName() {
+    return commitName;
+  }
+
+  public void setCommitName(String commitName) {
+    this.commitName = commitName;
+  }
+
+  public String getCommitEmail() {
+    return commitEmail;
+  }
+
+  public void setCommitEmail(String commitEmail) {
+    this.commitEmail = commitEmail;
   }
 }

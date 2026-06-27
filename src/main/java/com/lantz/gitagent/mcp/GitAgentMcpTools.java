@@ -2,6 +2,11 @@ package com.lantz.gitagent.mcp;
 
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.lantz.gitagent.tools.AddUnitTestsTool;
+import com.lantz.gitagent.tools.DeepCodeReviewTool;
+import com.lantz.gitagent.tools.DocumentFileTool;
+import com.lantz.gitagent.tools.FixIssueTool;
+import com.lantz.gitagent.tools.GenerateWithPlanTool;
 import com.lantz.gitagent.tools.ReviewFileTool;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.mcpserver.pojo.ToolDefinition;
@@ -18,11 +23,34 @@ import org.springframework.stereotype.Component;
 public class GitAgentMcpTools implements McpToolProvider {
 
   private final ReviewFileTool reviewFileTool;
+  private final DocumentFileTool documentFileTool;
+  private final AddUnitTestsTool addUnitTestsTool;
+  private final FixIssueTool fixIssueTool;
+  private final DeepCodeReviewTool deepCodeReviewTool;
+  private final GenerateWithPlanTool generateWithPlanTool;
   private final List<ToolDefinition> tools;
 
-  public GitAgentMcpTools(ReviewFileTool reviewFileTool) {
+  public GitAgentMcpTools(
+      ReviewFileTool reviewFileTool,
+      DocumentFileTool documentFileTool,
+      AddUnitTestsTool addUnitTestsTool,
+      FixIssueTool fixIssueTool,
+      DeepCodeReviewTool deepCodeReviewTool,
+      GenerateWithPlanTool generateWithPlanTool) {
     this.reviewFileTool = reviewFileTool;
-    this.tools = List.of(buildReviewFileTool());
+    this.documentFileTool = documentFileTool;
+    this.addUnitTestsTool = addUnitTestsTool;
+    this.fixIssueTool = fixIssueTool;
+    this.deepCodeReviewTool = deepCodeReviewTool;
+    this.generateWithPlanTool = generateWithPlanTool;
+    this.tools =
+        List.of(
+            buildReviewFileTool(),
+            buildDocumentFileTool(),
+            buildAddUnitTestsTool(),
+            buildFixIssueTool(),
+            buildDeepCodeReviewTool(),
+            buildGenerateWithPlanTool());
   }
 
   @Override
@@ -38,6 +66,71 @@ public class GitAgentMcpTools implements McpToolProvider {
   @Override
   public String mcpServerVersion() {
     return "0.0.1";
+  }
+
+  private ToolDefinition buildAddUnitTestsTool() {
+    return ToolDefinition.of(
+        "add_unit_tests",
+        "Generates a complete JUnit 5 + Mockito test class for each Java source file identified "
+            + "by the ref (single file, directory, or whole repo). Skips files that already have a "
+            + "corresponding test class. Commits all new test files to a proposal branch — the "
+            + "source branch is never modified. "
+            + "Use this when the user asks to add tests, generate unit tests, or write tests for a class.",
+        List.of(
+            new ToolParameter(
+                "ref",
+                "Git reference in the form repo:branch:path. "
+                    + "Path may be a .java file, a directory, or omitted for the whole repo. "
+                    + "src/test/ is always excluded. "
+                    + "Examples: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java  "
+                    + "or Ai-router:main:src/main/java/com/lantz/airouter/service")),
+        prompt -> {
+          String lower = prompt.toLowerCase();
+          return lower.contains("add_unit_tests")
+              || lower.contains("add unit tests")
+              || lower.contains("generate unit tests")
+              || lower.contains("write tests")
+              || lower.contains("write unit tests");
+        },
+        (args, memoryKey) -> {
+          String ref = args.path("ref").asText();
+          String result = addUnitTestsTool.addUnitTests(ref);
+          JsonNodeFactory f = JsonNodeFactory.instance;
+          ArrayNode content = f.arrayNode();
+          content.add(f.objectNode().put("type", "text").put("text", result));
+          return content;
+        });
+  }
+
+  private ToolDefinition buildDocumentFileTool() {
+    return ToolDefinition.of(
+        "document_file",
+        "Adds or updates Javadoc for all public classes, methods, and fields in a Java source file "
+            + "or every .java file under a directory (recursive, excluding src/test/). "
+            + "Commits the changes to a proposal branch — the source branch is never modified. "
+            + "Use this when the user asks to add documentation, add Javadoc, or document a file or directory.",
+        List.of(
+            new ToolParameter(
+                "ref",
+                "Git reference in the form repo:branch:path. "
+                    + "Path may be a .java file, a directory, or omitted for the whole repo. "
+                    + "Examples: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java  "
+                    + "or Ai-router:main:src/main/java/com/lantz/airouter/service")),
+        prompt -> {
+          String lower = prompt.toLowerCase();
+          return lower.contains("document_file")
+              || lower.contains("add javadoc")
+              || lower.contains("add documentation")
+              || (lower.contains("document") && lower.contains(":"));
+        },
+        (args, memoryKey) -> {
+          String ref = args.path("ref").asText();
+          String result = documentFileTool.documentFile(ref);
+          JsonNodeFactory f = JsonNodeFactory.instance;
+          ArrayNode content = f.arrayNode();
+          content.add(f.objectNode().put("type", "text").put("text", result));
+          return content;
+        });
   }
 
   private ToolDefinition buildReviewFileTool() {
@@ -62,6 +155,104 @@ public class GitAgentMcpTools implements McpToolProvider {
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
           String result = reviewFileTool.reviewFile(ref);
+          JsonNodeFactory f = JsonNodeFactory.instance;
+          ArrayNode content = f.arrayNode();
+          content.add(f.objectNode().put("type", "text").put("text", result));
+          return content;
+        });
+  }
+
+  private ToolDefinition buildFixIssueTool() {
+    return ToolDefinition.of(
+        "fix_issue",
+        "Applies a described fix to a single source file, commits the result to a proposal branch, "
+            + "and pushes it to origin — the source branch is never modified. "
+            + "Use this when the user describes a bug or problem in a specific file and wants it fixed.",
+        List.of(
+            new ToolParameter(
+                "ref",
+                "Git reference in the form repo:branch:filepath. "
+                    + "Example: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java"),
+            new ToolParameter("description", "Plain-English description of the issue to fix.")),
+        prompt -> {
+          String lower = prompt.toLowerCase();
+          return lower.contains("fix_issue")
+              || lower.contains("fix the issue")
+              || lower.contains("fix this bug")
+              || lower.contains("fix the bug");
+        },
+        (args, memoryKey) -> {
+          String ref = args.path("ref").asText();
+          String description = args.path("description").asText();
+          String result = fixIssueTool.fixIssue(ref, description);
+          JsonNodeFactory f = JsonNodeFactory.instance;
+          ArrayNode content = f.arrayNode();
+          content.add(f.objectNode().put("type", "text").put("text", result));
+          return content;
+        });
+  }
+
+  private ToolDefinition buildDeepCodeReviewTool() {
+    return ToolDefinition.of(
+        "deep_code_review",
+        "Runs a full Coder + dual-Critic review on every .java source file identified by the ref "
+            + "(single file, directory, or whole repo — excluding src/test/). "
+            + "Returns an aggregated markdown report. Read-only — no changes are committed. "
+            + "Use this when the user asks to review a package, directory, or the whole project.",
+        List.of(
+            new ToolParameter(
+                "ref",
+                "Git reference in the form repo:branch:path. "
+                    + "Path may be a .java file, a directory, or omitted for the whole repo. "
+                    + "Examples: Ai-router:main:src/main/java/com/lantz/airouter/service  "
+                    + "or Ai-router:main")),
+        prompt -> {
+          String lower = prompt.toLowerCase();
+          return lower.contains("deep_code_review")
+              || lower.contains("review the project")
+              || lower.contains("review the package")
+              || lower.contains("review all")
+              || (lower.contains("review") && lower.contains("directory"));
+        },
+        (args, memoryKey) -> {
+          String ref = args.path("ref").asText();
+          String result = deepCodeReviewTool.deepCodeReview(ref);
+          JsonNodeFactory f = JsonNodeFactory.instance;
+          ArrayNode content = f.arrayNode();
+          content.add(f.objectNode().put("type", "text").put("text", result));
+          return content;
+        });
+  }
+
+  private ToolDefinition buildGenerateWithPlanTool() {
+    return ToolDefinition.of(
+        "generate_with_plan",
+        "Multi-stage code generation pipeline: (1) Planner produces a numbered implementation "
+            + "plan; (2) a plan sanity check verifies coverage of the original requirement, with "
+            + "one revision pass if gaps are found; (3) Coder implements the final plan and both "
+            + "Critics review the diff in parallel; (4) an Acceptance Agent classifies findings as "
+            + "BLOCKER or SUGGESTION and issues an ACCEPT or REWORK verdict — on REWORK, "
+            + "synthesised feedback goes back to the Coder (up to 3 total attempts). Results are "
+            + "committed to a proposal branch — the source branch is never modified. "
+            + "Use this when the user wants to implement a new feature or class from a description.",
+        List.of(
+            new ToolParameter(
+                "ref",
+                "Git reference in the form repo:branch:filepath — the target file to create or replace. "
+                    + "Example: Ai-router:main:src/main/java/com/lantz/airouter/service/NewService.java"),
+            new ToolParameter("description", "Plain-English description of what to implement.")),
+        prompt -> {
+          String lower = prompt.toLowerCase();
+          return lower.contains("generate_with_plan")
+              || lower.contains("generate with a plan")
+              || lower.contains("implement with a plan")
+              || lower.contains("implement this feature")
+              || lower.contains("create with a plan");
+        },
+        (args, memoryKey) -> {
+          String ref = args.path("ref").asText();
+          String description = args.path("description").asText();
+          String result = generateWithPlanTool.generateWithPlan(ref, description);
           JsonNodeFactory f = JsonNodeFactory.instance;
           ArrayNode content = f.arrayNode();
           content.add(f.objectNode().put("type", "text").put("text", result));

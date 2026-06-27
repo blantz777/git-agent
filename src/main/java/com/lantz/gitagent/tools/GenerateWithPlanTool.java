@@ -296,7 +296,7 @@ public class GenerateWithPlanTool {
       Thread.currentThread().interrupt();
       throw new RuntimeException("Critic review interrupted", e);
     } catch (ExecutionException e) {
-      throw new RuntimeException("Critic review failed", e.getCause());
+      throw new RuntimeException("Critic review failed", e);
     }
   }
 

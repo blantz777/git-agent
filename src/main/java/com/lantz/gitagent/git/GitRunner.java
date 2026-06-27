@@ -49,8 +49,12 @@ public class GitRunner {
     log.debug("GitRunner: dir={} cmd={}", workDir, cmd);
 
     ProcessBuilder pb = new ProcessBuilder(cmd).directory(workDir);
-    pb.environment()
-        .put("GIT_SSH_COMMAND", "ssh -i " + props.getSshKey() + " -o StrictHostKeyChecking=no");
+    var env = pb.environment();
+    env.put("GIT_SSH_COMMAND", "ssh -i " + props.getSshKey() + " -o StrictHostKeyChecking=no");
+    env.put("GIT_AUTHOR_NAME", props.getCommitName());
+    env.put("GIT_AUTHOR_EMAIL", props.getCommitEmail());
+    env.put("GIT_COMMITTER_NAME", props.getCommitName());
+    env.put("GIT_COMMITTER_EMAIL", props.getCommitEmail());
 
     try {
       Process process = pb.start();

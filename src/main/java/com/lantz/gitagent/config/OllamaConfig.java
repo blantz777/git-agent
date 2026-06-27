@@ -9,8 +9,22 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OllamaConfig {
 
+  /** Base URL for Planner, Coder, Sanity-Check, and Acceptance models (co-located on M2 Ultra). */
   @Value("${ollama.base-url}")
   private String baseUrl;
+
+  /**
+   * Base URL for Critic models — defaults to {@code ollama.base-url} when not set, so a single node
+   * deployment works without extra configuration. Set to the M2 Max address in production.
+   */
+  @Value("${ollama.critic-base-url:}")
+  private String criticBaseUrl;
+
+  @Value("${ollama.planner-model}")
+  private String plannerModel;
+
+  @Value("${ollama.planner-num-ctx}")
+  private int plannerNumCtx;
 
   @Value("${ollama.coder-model}")
   private String coderModel;
@@ -28,6 +42,16 @@ public class OllamaConfig {
   private Duration timeout;
 
   @Bean
+  public OllamaChatModel plannerChatModel() {
+    return OllamaChatModel.builder()
+        .baseUrl(baseUrl)
+        .modelName(plannerModel)
+        .numCtx(plannerNumCtx)
+        .timeout(timeout)
+        .build();
+  }
+
+  @Bean
   public OllamaChatModel coderChatModel() {
     return OllamaChatModel.builder()
         .baseUrl(baseUrl)
@@ -40,7 +64,7 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel critic1ChatModel() {
     return OllamaChatModel.builder()
-        .baseUrl(baseUrl)
+        .baseUrl(effectiveCriticBaseUrl())
         .modelName(criticModel)
         .numCtx(criticNumCtx)
         .timeout(timeout)
@@ -50,10 +74,14 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel critic2ChatModel() {
     return OllamaChatModel.builder()
-        .baseUrl(baseUrl)
+        .baseUrl(effectiveCriticBaseUrl())
         .modelName(criticModel)
         .numCtx(criticNumCtx)
         .timeout(timeout)
         .build();
+  }
+
+  private String effectiveCriticBaseUrl() {
+    return (criticBaseUrl == null || criticBaseUrl.isBlank()) ? baseUrl : criticBaseUrl;
   }
 }
