@@ -3,6 +3,7 @@ package com.lantz.gitagent.mcp;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
+import com.lantz.gitagent.tools.CreateAppTool;
 import com.lantz.gitagent.tools.DeepCodeReviewTool;
 import com.lantz.gitagent.tools.DocumentFileTool;
 import com.lantz.gitagent.tools.FixIssueTool;
@@ -28,6 +29,7 @@ public class GitAgentMcpTools implements McpToolProvider {
   private final FixIssueTool fixIssueTool;
   private final DeepCodeReviewTool deepCodeReviewTool;
   private final GenerateWithPlanTool generateWithPlanTool;
+  private final CreateAppTool createAppTool;
   private final List<ToolDefinition> tools;
 
   public GitAgentMcpTools(
@@ -36,13 +38,15 @@ public class GitAgentMcpTools implements McpToolProvider {
       AddUnitTestsTool addUnitTestsTool,
       FixIssueTool fixIssueTool,
       DeepCodeReviewTool deepCodeReviewTool,
-      GenerateWithPlanTool generateWithPlanTool) {
+      GenerateWithPlanTool generateWithPlanTool,
+      CreateAppTool createAppTool) {
     this.reviewFileTool = reviewFileTool;
     this.documentFileTool = documentFileTool;
     this.addUnitTestsTool = addUnitTestsTool;
     this.fixIssueTool = fixIssueTool;
     this.deepCodeReviewTool = deepCodeReviewTool;
     this.generateWithPlanTool = generateWithPlanTool;
+    this.createAppTool = createAppTool;
     this.tools =
         List.of(
             buildReviewFileTool(),
@@ -50,7 +54,8 @@ public class GitAgentMcpTools implements McpToolProvider {
             buildAddUnitTestsTool(),
             buildFixIssueTool(),
             buildDeepCodeReviewTool(),
-            buildGenerateWithPlanTool());
+            buildGenerateWithPlanTool(),
+            buildCreateAppTool());
   }
 
   @Override
@@ -217,6 +222,52 @@ public class GitAgentMcpTools implements McpToolProvider {
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
           String result = deepCodeReviewTool.deepCodeReview(ref);
+          JsonNodeFactory f = JsonNodeFactory.instance;
+          ArrayNode content = f.arrayNode();
+          content.add(f.objectNode().put("type", "text").put("text", result));
+          return content;
+        });
+  }
+
+  private ToolDefinition buildCreateAppTool() {
+    return ToolDefinition.of(
+        "create_app",
+        "Scaffolds a new application from a plain-English description and commits it to a local "
+            + "git repository under {workspace}/new/. Supports three component types — "
+            + "react (Vite + TypeScript), react-native (Expo + TypeScript), and backend "
+            + "(Spring Boot 3 / Java 21 / Gradle) — or any combination. "
+            + "For combinations, each component gets its own repo suffixed with -web, -mobile, or -api. "
+            + "Returns local paths and push instructions for each created repo. "
+            + "Use this when the user wants to create, scaffold, or bootstrap a new application.",
+        List.of(
+            new ToolParameter(
+                "description", "Plain-English description of what the application should do."),
+            new ToolParameter(
+                "baseName",
+                "Base git repository name (e.g. 'todo-app'). "
+                    + "Used as-is for a single type; suffixed (-web, -mobile, -api) for combinations."),
+            new ToolParameter(
+                "type",
+                "One or more component types separated by + or comma: "
+                    + "react, react-native (or mobile), backend (or api). "
+                    + "Examples: 'react', 'backend', 'react+backend', 'react+react-native+backend'.")),
+        prompt -> {
+          String lower = prompt.toLowerCase();
+          return lower.contains("create_app")
+              || lower.contains("create a new app")
+              || lower.contains("scaffold")
+              || lower.contains("bootstrap")
+              || lower.contains("new react app")
+              || lower.contains("new react native app")
+              || lower.contains("new backend")
+              || lower.contains("new spring boot")
+              || lower.contains("new application");
+        },
+        (args, memoryKey) -> {
+          String description = args.path("description").asText();
+          String baseName = args.path("baseName").asText();
+          String type = args.path("type").asText();
+          String result = createAppTool.createApp(description, baseName, type);
           JsonNodeFactory f = JsonNodeFactory.instance;
           ArrayNode content = f.arrayNode();
           content.add(f.objectNode().put("type", "text").put("text", result));

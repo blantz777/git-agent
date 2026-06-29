@@ -1,10 +1,11 @@
 # git-agent — Autonomous AI Coding Agent
 
-Spring Boot 3.5.3 service (port **8082**) that exposes six AI-powered tools over the MCP protocol
-(HTTP JSON-RPC 2.0). Each tool accepts a `repo:branch:path` ref, checks out an ephemeral git
-worktree, runs one or more LLM pipelines, and returns a markdown result. Write-back tools commit
-to a `git-agent/<tool>/<source-branch>/<timestamp>` proposal branch and push to origin — the
-source branch is never modified.
+Spring Boot 3.5.3 service (port **8082**) that exposes seven AI-powered tools over the MCP protocol
+(HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, check out an ephemeral git
+worktree, run one or more LLM pipelines, and return a markdown result. Write-back tools commit to
+a `git-agent/<tool>/<source-branch>/<timestamp>` proposal branch and push to origin — the source
+branch is never modified. `create_app` works differently: it scaffolds a new repo from scratch in
+`{workspace}/new/` rather than operating on an existing one.
 
 ## Build & run
 
@@ -45,7 +46,7 @@ src/main/java/com/lantz/gitagent/
 │                                  then fetches; createProposalBranch(); checkoutWorkingTree()
 │                                  (git worktree add); removeWorkingTree() with fallback delete
 ├── mcp/
-│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all six tools;
+│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all seven tools;
 │                                  mcpServerName() = "git-agent"
 ├── tools/
 │   ├── ReviewFileTool.java        Read-only: Coder rewrites → git diff → Critic1 + Critic2 parallel
@@ -57,9 +58,14 @@ src/main/java/com/lantz/gitagent/
 │   │                              derives test path by replacing src/main/ → src/test/
 │   ├── FixIssueTool.java          Write-back: Coder applies minimal fix; skips if diff is blank;
 │                                  single-file only
-│   └── GenerateWithPlanTool.java  Write-back: Plan → Sanity-check → Code+Critics+Acceptance loop
-│                                  (max 3 coder attempts); AcceptanceResult record; isApproved()
-│                                  and parseAcceptanceResponse() package-private for unit tests
+│   ├── GenerateWithPlanTool.java  Write-back: Plan → Sanity-check → Code+Critics+Acceptance loop
+│   │                              (max 3 coder attempts); AcceptanceResult record; isApproved()
+│   │                              and parseAcceptanceResponse() package-private for unit tests
+│   └── CreateAppTool.java         Scaffold: Plan → Generate all files → Write → git init + commit;
+│                                  no GitWorkspace (new repo, not an existing one); files written to
+│                                  {workspace}/new/{repoName}/; AppType enum (REACT, REACT_NATIVE,
+│                                  BACKEND) with suffix/label; parseTypes() and parseFiles()
+│                                  package-private for unit tests; supports type combinations
 └── util/
     └── FileWalker.java            Resolves repo:branch:path to sorted List<File>; always excludes
                                    src/test/ at any depth; repoRelativePath() uses forward slashes
@@ -75,6 +81,18 @@ src/main/java/com/lantz/gitagent/
 | `add_unit_tests` | `AddUnitTestsTool` | Write-back | Coder (test gen) → commit + push |
 | `fix_issue` | `FixIssueTool` | Write-back | Coder (minimal fix) → commit + push |
 | `generate_with_plan` | `GenerateWithPlanTool` | Write-back | Plan → Sanity → Coder → Critics → Acceptance (loop) |
+| `create_app` | `CreateAppTool` | Scaffold | Plan (file tree) → Coder (all files) → write → git init + commit |
+
+### create_app type → tech stack
+
+| `type` value | Stack scaffolded | Repo suffix (multi-type) |
+|---|---|---|
+| `react` (alias: none) | Vite 5 + React 18 + TypeScript + CSS modules | `-web` |
+| `react-native` (aliases: `reactnative`, `mobile`) | Expo SDK + TypeScript + Expo Router | `-mobile` |
+| `backend` (aliases: `api`, `server`, `spring`) | Spring Boot 3 + Java 21 + Gradle (Kotlin DSL) | `-api` |
+
+Multiple types are separated by `+` or `,` (e.g. `react+backend`). Each gets its own repo.
+Output is written to `{workspace}/new/{repoName}/` as a committed git repo ready to push.
 
 ## Configuration reference
 
@@ -140,8 +158,9 @@ model in parallel using separate bean instances (`critic1ChatModel`, `critic2Cha
 - **Spotless** (google-java-format) — `compileJava` depends on `spotlessApply`; sources are
   auto-formatted on every build.
 - **PMD 7.3.0** (`pmd-ruleset.xml`) — `pmdMain` runs after `test`; `pmdTest` is disabled.
-- **JUnit 5 tests** — two test classes: `GitAgentApplicationTest` (Spring context smoke) and
-  `GenerateWithPlanToolTest` (pure unit tests for `isApproved()` and `parseAcceptanceResponse()`).
+- **JUnit 5 tests** — three test classes: `GitAgentApplicationTest` (Spring context smoke),
+  `GenerateWithPlanToolTest` (pure unit tests for `isApproved()` and `parseAcceptanceResponse()`),
+  and `CreateAppToolTest` (unit tests for `parseTypes()` and `parseFiles()`).
 
 ## Git workspace layout
 
@@ -149,6 +168,7 @@ model in parallel using separate bean instances (`critic1ChatModel`, `critic2Cha
 {git-agent.workspace}/
   repos/{repo}.git/       bare clone cache; git fetch on every bareRepo() call
   work/{repo}/{label}/    ephemeral worktree; label = "tool-name/yyyyMMdd-HHmmss"
+  new/{repoName}/         scaffolded new repos created by create_app; persisted permanently
 ```
 
 Worktrees are created in a `finally` block and always cleaned up via `git worktree remove --force`
@@ -225,13 +245,20 @@ can review and propose changes to the router codebase directly.
 ## Adding a new tool
 
 1. Create `src/main/java/com/lantz/gitagent/tools/MyTool.java` — `@Component`, inject the
-   `OllamaChatModel` beans you need via `@Qualifier`, inject `GitWorkspace` and `GitRunner`.
+   `OllamaChatModel` beans you need via `@Qualifier`, plus `GitWorkspace` and `GitRunner` for
+   tools that operate on existing repos (scaffold tools like `CreateAppTool` only need
+   `GitRunner` and `GitAgentProperties`).
 2. Register it in `GitAgentMcpTools` — add a field, constructor parameter, and a
    `buildMyTool()` private method that returns a `ToolDefinition.of(name, description, params,
    matchPredicate, handler)`. Add the result to the `List.of(...)` in the constructor.
-3. For read-only tools: call `workspace.bareRepo()`, `workspace.checkoutWorkingTree()`, run your
+3. For **read-only** tools: call `workspace.bareRepo()`, `workspace.checkoutWorkingTree()`, run your
    pipeline in `try { … } finally { workspace.removeWorkingTree(…) }`.
-4. For write-back tools: also call `workspace.createProposalBranch()` before `checkoutWorkingTree()`,
+4. For **write-back** tools: also call `workspace.createProposalBranch()` before `checkoutWorkingTree()`,
    then `workspace.pushProposalBranch()` after committing. Proposal branch name convention:
    `git-agent/<tool-slug>/<source-branch>/<yyyyMMdd-HHmmss>`.
-5. Add unit tests in `src/test/java/com/lantz/gitagent/tools/MyToolTest.java`.
+5. For **scaffold** tools (new repo): create the directory under `{workspace}/new/`, write files,
+   then call `git.run(dir, "init", "-b", "main")`, `git.run(dir, "add", ".")`,
+   `git.run(dir, "commit", "-m", "…")`. No `GitWorkspace` needed.
+6. Add unit tests in `src/test/java/com/lantz/gitagent/tools/MyToolTest.java`. Extract any
+   parsing/classification logic into package-private static methods so tests don't require
+   mocking the full LLM stack.

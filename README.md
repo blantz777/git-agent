@@ -1,15 +1,17 @@
 # git-agent
 
-An autonomous AI coding agent that exposes six AI-powered tools over the MCP protocol. It checks out
-code from configured git repositories, runs it through an LLM pipeline (plan, code, review, accept),
-and either returns a read-only report or commits and pushes a proposal branch for human review.
+An autonomous AI coding agent that exposes seven AI-powered tools over the MCP protocol. It checks
+out code from configured git repositories, runs it through an LLM pipeline (plan, code, review,
+accept), and either returns a read-only report, commits and pushes a proposal branch for human
+review, or scaffolds a brand-new application from scratch.
 
 ## What it does
 
-git-agent is a Spring Boot service (port 8082) that acts as an MCP server. Each tool accepts a git
-reference in the form `repo:branch:path`, checks out an ephemeral working tree, runs one or more
-LLM models, and returns a markdown result. Write-back tools push a `git-agent/…` proposal branch
-to origin — the source branch is never modified directly.
+git-agent is a Spring Boot service (port 8082) that acts as an MCP server. Most tools accept a git
+reference in the form `repo:branch:path`, check out an ephemeral working tree, run one or more LLM
+models, and return a markdown result. Write-back tools push a `git-agent/…` proposal branch to
+origin — the source branch is never modified directly. `create_app` works differently: it builds a
+new repo from scratch in `{workspace}/new/` rather than operating on an existing one.
 
 ### Tools
 
@@ -21,6 +23,7 @@ to origin — the source branch is never modified directly.
 | `add_unit_tests` | Write-back | Generates a JUnit 5 + Mockito test class for each source file that lacks one |
 | `fix_issue` | Write-back | Applies a described fix to a single file |
 | `generate_with_plan` | Write-back | Full Plan → Sanity-check → Code → Review → Accept loop (up to 3 coder attempts) |
+| `create_app` | Scaffold | Generates a new React, React Native, or Spring Boot app (or any combination) from a description |
 
 All write-back tools commit to a proposal branch named `git-agent/<tool>/<source-branch>/<timestamp>`
 and push it to origin. The human decides whether to merge or delete the branch.
@@ -153,4 +156,46 @@ git merge git-agent/fix-issue/main/20250620-143022
 
 To discard:
 git push origin --delete git-agent/fix-issue/main/20250620-143022
+```
+
+### create_app
+
+`create_app` does not take a `ref` parameter. It scaffolds a new application and places it in
+`{workspace}/new/{repoName}/`, already committed as an initial git commit. You then push it to a
+new remote of your choice.
+
+| Parameter | Description |
+|-----------|-------------|
+| `description` | Plain-English description of what the app should do |
+| `baseName` | Base repo name (e.g. `todo-app`). Used as-is for a single type; suffixed for combinations |
+| `type` | One or more of `react`, `react-native` (or `mobile`), `backend` (or `api`), separated by `+` or `,` |
+
+**Type → tech stack mapping:**
+
+| Type | Stack |
+|------|-------|
+| `react` | Vite 5 + React 18 + TypeScript |
+| `react-native` | Expo (latest) + TypeScript + Expo Router |
+| `backend` | Spring Boot 3 + Java 21 + Gradle (Kotlin DSL) |
+
+**Repo naming for combinations:** a single type uses `baseName` unchanged; multiple types append
+suffixes — `baseName-web`, `baseName-mobile`, `baseName-api`.
+
+Example output:
+
+```
+# App scaffolded: todo-app
+
+## todo-app-web (React (Vite + TypeScript))
+
+**Local path:** `/opt/git-agent/new/todo-app-web`
+**Files written:** 14
+
+Push to a new remote:
+cd /opt/git-agent/new/todo-app-web
+git remote add origin git@gitserver:brian/todo-app-web.git
+git push -u origin main
+
+## todo-app-api (Spring Boot 3 (Java 21 / Gradle))
+…
 ```
