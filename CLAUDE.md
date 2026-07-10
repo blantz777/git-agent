@@ -124,7 +124,7 @@ git server host. The alias must be present on whatever machine git-agent runs on
 | Property | Default | Notes |
 |---|---|---|
 | `ollama.base-url` | `http://localhost:11434` | Planner, Coder, and Acceptance models |
-| `ollama.planner-model` | `qwen3:235b-a22b` | Plan, Sanity-check, Acceptance judge |
+| `ollama.planner-model` | `qwen3:32b` | Plan, Sanity-check, Acceptance judge |
 | `ollama.planner-num-ctx` | `32768` | Planner context window (tokens) |
 | `ollama.coder-model` | `qwen2.5-coder:32b` | Code gen, doc, tests, fix |
 | `ollama.coder-num-ctx` | `32768` | Coder context window (tokens) |
