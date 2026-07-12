@@ -17,6 +17,12 @@ public class GitRunner {
 
   private final GitAgentProperties props;
 
+  /**
+   * Creates the runner with the git-agent configuration used to set the SSH key and commit-identity
+   * environment variables on every git invocation.
+   *
+   * @param props git-agent configuration providing the SSH key path and commit name/email
+   */
   public GitRunner(GitAgentProperties props) {
     this.props = props;
   }
@@ -79,10 +85,22 @@ public class GitRunner {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception with a message describing the git failure.
+     *
+     * @param message description of the failure (e.g. the non-zero exit code and stderr)
+     */
     public GitException(String message) {
       super(message);
     }
 
+    /**
+     * Creates the exception with a message and an underlying cause.
+     *
+     * @param message description of the failure
+     * @param cause the underlying exception (e.g. an {@link IOException} or {@code
+     *     InterruptedException} from the git process)
+     */
     public GitException(String message, Throwable cause) {
       super(message, cause);
     }

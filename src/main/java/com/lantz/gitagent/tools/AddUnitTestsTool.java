@@ -45,6 +45,13 @@ public class AddUnitTestsTool {
   private final GitRunner git;
   private final OllamaChatModel coderModel;
 
+  /**
+   * Creates the tool with its git workspace, git runner, and coder model dependencies.
+   *
+   * @param workspace manages the bare clone cache and ephemeral working trees
+   * @param git wraps git command execution (add/commit/push)
+   * @param coderModel Ollama chat model used to generate each test class
+   */
   public AddUnitTestsTool(
       GitWorkspace workspace,
       GitRunner git,

@@ -32,6 +32,18 @@ public class GitAgentMcpTools implements McpToolProvider {
   private final CreateAppTool createAppTool;
   private final List<ToolDefinition> tools;
 
+  /**
+   * Creates the provider, wiring each tool bean and building the immutable list of {@link
+   * ToolDefinition}s returned by {@link #toolDefinitions()}.
+   *
+   * @param reviewFileTool backs the {@code review_file} tool
+   * @param documentFileTool backs the {@code document_file} tool
+   * @param addUnitTestsTool backs the {@code add_unit_tests} tool
+   * @param fixIssueTool backs the {@code fix_issue} tool
+   * @param deepCodeReviewTool backs the {@code deep_code_review} tool
+   * @param generateWithPlanTool backs the {@code generate_with_plan} tool
+   * @param createAppTool backs the {@code create_app} tool
+   */
   public GitAgentMcpTools(
       ReviewFileTool reviewFileTool,
       DocumentFileTool documentFileTool,

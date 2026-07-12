@@ -66,6 +66,10 @@ public final class FileWalker {
   /**
    * Returns the path of {@code file} relative to {@code treeDir}, using forward slashes regardless
    * of OS. Suitable for use in git commands and log messages.
+   *
+   * @param treeDir root of the checked-out working tree
+   * @param file a file located within {@code treeDir}
+   * @return the forward-slash-separated relative path of {@code file} within {@code treeDir}
    */
   public static String repoRelativePath(File treeDir, File file) {
     return treeDir.toPath().relativize(file.toPath()).toString().replace('\\', '/');

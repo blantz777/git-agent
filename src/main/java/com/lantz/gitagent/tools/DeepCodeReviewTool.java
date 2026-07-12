@@ -57,6 +57,16 @@ public class DeepCodeReviewTool {
   private final OllamaChatModel critic1Model;
   private final OllamaChatModel critic2Model;
 
+  /**
+   * Creates the tool with its git workspace, git runner, coder model, and both critic model
+   * dependencies.
+   *
+   * @param workspace manages the bare clone cache and ephemeral working trees
+   * @param git wraps git command execution, used to produce the per-file diff
+   * @param coderModel Ollama chat model used to produce a revised version of each file
+   * @param critic1Model Ollama chat model used for the correctness/bugs review
+   * @param critic2Model Ollama chat model used for the design-quality/security review
+   */
   public DeepCodeReviewTool(
       GitWorkspace workspace,
       GitRunner git,

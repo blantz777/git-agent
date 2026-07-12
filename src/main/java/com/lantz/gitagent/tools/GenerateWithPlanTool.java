@@ -105,6 +105,19 @@ public class GenerateWithPlanTool {
   private final OllamaChatModel critic1Model;
   private final OllamaChatModel critic2Model;
 
+  /**
+   * Creates the tool with its git workspace, git runner, planner model, coder model, and both
+   * critic model dependencies.
+   *
+   * @param workspace manages the bare clone cache and ephemeral working trees
+   * @param git wraps git command execution (add/commit/push, and staging/unstaging between Coder
+   *     attempts)
+   * @param plannerModel Ollama chat model used for planning, sanity-checking, and the acceptance
+   *     verdict
+   * @param coderModel Ollama chat model used to implement the plan
+   * @param critic1Model Ollama chat model used for the correctness/bugs review
+   * @param critic2Model Ollama chat model used for the design-quality/security review
+   */
   public GenerateWithPlanTool(
       GitWorkspace workspace,
       GitRunner git,

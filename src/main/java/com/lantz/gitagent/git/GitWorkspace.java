@@ -37,6 +37,13 @@ public class GitWorkspace {
   private final GitAgentProperties props;
   private final GitRunner git;
 
+  /**
+   * Creates the workspace manager, resolving the {@code repos/} and {@code work/} subdirectories
+   * under the configured workspace root and creating them if they do not already exist.
+   *
+   * @param props git-agent configuration providing the workspace root and repo URL mappings
+   * @param git wraps git command execution for clone/fetch/worktree operations
+   */
   public GitWorkspace(GitAgentProperties props, GitRunner git) {
     this.props = props;
     this.git = git;

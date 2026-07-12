@@ -6,8 +6,21 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/**
+ * Defines the four {@link OllamaChatModel} beans used across git-agent's tool pipelines: the
+ * planner (plan / sanity-check / acceptance), the coder, and two critics that run in parallel.
+ * Model names, context windows, and timeout are bound from {@code ollama.*} properties; critics can
+ * be pointed at a separate Ollama endpoint via {@code ollama.critic-base-url} while planner/coder
+ * always use {@code ollama.base-url}.
+ */
 @Configuration
 public class OllamaConfig {
+
+  /**
+   * Creates the configuration class; Spring populates the {@code @Value} fields before any
+   * {@code @Bean} method runs.
+   */
+  public OllamaConfig() {}
 
   /** Base URL for Planner, Coder, Sanity-Check, and Acceptance models (co-located on M2 Ultra). */
   @Value("${ollama.base-url}")
@@ -41,6 +54,13 @@ public class OllamaConfig {
   @Value("${ollama.timeout:PT10M}")
   private Duration timeout;
 
+  /**
+   * Creates the planner model bean, used for plan generation, plan sanity-checking, and the
+   * acceptance verdict in {@code generate_with_plan}, and for the architecture plan in {@code
+   * create_app}.
+   *
+   * @return a configured {@link OllamaChatModel} pointed at {@code ollama.base-url}
+   */
   @Bean
   public OllamaChatModel plannerChatModel() {
     return OllamaChatModel.builder()
@@ -51,6 +71,12 @@ public class OllamaConfig {
         .build();
   }
 
+  /**
+   * Creates the coder model bean, used for code generation, review revisions, documentation, test
+   * generation, and fixes across all write-back and read-only tools.
+   *
+   * @return a configured {@link OllamaChatModel} pointed at {@code ollama.base-url}
+   */
   @Bean
   public OllamaChatModel coderChatModel() {
     return OllamaChatModel.builder()
@@ -61,6 +87,12 @@ public class OllamaConfig {
         .build();
   }
 
+  /**
+   * Creates the first critic model bean. Runs in parallel with {@link #critic2ChatModel()} to
+   * review proposed diffs for correctness, bugs, and edge cases.
+   *
+   * @return a configured {@link OllamaChatModel} pointed at the effective critic base URL
+   */
   @Bean
   public OllamaChatModel critic1ChatModel() {
     return OllamaChatModel.builder()
@@ -71,6 +103,12 @@ public class OllamaConfig {
         .build();
   }
 
+  /**
+   * Creates the second critic model bean. Runs in parallel with {@link #critic1ChatModel()} to
+   * review proposed diffs for design quality, security, and performance.
+   *
+   * @return a configured {@link OllamaChatModel} pointed at the effective critic base URL
+   */
   @Bean
   public OllamaChatModel critic2ChatModel() {
     return OllamaChatModel.builder()

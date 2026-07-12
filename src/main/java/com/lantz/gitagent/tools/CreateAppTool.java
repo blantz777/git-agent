@@ -111,6 +111,16 @@ public class CreateAppTool {
   private final OllamaChatModel plannerModel;
   private final OllamaChatModel coderModel;
 
+  /**
+   * Creates the tool with its git runner, configuration properties, and planner/coder model
+   * dependencies.
+   *
+   * @param git wraps git command execution, used for {@code init}/{@code add}/{@code commit} on
+   *     each scaffolded repo
+   * @param props git-agent configuration, used to resolve the {@code {workspace}/new/} directory
+   * @param plannerModel Ollama chat model used to design the file tree for each component
+   * @param coderModel Ollama chat model used to generate all files for each component
+   */
   public CreateAppTool(
       GitRunner git,
       GitAgentProperties props,
