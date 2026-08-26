@@ -133,6 +133,12 @@ git server host. The alias must be present on whatever machine git-agent runs on
 | `ollama.critic-num-ctx` | `8192` | Critic context window (tokens) |
 | `ollama.timeout` | `PT10M` | ISO-8601 duration; applies to all four model beans |
 
+All four beans also set `.truncate(false)` (hardcoded in `OllamaConfig`, not a property). Ollama's
+server-side default silently truncates a prompt that exceeds `numCtx` and answers from what's left,
+with a normal `200` and no signal that content was dropped; `truncate(false)` makes Ollama return an
+error instead, so an over-budget plan/coder/critic call fails loudly rather than the pipeline
+silently working from a truncated source file or plan.
+
 In production, `ollama.base-url` points to the M2 Ultra (large models) and
 `ollama.critic-base-url` points to the M2 Max (`10.0.1.247:11434`). Both critics run the same
 model in parallel using separate bean instances (`critic1ChatModel`, `critic2ChatModel`).
@@ -140,8 +146,11 @@ model in parallel using separate bean instances (`critic1ChatModel`, `critic2Cha
 ## Key dependency notes
 
 - **Spring Boot 3.5.3** — starter-web + starter-actuator. No Spring Data, no JPA.
-- **LangChain4j BOM `1.0.0-beta1`** — only `langchain4j-ollama` is used. No `@AiService`
-  interfaces. All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
+- **LangChain4j BOM `1.19.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
+  is an MCP *server* via `com.lantz:mcpserver`, not an MCP client, so it's unexposed to the MCP
+  protocol-version changes in langchain4j-mcp 1.19.0; see `mcpclient`'s CLAUDE.md for that). No
+  `@AiService` interfaces. All LLM calls are direct
+  `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
 - **`com.lantz:mcpserver:1.6.0`** — provides `McpController` (JSON-RPC 2.0 over HTTP),
   `McpToolProvider`, and `ToolDefinition`. Published to `~/.m2`. Rebuild with
   `cd ../mcpserver && ./gradlew publishToMavenLocal` if the MCP library changes. The component

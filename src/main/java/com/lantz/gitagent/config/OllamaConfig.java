@@ -68,6 +68,7 @@ public class OllamaConfig {
         .modelName(plannerModel)
         .numCtx(plannerNumCtx)
         .timeout(timeout)
+        .truncate(false)
         .build();
   }
 
@@ -84,6 +85,7 @@ public class OllamaConfig {
         .modelName(coderModel)
         .numCtx(coderNumCtx)
         .timeout(timeout)
+        .truncate(false)
         .build();
   }
 
@@ -100,6 +102,7 @@ public class OllamaConfig {
         .modelName(criticModel)
         .numCtx(criticNumCtx)
         .timeout(timeout)
+        .truncate(false)
         .build();
   }
 
@@ -116,6 +119,7 @@ public class OllamaConfig {
         .modelName(criticModel)
         .numCtx(criticNumCtx)
         .timeout(timeout)
+        .truncate(false)
         .build();
   }
 
