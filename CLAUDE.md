@@ -146,7 +146,7 @@ model in parallel using separate bean instances (`critic1ChatModel`, `critic2Cha
 ## Key dependency notes
 
 - **Spring Boot 3.5.3** — starter-web + starter-actuator. No Spring Data, no JPA.
-- **LangChain4j BOM `1.19.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
+- **LangChain4j BOM `1.20.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `com.lantz:mcpserver`, not an MCP client, so it's unexposed to the MCP
   protocol-version changes in langchain4j-mcp 1.19.0; see `mcpclient`'s CLAUDE.md for that). No
   `@AiService` interfaces. All LLM calls are direct
