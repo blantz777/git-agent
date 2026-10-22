@@ -1,0 +1,206 @@
+package com.lantz.gitagent.mcp;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.gitagent.tools.AddUnitTestsTool;
+import com.lantz.gitagent.tools.CreateAppTool;
+import com.lantz.gitagent.tools.DeepCodeReviewTool;
+import com.lantz.gitagent.tools.DocumentFileTool;
+import com.lantz.gitagent.tools.FixIssueTool;
+import com.lantz.gitagent.tools.GenerateWithPlanTool;
+import com.lantz.gitagent.tools.ReviewFileTool;
+import com.lantz.mcpserver.pojo.ToolDefinition;
+import com.lantz.mcpserver.pojo.ToolParameter;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class GitAgentMcpToolsTest {
+
+  ReviewFileTool review = mock(ReviewFileTool.class);
+  DocumentFileTool document = mock(DocumentFileTool.class);
+  AddUnitTestsTool addTests = mock(AddUnitTestsTool.class);
+  FixIssueTool fix = mock(FixIssueTool.class);
+  DeepCodeReviewTool deep = mock(DeepCodeReviewTool.class);
+  GenerateWithPlanTool generate = mock(GenerateWithPlanTool.class);
+  CreateAppTool create = mock(CreateAppTool.class);
+  GitAgentMcpTools tools;
+  Map<String, ToolDefinition> byName;
+
+  @BeforeEach
+  void setUp() {
+    tools = new GitAgentMcpTools(review, document, addTests, fix, deep, generate, create);
+    byName =
+        tools.toolDefinitions().stream()
+            .collect(Collectors.toMap(ToolDefinition::name, Function.identity()));
+  }
+
+  private static ObjectNode args(String... kv) {
+    ObjectNode n = JsonNodeFactory.instance.objectNode();
+    for (int i = 0; i < kv.length; i += 2) {
+      n.put(kv[i], kv[i + 1]);
+    }
+    return n;
+  }
+
+  private String call(String tool, JsonNode args) throws Exception {
+    ArrayNode out = byName.get(tool).executeTool(args, "mem");
+    assertThat(out).hasSize(1);
+    assertThat(out.get(0).path("type").asText()).isEqualTo("text");
+    return out.get(0).path("text").asText();
+  }
+
+  private boolean matches(String tool, String prompt) {
+    return byName.get(tool).matcher().test(prompt);
+  }
+
+  @Test
+  void serverIdentity() {
+    assertThat(tools.mcpServerName()).isEqualTo("git-agent");
+    assertThat(tools.mcpServerVersion()).isEqualTo("0.0.1");
+  }
+
+  @Test
+  void toolDefinitions_sizeAndNames() {
+    assertThat(tools.toolDefinitions())
+        .extracting(ToolDefinition::name)
+        .containsExactly(
+            "review_file",
+            "document_file",
+            "add_unit_tests",
+            "fix_issue",
+            "deep_code_review",
+            "generate_with_plan",
+            "create_app");
+    assertThat(tools.toolDefinitions()).allSatisfy(d -> assertThat(d.description()).isNotBlank());
+    assertThat(byName.get("fix_issue").parameters())
+        .extracting(ToolParameter::name)
+        .containsExactly("ref", "description");
+    assertThat(byName.get("create_app").parameters())
+        .extracting(ToolParameter::name)
+        .containsExactly("description", "baseName", "type");
+  }
+
+  @Test
+  void reviewFile() throws Exception {
+    when(review.reviewFile("demo:main:A.java")).thenReturn("reviewed");
+    assertThat(call("review_file", args("ref", "demo:main:A.java"))).isEqualTo("reviewed");
+    assertThat(matches("review_file", "please review demo:main:A.java")).isTrue();
+    assertThat(matches("review_file", "Critique repo:main:x")).isTrue();
+    assertThat(matches("review_file", "review_file x:y")).isTrue();
+    assertThat(matches("review_file", "review this")).isFalse();
+    assertThat(matches("review_file", "hello a:b")).isFalse();
+  }
+
+  @Test
+  void documentFile() throws Exception {
+    when(document.documentFile("r")).thenReturn("doc");
+    assertThat(call("document_file", args("ref", "r"))).isEqualTo("doc");
+    assertThat(matches("document_file", "document_file")).isTrue();
+    assertThat(matches("document_file", "Add Javadoc please")).isTrue();
+    assertThat(matches("document_file", "add documentation")).isTrue();
+    assertThat(matches("document_file", "document demo:main")).isTrue();
+    assertThat(matches("document_file", "document this")).isFalse();
+    assertThat(matches("document_file", "hello")).isFalse();
+  }
+
+  @Test
+  void addUnitTests() throws Exception {
+    when(addTests.addUnitTests("r")).thenReturn("tests");
+    assertThat(call("add_unit_tests", args("ref", "r"))).isEqualTo("tests");
+    for (String p :
+        new String[] {
+          "add_unit_tests",
+          "Add unit tests",
+          "generate unit tests",
+          "write tests",
+          "write unit tests"
+        }) {
+      assertThat(matches("add_unit_tests", p)).as(p).isTrue();
+    }
+    assertThat(matches("add_unit_tests", "run the tests")).isFalse();
+  }
+
+  @Test
+  void fixIssue() throws Exception {
+    when(fix.fixIssue("r", "d")).thenReturn("fixed");
+    assertThat(call("fix_issue", args("ref", "r", "description", "d"))).isEqualTo("fixed");
+    for (String p : new String[] {"fix_issue", "fix the issue", "Fix this bug", "fix the bug"}) {
+      assertThat(matches("fix_issue", p)).as(p).isTrue();
+    }
+    assertThat(matches("fix_issue", "fix")).isFalse();
+  }
+
+  @Test
+  void deepCodeReview() throws Exception {
+    when(deep.deepCodeReview("r")).thenReturn("deep");
+    assertThat(call("deep_code_review", args("ref", "r"))).isEqualTo("deep");
+    for (String p :
+        new String[] {
+          "deep_code_review",
+          "review the project",
+          "review the package",
+          "review all files",
+          "Review this directory"
+        }) {
+      assertThat(matches("deep_code_review", p)).as(p).isTrue();
+    }
+    assertThat(matches("deep_code_review", "review it")).isFalse();
+    assertThat(matches("deep_code_review", "list directory")).isFalse();
+  }
+
+  @Test
+  void generateWithPlan() throws Exception {
+    when(generate.generateWithPlan("r", "d")).thenReturn("gen");
+    assertThat(call("generate_with_plan", args("ref", "r", "description", "d"))).isEqualTo("gen");
+    for (String p :
+        new String[] {
+          "generate_with_plan",
+          "generate with a plan",
+          "implement with a plan",
+          "implement this feature",
+          "create with a plan"
+        }) {
+      assertThat(matches("generate_with_plan", p)).as(p).isTrue();
+    }
+    assertThat(matches("generate_with_plan", "implement")).isFalse();
+  }
+
+  @Test
+  void createApp() throws Exception {
+    when(create.createApp("d", "b", "react")).thenReturn("created");
+    assertThat(call("create_app", args("description", "d", "baseName", "b", "type", "react")))
+        .isEqualTo("created");
+    for (String p :
+        new String[] {
+          "create_app",
+          "create a new app",
+          "scaffold it",
+          "bootstrap a project",
+          "a new react app",
+          "new react native app",
+          "new backend",
+          "new spring boot service",
+          "new application"
+        }) {
+      assertThat(matches("create_app", p)).as(p).isTrue();
+    }
+    assertThat(matches("create_app", "hello")).isFalse();
+  }
+
+  @Test
+  void missingArgs_passedAsEmptyStrings() throws Exception {
+    when(fix.fixIssue("", "")).thenReturn("empty");
+    assertThat(call("fix_issue", JsonNodeFactory.instance.objectNode())).isEqualTo("empty");
+    verify(fix).fixIssue("", "");
+  }
+}

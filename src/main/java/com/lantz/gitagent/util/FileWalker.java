@@ -1,5 +1,6 @@
 package com.lantz.gitagent.util;
 
+import com.lantz.gitagent.git.GitRef;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,13 +31,13 @@ public final class FileWalker {
    * @param relativePath path relative to the repo root — either a {@code .java} file or a
    *     directory; empty string or {@code "."} means the whole repo
    * @return ordered list of absolute {@link File} references, never null, may be empty
-   * @throws IllegalArgumentException if the path does not exist in the working tree
+   * @throws IllegalArgumentException if the path does not exist in the working tree or escapes it
    */
   public static List<File> resolveJavaFiles(File treeDir, String relativePath) {
     File target =
         (relativePath == null || relativePath.isBlank() || ".".equals(relativePath))
             ? treeDir
-            : new File(treeDir, relativePath);
+            : GitRef.resolveInside(treeDir, relativePath);
 
     if (!target.exists()) {
       throw new IllegalArgumentException("Path not found in working tree: " + relativePath);
@@ -80,7 +81,6 @@ public final class FileWalker {
     // Match src/test/ at any depth (handles src/test/java, src/test/resources, etc.)
     for (int i = 0; i < relative.getNameCount() - 1; i++) {
       if ("src".equals(relative.getName(i).toString())
-          && i + 1 < relative.getNameCount()
           && "test".equals(relative.getName(i + 1).toString())) {
         return true;
       }

@@ -1,15 +1,24 @@
 package com.lantz.gitagent.git;
 
 import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.util.ProcessRunner;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/** ProcessBuilder wrapper for git commands. Sets GIT_SSH_COMMAND to use the agent SSH key. */
+/**
+ * Runs git commands as child processes with git-agent's SSH settings and commit identity.
+ *
+ * <p>Every invocation is non-interactive: {@code GIT_TERMINAL_PROMPT=0} and SSH {@code
+ * BatchMode=yes} make a missing credential fail immediately instead of hanging, and each command is
+ * killed after {@code git-agent.git-timeout}.
+ */
 @Component
 public class GitRunner {
 
@@ -25,6 +34,11 @@ public class GitRunner {
    */
   public GitRunner(GitAgentProperties props) {
     this.props = props;
+    String key = props.getSshKey();
+    if (key != null && !key.isBlank() && !new File(key).isFile()) {
+      log.warn(
+          "GitRunner: git-agent.ssh-key {} does not exist — using the default SSH identity", key);
+    }
   }
 
   /**
@@ -32,55 +46,87 @@ public class GitRunner {
    *
    * @param workDir directory in which to run git
    * @param args git subcommand and arguments
-   * @return trimmed stdout
-   * @throws GitException if the process exits non-zero
+   * @return stdout decoded as UTF-8 (not trimmed)
+   * @throws GitException if the process exits non-zero, times out, or cannot be run
    */
   public String run(File workDir, String... args) {
-    return new String(runBytes(workDir, args));
+    return runRaw(workDir, args).stdoutText();
   }
 
   /**
-   * Runs a git command and returns stdout as raw bytes (binary-safe, e.g. for git show).
+   * Runs a git command and returns {@code true} if it exits zero, {@code false} otherwise. Use for
+   * probes such as {@code rev-parse --verify}, where a non-zero exit is an answer, not an error.
    *
    * @param workDir directory in which to run git
    * @param args git subcommand and arguments
-   * @return raw stdout bytes
-   * @throws GitException if the process exits non-zero
+   * @return whether the command succeeded
+   * @throws GitException if the process times out or cannot be run
    */
-  public byte[] runBytes(File workDir, String... args) {
+  public boolean test(File workDir, String... args) {
+    ProcessRunner.Result result = execute(workDir, args);
+    if (result.timedOut()) {
+      throw new GitException("git " + args[0] + " timed out after " + props.getGitTimeout());
+    }
+    return result.exitCode() == 0;
+  }
+
+  private ProcessRunner.Result runRaw(File workDir, String... args) {
+    ProcessRunner.Result result = execute(workDir, args);
+    if (result.timedOut()) {
+      throw new GitException("git " + args[0] + " timed out after " + props.getGitTimeout());
+    }
+    if (result.exitCode() != 0) {
+      String stderr = result.stderr().strip();
+      log.warn("GitRunner: exit={} stderr={}", result.exitCode(), stderr);
+      throw new GitException(
+          "git " + args[0] + " failed (exit " + result.exitCode() + "): " + stderr);
+    }
+    return result;
+  }
+
+  private ProcessRunner.Result execute(File workDir, String... args) {
     List<String> cmd = new ArrayList<>();
     cmd.add("git");
     cmd.addAll(List.of(args));
-
     log.debug("GitRunner: dir={} cmd={}", workDir, cmd);
+    try {
+      return ProcessRunner.run(cmd, workDir, environment(), props.getGitTimeout());
+    } catch (IOException e) {
+      throw new GitException("git " + args[0] + " error: " + e.getMessage(), e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new GitException("git " + args[0] + " interrupted", e);
+    }
+  }
 
-    ProcessBuilder pb = new ProcessBuilder(cmd).directory(workDir);
-    var env = pb.environment();
-    env.put("GIT_SSH_COMMAND", "ssh -i " + props.getSshKey() + " -o StrictHostKeyChecking=no");
+  /** Environment added to every git process. Package-private for tests. */
+  Map<String, String> environment() {
+    Map<String, String> env = new HashMap<>();
+    env.put("GIT_SSH_COMMAND", sshCommand(props.getSshKey()));
+    env.put("GIT_TERMINAL_PROMPT", "0");
     env.put("GIT_AUTHOR_NAME", props.getCommitName());
     env.put("GIT_AUTHOR_EMAIL", props.getCommitEmail());
     env.put("GIT_COMMITTER_NAME", props.getCommitName());
     env.put("GIT_COMMITTER_EMAIL", props.getCommitEmail());
-
-    try {
-      Process process = pb.start();
-      byte[] stdout = process.getInputStream().readAllBytes();
-      String stderr = new String(process.getErrorStream().readAllBytes());
-      int exitCode = process.waitFor();
-
-      if (exitCode != 0) {
-        log.warn("GitRunner: exit={} stderr={}", exitCode, stderr.strip());
-        throw new GitException(
-            "git " + args[0] + " failed (exit " + exitCode + "): " + stderr.strip());
-      }
-      return stdout;
-    } catch (IOException | InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new GitException("git " + args[0] + " error: " + e.getMessage(), e);
-    }
+    return env;
   }
 
-  /** Unchecked exception wrapping a non-zero git exit or IO failure. */
+  /**
+   * Builds the {@code GIT_SSH_COMMAND} value. The dedicated key is used only when the file exists;
+   * otherwise SSH falls back to the default identity and {@code ~/.ssh/config}. {@code
+   * StrictHostKeyChecking=accept-new} records a new host key without prompting but still rejects a
+   * changed one.
+   */
+  static String sshCommand(String sshKey) {
+    StringBuilder sb =
+        new StringBuilder("ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new");
+    if (sshKey != null && !sshKey.isBlank() && new File(sshKey).isFile()) {
+      sb.append(" -o IdentitiesOnly=yes -i '").append(sshKey.replace("'", "'\\''")).append('\'');
+    }
+    return sb.toString();
+  }
+
+  /** Unchecked exception wrapping a non-zero git exit, timeout, or IO failure. */
   public static class GitException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;

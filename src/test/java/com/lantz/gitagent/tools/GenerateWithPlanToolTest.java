@@ -1,11 +1,35 @@
 package com.lantz.gitagent.tools;
 
+import static com.lantz.gitagent.GitFixture.FOO;
+import static com.lantz.gitagent.GitFixture.FOO_PATH;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.lantz.gitagent.GitFixture;
+import com.lantz.gitagent.tools.BuildVerifier.Result;
+import com.lantz.gitagent.tools.BuildVerifier.Status;
 import com.lantz.gitagent.tools.GenerateWithPlanTool.AcceptanceResult;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.io.File;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class GenerateWithPlanToolTest {
+
+  static final String NEW_PATH = "src/main/java/com/example/NewThing.java";
+  static final String PLAN = "1. Create NewThing\n2. Add method";
+
+  @TempDir Path tmp;
 
   // ── isApproved ──────────────────────────────────────────────────────────────
 
@@ -128,5 +152,206 @@ class GenerateWithPlanToolTest {
         """;
     AcceptanceResult result = GenerateWithPlanTool.parseAcceptanceResponse(response);
     assertThat(result.feedback()).contains("Add input validation").contains("Handle empty string");
+  }
+
+  @Test
+  void isApproved_afterThinkStripping_viaChatProse() {
+    OllamaChatModel m = GitFixture.model("<think>let me check the plan..</think>\nAPPROVED");
+    assertThat(GenerateWithPlanTool.isApproved(ToolSupport.chatProse(m, "p"))).isTrue();
+    // The raw text would not be approved.
+    assertThat(GenerateWithPlanTool.isApproved(ToolSupport.chat(m, "p"))).isFalse();
+  }
+
+  @Test
+  void parseAcceptanceResponse_blank_returnsNotAccepted() {
+    assertThat(GenerateWithPlanTool.parseAcceptanceResponse("  ").accepted()).isFalse();
+  }
+
+  // ── End-to-end pipeline ──────────────────────────────────────────────────────
+
+  final List<String> plannerPrompts = new CopyOnWriteArrayList<>();
+  final List<String> coderPrompts = new CopyOnWriteArrayList<>();
+  final BuildVerifier verifier = mock(BuildVerifier.class);
+  OllamaChatModel critic1 = GitFixture.model("No issues found.");
+  OllamaChatModel critic2 = GitFixture.model("1. Minor naming nit");
+  GitFixture fx;
+
+  private GenerateWithPlanTool tool(
+      String sanity, Function<Integer, String> acceptance, Function<Integer, String> coder) {
+    fx = GitFixture.create(tmp);
+    OllamaChatModel planner =
+        GitFixture.model(
+            p -> {
+              plannerPrompts.add(p);
+              if (p.contains("completeness check")) {
+                return sanity;
+              }
+              if (p.contains("You are an acceptance agent")) {
+                return acceptance.apply(
+                    (int)
+                        plannerPrompts.stream()
+                            .filter(x -> x.contains("acceptance agent"))
+                            .count());
+              }
+              if (p.contains("Revise the plan")) {
+                return "<think>revising</think>1. Revised plan step";
+              }
+              return "<think>planning</think>" + PLAN;
+            });
+    OllamaChatModel coderModel =
+        GitFixture.model(
+            p -> {
+              coderPrompts.add(p);
+              return coder.apply(coderPrompts.size());
+            });
+    return new GenerateWithPlanTool(
+        fx.workspace, fx.git, planner, coderModel, critic1, critic2, verifier, fx.props);
+  }
+
+  private static String newThing(int attempt) {
+    return "```java\npackage com.example;\n\npublic class NewThing { int v = "
+        + attempt
+        + "; }\n```";
+  }
+
+  @Test
+  void pipeline_approvedAfterThink_accepted_committedWithoutTags() {
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t =
+        tool(
+            "<think>The plan looks complete..</think>\nAPPROVED",
+            n ->
+                "1. PLAN COVERAGE: yes\n2. CRITIC FINDINGS:\n   - naming: SUGGESTION\n3. VERDICT: ACCEPT",
+            GenerateWithPlanToolTest::newThing);
+    String report = t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+    String serverMain = fx.serverMain();
+
+    String branch = GitFixture.proposalBranch(report);
+    assertThat(branch).startsWith("git-agent/generate-with-plan/main/");
+    assertThat(fx.serverSubject(branch)).isEqualTo("Implement: Add NewThing [git-agent]");
+    assertThat(fx.serverFile(branch, NEW_PATH))
+        .isEqualTo("package com.example;\n\npublic class NewThing { int v = 1; }\n");
+    assertThat(fx.serverFile("main", "README.md")).isEqualTo("demo\n");
+    // main on the server is untouched: the new file exists only on the proposal branch.
+    assertThat(fx.git.test(fx.server, "cat-file", "-e", serverMain + ":" + NEW_PATH)).isFalse();
+    assertThat(fx.serverGit("rev-list", "--count", "main").strip()).isEqualTo("1");
+    assertThat(report)
+        .contains("**Verdict:** ACCEPT")
+        .contains("**Coder attempts:** 1 / 3")
+        .contains("### Implementation Plan\n\n" + PLAN)
+        .contains("### Suggestions")
+        .doesNotContain("### Blockers")
+        .doesNotContain("max coder retries");
+    // Approved: no revision call; plan, sanity, acceptance only.
+    assertThat(plannerPrompts).hasSize(3);
+    assertThat(plannerPrompts).noneMatch(p -> p.contains("Revise the plan"));
+    assertThat(coderPrompts.get(0)).doesNotContain("Previous attempt was rejected");
+    assertThat(fx.leftoverClones("generate-with-plan")).isZero();
+  }
+
+  @Test
+  void pipeline_buildFailureBecomesFeedback_skipsCritics_taggedMaxRetriesAndDoesNotCompile() {
+    when(verifier.verify(any(File.class)))
+        .thenReturn(new Result(Status.FAILED, "NewThing.java:1: error: ';' expected"));
+    GenerateWithPlanTool t =
+        tool("- Missing tests", n -> "VERDICT: ACCEPT", GenerateWithPlanToolTest::newThing);
+
+    String report = t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+
+    String branch = GitFixture.proposalBranch(report);
+    assertThat(fx.serverSubject(branch))
+        .isEqualTo("Implement: Add NewThing [git-agent] [max-retries] [does-not-compile]");
+    assertThat(fx.serverFile(branch, NEW_PATH)).contains("int v = 3;");
+    assertThat(coderPrompts).hasSize(3);
+    assertThat(coderPrompts.get(0)).contains("1. Revised plan step");
+    assertThat(coderPrompts.get(1))
+        .contains("Previous attempt was rejected")
+        .contains("failed to compile")
+        .contains("';' expected");
+    verify(critic1, never()).chat(any(UserMessage.class));
+    verify(critic2, never()).chat(any(UserMessage.class));
+    assertThat(plannerPrompts).noneMatch(p -> p.contains("acceptance agent"));
+    assertThat(plannerPrompts.get(2)).contains("Gaps identified:\n- Missing tests");
+    assertThat(report)
+        .contains("**Verdict:** REWORK")
+        .contains("**Coder attempts:** 3 / 3")
+        .contains("max coder retries reached")
+        .contains("### Build output");
+  }
+
+  @Test
+  void pipeline_reworkEveryTime_taggedMaxRetries_blockersReported() {
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t =
+        tool(
+            "APPROVED",
+            n ->
+                n == 1
+                    ? "2. CRITIC FINDINGS:\n   - null deref: BLOCKER\n3. VERDICT: REWORK"
+                    : "   - null deref: BLOCKER\n3. VERDICT: REWORK\n4. REQUIRED CHANGES:\n1. Fix null",
+            GenerateWithPlanToolTest::newThing);
+
+    String report = t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+
+    String branch = GitFixture.proposalBranch(report);
+    assertThat(fx.serverSubject(branch))
+        .isEqualTo("Implement: Add NewThing [git-agent] [max-retries]");
+    assertThat(coderPrompts).hasSize(3);
+    // First REWORK had no REQUIRED CHANGES section → no feedback block.
+    assertThat(coderPrompts.get(1)).doesNotContain("Previous attempt was rejected");
+    assertThat(coderPrompts.get(2))
+        .contains("Previous attempt was rejected. Required changes:\n1. Fix null");
+    assertThat(report)
+        .contains("### Blockers\n\n- - null deref: BLOCKER")
+        .contains("**Build check:** passed");
+  }
+
+  @Test
+  void pipeline_reworkThenAccept_existingFileContext() {
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t =
+        tool(
+            "approved.",
+            n -> n == 1 ? "VERDICT: REWORK\nREQUIRED CHANGES:\n1. more" : "VERDICT: ACCEPT",
+            n -> FOO.replace("return 1;", "return " + (10 + n) + ";"));
+    String report = t.generateWithPlan("demo:main:" + FOO_PATH, "Change one()");
+    String branch = GitFixture.proposalBranch(report);
+    assertThat(fx.serverFile(branch, FOO_PATH)).contains("return 12;");
+    assertThat(fx.serverSubject(branch)).isEqualTo("Implement: Change one() [git-agent]");
+    assertThat(coderPrompts.get(0))
+        .contains("Existing file (modify rather than replace if appropriate):\n" + FOO);
+    assertThat(report).contains("**Coder attempts:** 2 / 3");
+  }
+
+  @Test
+  void pipeline_noChange_returnsWithoutCommitting() {
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t = tool("APPROVED", n -> "VERDICT: ACCEPT", n -> FOO);
+    String report = t.generateWithPlan("demo:main:" + FOO_PATH, "Nothing to do");
+    assertThat(report)
+        .startsWith("## Implementation: Nothing to do")
+        .contains("nothing was committed")
+        .contains(PLAN);
+    assertThat(fx.serverBranches().strip()).isEqualTo("main");
+    assertThat(fx.leftoverClones("generate-with-plan")).isZero();
+  }
+
+  @Test
+  void pipeline_targetIsDirectory_throws() {
+    GenerateWithPlanTool t = tool("APPROVED", n -> "", n -> "");
+    assertThatThrownBy(() -> t.generateWithPlan("demo:main:src/main", "x"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Target is a directory");
+    assertThat(fx.leftoverClones("generate-with-plan")).isZero();
+  }
+
+  @Test
+  void pipeline_blankDescription_throws() {
+    GenerateWithPlanTool t = tool("APPROVED", n -> "", n -> "");
+    assertThatThrownBy(() -> t.generateWithPlan("demo:main:" + FOO_PATH, ""))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("description is required");
+    assertThatThrownBy(() -> t.generateWithPlan("demo:main:" + FOO_PATH, null))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }

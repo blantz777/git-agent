@@ -1,0 +1,59 @@
+package com.lantz.gitagent.util;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ProcessRunnerTest {
+
+  @TempDir Path tmp;
+
+  @Test
+  void run_capturesStdoutStderrAndEnv() throws Exception {
+    ProcessRunner.Result r =
+        ProcessRunner.run(
+            List.of("sh", "-c", "echo out-$FOO; echo err >&2; exit 3"),
+            tmp.toFile(),
+            Map.of("FOO", "bar"),
+            Duration.ofSeconds(30));
+    assertThat(r.stdoutText()).isEqualTo("out-bar\n");
+    assertThat(r.stderr()).isEqualTo("err\n");
+    assertThat(r.exitCode()).isEqualTo(3);
+    assertThat(r.timedOut()).isFalse();
+    assertThat(r.succeeded()).isFalse();
+  }
+
+  @Test
+  void run_success() throws Exception {
+    ProcessRunner.Result r =
+        ProcessRunner.run(List.of("true"), tmp.toFile(), Map.of(), Duration.ofSeconds(30));
+    assertThat(r.succeeded()).isTrue();
+  }
+
+  @Test
+  void run_timeout_killsProcess() throws Exception {
+    long start = System.nanoTime();
+    ProcessRunner.Result r =
+        ProcessRunner.run(List.of("sleep", "5"), tmp.toFile(), Map.of(), Duration.ofMillis(300));
+    assertThat(r.timedOut()).isTrue();
+    assertThat(r.exitCode()).isEqualTo(-1);
+    assertThat(r.succeeded()).isFalse();
+    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+  }
+
+  @Test
+  void run_missingWorkDir_throwsIOException() {
+    File missing = tmp.resolve("missing").toFile();
+    assertThatThrownBy(
+            () -> ProcessRunner.run(List.of("true"), missing, Map.of(), Duration.ofSeconds(5)))
+        .isInstanceOf(IOException.class);
+  }
+}

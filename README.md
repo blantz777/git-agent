@@ -1,15 +1,15 @@
 # git-agent
 
 An autonomous AI coding agent that exposes seven AI-powered tools over the MCP protocol. It checks
-out code from configured git repositories, runs it through an LLM pipeline (plan, code, review,
-accept), and either returns a read-only report, commits and pushes a proposal branch for human
+out code from configured git repositories, runs it through an LLM pipeline (plan, code, build
+check, review, accept), and either returns a read-only report, commits and pushes a proposal branch for human
 review, or scaffolds a brand-new application from scratch.
 
 ## What it does
 
 git-agent is a Spring Boot service (port 8082) that acts as an MCP server. Most tools accept a git
-reference in the form `repo:branch:path`, check out an ephemeral working tree, run one or more LLM
-models, and return a markdown result. Write-back tools push a `git-agent/…` proposal branch to
+reference in the form `repo:branch:path`, clone the branch into a throwaway working directory, run
+one or more LLM models, and return a markdown result. Write-back tools push a `git-agent/…` proposal branch to
 origin — the source branch is never modified directly. `create_app` works differently: it builds a
 new repo from scratch in `{workspace}/new/` rather than operating on an existing one.
 
@@ -19,23 +19,27 @@ new repo from scratch in `{workspace}/new/` rather than operating on an existing
 |------|------|--------------|
 | `review_file` | Read-only | Coder rewrites a file; both Critics review the diff in parallel |
 | `deep_code_review` | Read-only | Full Coder + dual-Critic review of every `.java` file in a path |
-| `document_file` | Write-back | Adds or updates Javadoc on all public classes, methods, and fields |
-| `add_unit_tests` | Write-back | Generates a JUnit 5 + Mockito test class for each source file that lacks one |
-| `fix_issue` | Write-back | Applies a described fix to a single file |
-| `generate_with_plan` | Write-back | Full Plan → Sanity-check → Code → Review → Accept loop (up to 3 coder attempts) |
+| `document_file` | Write-back | Adds or updates Javadoc on all public classes, methods, and fields; rejects any file where the model changed code |
+| `add_unit_tests` | Write-back | Generates a JUnit 5 + Mockito test class for each source file that lacks one; compiles and repairs once |
+| `fix_issue` | Write-back | Applies a described fix to a single file; compiles and retries once |
+| `generate_with_plan` | Write-back | Full Plan → Sanity-check → Code → Build → Review → Accept loop (up to 3 coder attempts) |
 | `create_app` | Scaffold | Generates a new React, React Native, or Spring Boot app (or any combination) from a description |
 
 All write-back tools commit to a proposal branch named `git-agent/<tool>/<source-branch>/<timestamp>`
-and push it to origin. The human decides whether to merge or delete the branch.
+and push it to origin. The human decides whether to merge or delete the branch. Write-back tools
+that generate code compile it first (`./gradlew compileJava compileTestJava` by default); a result
+that still fails after one retry is committed anyway with `[does-not-compile]` in the commit message
+and the build output in the report.
 
 ## Requirements
 
 - Java 21
 - Gradle 9.2.1 (wrapper included)
-- Ollama running locally (planner + coder models)
-- Ollama running on the critic node (can be the same host for single-node setups)
-- SSH key with push access to the configured git repositories
-- The workspace directory (default `/opt/git-agent`) must exist and be writable
+- Ollama on the plan/code node (planner + coder models) and the critic node (can be the same host)
+- SSH access with push rights to the configured git repositories (a dedicated key, or the default
+  SSH identity if the dedicated key file is absent)
+- A writable workspace directory (default `~/git-agent-workspace`, created on startup)
+- For the build check on the cluster repos: the `com.lantz:*` libraries published to `~/.m2`
 
 ## Build
 
@@ -74,41 +78,57 @@ by passing it as a `--key=value` argument to `run.sh`.
 | Property | Default | Description |
 |----------|---------|-------------|
 | `server.port` | `8082` | HTTP listen port |
-| `git-agent.workspace` | `/opt/git-agent` | Root for bare clone cache and ephemeral worktrees |
-| `git-agent.ssh-key` | `/home/brian/.ssh/id_git_agent` | SSH private key used for all git operations |
+| `git-agent.workspace` | `~/git-agent-workspace` | Root for the bare clone cache, per-run clones, and `create_app` output |
+| `git-agent.ssh-key` | `~/.ssh/id_git_agent` | SSH private key for git; used only if the file exists |
 | `git-agent.commit-name` | `git-agent` | Git author/committer name for proposal commits |
 | `git-agent.commit-email` | `git-agent@local` | Git author/committer email for proposal commits |
+| `git-agent.deep-review-max-files` | `25` | Files reviewed per `deep_code_review` call; the rest are listed |
+| `git-agent.report-max-diff-lines` | `300` | Lines of diff / generated code per report section |
+| `git-agent.verify.enabled` | `true` | Compile generated code before committing |
+| `git-agent.verify.command` | `./gradlew compileJava compileTestJava --console=plain -q` | Build check command (skipped if the repo has no `./gradlew`) |
+| `git-agent.new-repo-url-template` | `ssh://brian@synology.blantz.net:29418/{name}.git` | Remote shown in `create_app` push instructions |
 
 ### Repo registration
 
 Repositories must be registered by name before git-agent can access them:
 
 ```properties
-git-agent.repos.Ai-router=git@gitserver:brian/Ai-router.git
-git-agent.repos.ingest-watcher=git@gitserver:brian/ingest-watcher.git
+git-agent.repos.Ai-router=ssh://brian@synology.blantz.net:29418/Ai-router.git
+git-agent.repos.ingest-watcher=ssh://brian@synology.blantz.net:29418/ingest-watcher.git
 ```
 
 The key (`Ai-router`, `ingest-watcher`) is the short name used in tool refs.
-`gitserver` resolves via `~/.ssh/config` to the actual git server host.
 
 ### Ollama models
 
 | Property | Default | Description |
 |----------|---------|-------------|
-| `ollama.base-url` | `http://localhost:11434` | Planner and coder Ollama endpoint |
-| `ollama.planner-model` | `qwen3:235b-a22b` | Planner, sanity-check, and acceptance judge |
+| `ollama.base-url` | `http://10.0.1.246:11434` | Planner and coder Ollama endpoint |
+| `ollama.planner-model` | `qwen3.6:35b-mlx` | Planner, sanity-check, and acceptance judge |
 | `ollama.planner-num-ctx` | `32768` | Planner context window |
 | `ollama.coder-model` | `qwen2.5-coder:32b` | Code generation, docs, tests, fixes |
 | `ollama.coder-num-ctx` | `32768` | Coder context window |
-| `ollama.critic-base-url` | (same as base-url) | Critic Ollama endpoint; defaults to `base-url` if unset |
-| `ollama.critic-model` | `qwen2.5:32b` | Critic 1 (correctness) and Critic 2 (design) |
-| `ollama.critic-num-ctx` | `8192` | Critic context window |
+| `ollama.critic-base-url` | `http://10.0.1.247:11434` | Critic Ollama endpoint; defaults to `base-url` if blank |
+| `ollama.critic-model` | `qwen3.6:35b-mlx` | Critic 1 (correctness) and Critic 2 (design) |
+| `ollama.critic-num-ctx` | `32768` | Critic context window (holds the whole file plus the diff) |
 | `ollama.timeout` | `PT10M` | Ollama HTTP timeout (ISO-8601 duration) |
+
+`GET /actuator/health` includes an `ollama` component that checks each endpoint is reachable and
+has these models pulled; the same check is logged at startup.
 
 ## Integration with ai-router
 
-git-agent is designed to be called as an MCP server by the ai-router at `~/git/Ai-router`. Add it
-to `~/.claude.json`:
+git-agent is designed to be called as an MCP server by the ai-router at `~/git/Ai-router`, which
+registers it in `src/main/resources/mcp.properties`:
+
+```properties
+mcp.http.servers[0].name=git-agent
+mcp.http.servers[0].url=http://10.0.1.251:8082
+mcp.http.servers[0].timeout-seconds=3600
+```
+
+The router's default per-call timeout is 90 seconds, far too short for these tools. To call
+git-agent directly from Claude Code instead, add it to `~/.claude.json`:
 
 ```json
 {
@@ -116,14 +136,14 @@ to `~/.claude.json`:
     "git-agent": {
       "type": "http",
       "url": "http://10.0.1.251:8082/mcp",
-      "timeout": 600000
+      "timeout": 3600000
     }
   }
 }
 ```
 
-`timeout` is in milliseconds. `deep_code_review` on a large project and `generate_with_plan` with
-multiple rework cycles can run for several minutes — set it generously.
+`timeout` is in milliseconds. `deep_code_review`, `create_app`, and `generate_with_plan` with
+multiple rework cycles can run for many minutes — set it generously.
 
 The ai-router's own repository (`Ai-router`) is pre-registered in `application.properties`, so
 git-agent can review and propose changes to the router codebase directly.
@@ -134,7 +154,8 @@ All tools take a `ref` parameter in the form `repo:branch:path`:
 
 - `repo` — short name matching a key in `git-agent.repos.*`
 - `branch` — source branch (e.g. `main`)
-- `path` — `.java` file, directory, or omitted for the whole repo (not valid for single-file tools)
+- `path` — `.java` file, directory, or omitted for the whole repo (not valid for single-file tools);
+  must stay inside the repo — `..` and absolute paths are rejected
 
 Examples:
 
@@ -152,22 +173,24 @@ Write-back tools print the proposal branch name and the git commands to accept o
 
 ```
 To accept:
-git merge git-agent/fix-issue/main/20250620-143022
+git fetch origin && git merge origin/git-agent/fix-issue/main/20250620-143022-3fa9
 
 To discard:
-git push origin --delete git-agent/fix-issue/main/20250620-143022
+git push origin --delete git-agent/fix-issue/main/20250620-143022-3fa9
 ```
 
 ### create_app
 
 `create_app` does not take a `ref` parameter. It scaffolds a new application and places it in
 `{workspace}/new/{repoName}/`, already committed as an initial git commit. You then push it to a
-new remote of your choice.
+new remote of your choice. It refuses to reuse an existing `new/{repoName}` directory. Each planned
+file is generated in its own model call (binary files such as `gradle-wrapper.jar` are listed as
+not generated), so a full app takes a while.
 
 | Parameter | Description |
 |-----------|-------------|
 | `description` | Plain-English description of what the app should do |
-| `baseName` | Base repo name (e.g. `todo-app`). Used as-is for a single type; suffixed for combinations |
+| `baseName` | Base repo name (e.g. `todo-app`; letters, digits, `.`, `_`, `-`). Used as-is for a single type; suffixed for combinations |
 | `type` | One or more of `react`, `react-native` (or `mobile`), `backend` (or `api`), separated by `+` or `,` |
 
 **Type → tech stack mapping:**
@@ -188,12 +211,12 @@ Example output:
 
 ## todo-app-web (React (Vite + TypeScript))
 
-**Local path:** `/opt/git-agent/new/todo-app-web`
+**Local path:** `/Users/brian/git-agent-workspace/new/todo-app-web`
 **Files written:** 14
 
 Push to a new remote:
-cd /opt/git-agent/new/todo-app-web
-git remote add origin git@gitserver:brian/todo-app-web.git
+cd /Users/brian/git-agent-workspace/new/todo-app-web
+git remote add origin ssh://brian@synology.blantz.net:29418/todo-app-web.git
 git push -u origin main
 
 ## todo-app-api (Spring Boot 3 (Java 21 / Gradle))

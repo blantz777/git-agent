@@ -1,0 +1,96 @@
+package com.lantz.gitagent.util;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.lantz.gitagent.GitFixture;
+import java.io.File;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class FileWalkerTest {
+
+  @TempDir Path tmp;
+  File tree;
+
+  @BeforeEach
+  void setUp() {
+    tree = tmp.toFile();
+    GitFixture.write(tree, "src/main/java/a/A.java", "class A {}");
+    GitFixture.write(tree, "src/main/java/a/B.java", "class B {}");
+    GitFixture.write(tree, "src/main/java/a/notes.txt", "x");
+    GitFixture.write(tree, "src/test/java/a/ATest.java", "class ATest {}");
+    GitFixture.write(tree, "mod/src/test/java/X.java", "class X {}");
+    GitFixture.write(tree, "mod/src/main/java/Y.java", "class Y {}");
+    GitFixture.write(tree, "src/testing/Z.java", "class Z {}");
+    GitFixture.write(tree, "Root.java", "class Root {}");
+  }
+
+  private List<String> rel(List<File> files) {
+    return files.stream().map(f -> FileWalker.repoRelativePath(tree, f)).toList();
+  }
+
+  @Test
+  void wholeRepo_excludesSrcTestAtAnyDepth_sorted() {
+    List<String> expected =
+        List.of(
+            "Root.java",
+            "mod/src/main/java/Y.java",
+            "src/main/java/a/A.java",
+            "src/main/java/a/B.java",
+            "src/testing/Z.java");
+    assertThat(rel(FileWalker.resolveJavaFiles(tree, ""))).containsExactlyElementsOf(expected);
+    assertThat(rel(FileWalker.resolveJavaFiles(tree, null))).containsExactlyElementsOf(expected);
+    assertThat(rel(FileWalker.resolveJavaFiles(tree, " "))).containsExactlyElementsOf(expected);
+    assertThat(rel(FileWalker.resolveJavaFiles(tree, "."))).containsExactlyElementsOf(expected);
+  }
+
+  @Test
+  void directory_walked() {
+    assertThat(rel(FileWalker.resolveJavaFiles(tree, "src/main/java")))
+        .containsExactly("src/main/java/a/A.java", "src/main/java/a/B.java");
+  }
+
+  @Test
+  void singleJavaFile() {
+    assertThat(rel(FileWalker.resolveJavaFiles(tree, "src/main/java/a/A.java")))
+        .containsExactly("src/main/java/a/A.java");
+  }
+
+  @Test
+  void nonJavaFile_throws() {
+    assertThatThrownBy(() -> FileWalker.resolveJavaFiles(tree, "src/main/java/a/notes.txt"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Not a .java file");
+  }
+
+  @Test
+  void missingPath_throws() {
+    assertThatThrownBy(() -> FileWalker.resolveJavaFiles(tree, "nope"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Path not found");
+  }
+
+  @Test
+  void escapingPath_throws() {
+    assertThatThrownBy(() -> FileWalker.resolveJavaFiles(tree, "../x"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("escapes");
+  }
+
+  @Test
+  void unreadableDirectory_throwsRuntimeException() {
+    File dir = new File(tree, "src/main/java/a");
+    assertThat(dir.setReadable(false)).isTrue();
+    try {
+      assertThatThrownBy(() -> FileWalker.resolveJavaFiles(tree, "src/main/java/a"))
+          .isInstanceOf(RuntimeException.class)
+          .hasMessageContaining("Failed to walk");
+    } finally {
+      dir.setReadable(true);
+    }
+  }
+}

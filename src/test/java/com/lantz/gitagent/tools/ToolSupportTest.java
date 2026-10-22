@@ -1,0 +1,116 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.lantz.gitagent.GitFixture;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.io.File;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ToolSupportTest {
+
+  @TempDir Path tmp;
+
+  @Test
+  void chat_nullText_returnsEmpty() {
+    OllamaChatModel model = mock(OllamaChatModel.class);
+    ChatResponse resp = mock(ChatResponse.class);
+    AiMessage ai = mock(AiMessage.class);
+    when(resp.aiMessage()).thenReturn(ai);
+    when(ai.text()).thenReturn(null);
+    when(model.chat(any(UserMessage.class))).thenReturn(resp);
+    assertThat(ToolSupport.chat(model, "p")).isEmpty();
+  }
+
+  @Test
+  void chatProseAndCode_clean() {
+    OllamaChatModel model = GitFixture.model("<think>r</think>\n```java\nclass A {}\n```\n");
+    assertThat(ToolSupport.chat(model, "p")).startsWith("<think>");
+    assertThat(ToolSupport.chatProse(model, "p")).isEqualTo("```java\nclass A {}\n```");
+    assertThat(ToolSupport.chatCode(model, "p")).isEqualTo("class A {}\n");
+  }
+
+  @Test
+  void critics_runBoth() {
+    String[] r =
+        ToolSupport.critics(
+            GitFixture.model(p -> "one:" + p), "a", GitFixture.model(p -> "two:" + p), "b");
+    assertThat(r).containsExactly("one:a", "two:b");
+  }
+
+  @Test
+  void critics_failure_wrapped() {
+    OllamaChatModel bad = mock(OllamaChatModel.class);
+    when(bad.chat(any(UserMessage.class))).thenThrow(new RuntimeException("context too long"));
+    assertThatThrownBy(() -> ToolSupport.critics(GitFixture.model("ok"), "a", bad, "b"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Critic review failed")
+        .hasMessageContaining("context too long");
+  }
+
+  @Test
+  void critics_interrupted() {
+    OllamaChatModel slow =
+        GitFixture.model(
+            p -> {
+              try {
+                Thread.sleep(2000);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return "late";
+            });
+    Thread.currentThread().interrupt();
+    try {
+      assertThatThrownBy(() -> ToolSupport.critics(slow, "a", slow, "b"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("interrupted");
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void readWrite_roundTrip_createsParents() {
+    File f = tmp.resolve("a/b/c.txt").toFile();
+    ToolSupport.write(f, "hello", "a/b/c.txt");
+    assertThat(ToolSupport.read(f, "a/b/c.txt")).isEqualTo("hello");
+  }
+
+  @Test
+  void read_missing_throws() {
+    assertThatThrownBy(() -> ToolSupport.read(tmp.resolve("nope").toFile(), "nope"))
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessage("Failed to read nope");
+  }
+
+  @Test
+  void write_parentIsFile_throws() throws Exception {
+    Files.writeString(tmp.resolve("file"), "x");
+    assertThatThrownBy(
+            () -> ToolSupport.write(tmp.resolve("file/x.txt").toFile(), "y", "file/x.txt"))
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessage("Failed to write file/x.txt");
+  }
+
+  @Test
+  void acceptDiscard_andDiffBlock() {
+    assertThat(ToolSupport.acceptDiscard("git-agent/x"))
+        .contains("git merge origin/git-agent/x")
+        .contains("git push origin --delete git-agent/x");
+    assertThat(ToolSupport.diffBlock("\n+a\n+b\n+c\n", 2, "here"))
+        .isEqualTo("```diff\n+a\n+b\n… (1 more lines — see here)\n```");
+  }
+}

@@ -1,19 +1,14 @@
 package com.lantz.gitagent.tools;
 
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitRef;
 import com.lantz.gitagent.git.GitRunner;
 import com.lantz.gitagent.git.GitWorkspace;
-import com.lantz.gitagent.util.FileWalker;
-import dev.langchain4j.data.message.UserMessage;
+import com.lantz.gitagent.util.LlmText;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -28,10 +23,11 @@ import org.springframework.stereotype.Component;
  *   <li><b>Plan</b> — PlannerAgent decomposes the description into a numbered implementation plan.
  *   <li><b>Plan Sanity Check</b> — Verifies the plan fully addresses the original requirement; one
  *       revision pass is attempted if gaps are found. Uses the same planner model.
- *   <li><b>Code + Review loop</b> — CoderAgent implements the plan; both Critics review the diff in
- *       parallel; an Acceptance Agent classifies findings and issues an ACCEPT or REWORK verdict.
- *       On REWORK, synthesised feedback is fed back to the Coder (max {@value #MAX_CODER_ATTEMPTS}
- *       total attempts).
+ *   <li><b>Code + Review loop</b> — CoderAgent implements the plan; the result is compiled with
+ *       {@link BuildVerifier} (a build failure goes straight back to the Coder as feedback); both
+ *       Critics review the diff in parallel; an Acceptance Agent classifies findings and issues an
+ *       ACCEPT or REWORK verdict. On REWORK, synthesised feedback is fed back to the Coder (max
+ *       {@value #MAX_CODER_ATTEMPTS} total attempts).
  * </ol>
  *
  * <p>All results are committed to a proposal branch — the source branch is never modified.
@@ -40,10 +36,13 @@ import org.springframework.stereotype.Component;
 public class GenerateWithPlanTool {
 
   private static final Logger log = LoggerFactory.getLogger(GenerateWithPlanTool.class);
-  private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
   /** Maximum number of Coder attempts before committing the best available result. */
   static final int MAX_CODER_ATTEMPTS = 3;
+
+  /** Verdict recorded for an attempt that did not compile (the Critics are not run on it). */
+  static final AcceptanceResult BUILD_FAILED =
+      new AcceptanceResult(false, List.of(), List.of(), "");
 
   // ── Prompts ──────────────────────────────────────────────────────────────────
 
@@ -104,19 +103,22 @@ public class GenerateWithPlanTool {
   private final OllamaChatModel coderModel;
   private final OllamaChatModel critic1Model;
   private final OllamaChatModel critic2Model;
+  private final BuildVerifier verifier;
+  private final GitAgentProperties props;
 
   /**
-   * Creates the tool with its git workspace, git runner, planner model, coder model, and both
-   * critic model dependencies.
+   * Creates the tool.
    *
-   * @param workspace manages the bare clone cache and ephemeral working trees
-   * @param git wraps git command execution (add/commit/push, and staging/unstaging between Coder
+   * @param workspace manages the bare clone cache and per-run working trees
+   * @param git wraps git command execution (add/commit, and staging/unstaging between Coder
    *     attempts)
    * @param plannerModel Ollama chat model used for planning, sanity-checking, and the acceptance
    *     verdict
    * @param coderModel Ollama chat model used to implement the plan
    * @param critic1Model Ollama chat model used for the correctness/bugs review
    * @param critic2Model Ollama chat model used for the design-quality/security review
+   * @param verifier compiles each Coder attempt before it goes to the Critics
+   * @param props git-agent configuration (report size limits)
    */
   public GenerateWithPlanTool(
       GitWorkspace workspace,
@@ -124,13 +126,17 @@ public class GenerateWithPlanTool {
       @Qualifier("plannerChatModel") OllamaChatModel plannerModel,
       @Qualifier("coderChatModel") OllamaChatModel coderModel,
       @Qualifier("critic1ChatModel") OllamaChatModel critic1Model,
-      @Qualifier("critic2ChatModel") OllamaChatModel critic2Model) {
+      @Qualifier("critic2ChatModel") OllamaChatModel critic2Model,
+      BuildVerifier verifier,
+      GitAgentProperties props) {
     this.workspace = workspace;
     this.git = git;
     this.plannerModel = plannerModel;
     this.coderModel = coderModel;
     this.critic1Model = critic1Model;
     this.critic2Model = critic2Model;
+    this.verifier = verifier;
+    this.props = props;
   }
 
   /**
@@ -142,59 +148,52 @@ public class GenerateWithPlanTool {
    * @throws IllegalArgumentException if the ref is malformed
    */
   public String generateWithPlan(String ref, String description) {
-    String[] parts = ref.split(":", 3);
-    if (parts.length != 3) {
-      throw new IllegalArgumentException("ref must be repo:branch:filepath, got: " + ref);
+    GitRef r = GitRef.parseWithPath(ref);
+    if (description == null || description.isBlank()) {
+      throw new IllegalArgumentException("description is required");
     }
-    String repo = parts[0];
-    String branch = parts[1];
-    String filepath = parts[2];
+    log.info("GenerateWithPlanTool: repo={} branch={} file={}", r.repo(), r.branch(), r.path());
 
-    log.info("GenerateWithPlanTool: repo={} branch={} file={}", repo, branch, filepath);
-
-    String timestamp = LocalDateTime.now().format(TIMESTAMP);
-    String proposalBranch = "git-agent/generate-with-plan/" + branch + "/" + timestamp;
-    String label = "generate-with-plan/" + timestamp;
-
-    File bareDir = workspace.bareRepo(repo);
-    workspace.createProposalBranch(bareDir, branch, proposalBranch);
-    File treeDir = workspace.checkoutWorkingTree(bareDir, repo, proposalBranch, label);
-
+    String runId = GitWorkspace.newRunId();
+    String proposalBranch = "git-agent/generate-with-plan/" + r.branch() + "/" + runId;
+    File treeDir = workspace.checkout(r.repo(), r.branch(), "generate-with-plan/" + runId);
     try {
-      return runPipeline(treeDir, filepath, description, proposalBranch);
+      File targetFile = r.resolve(treeDir);
+      if (targetFile.isDirectory()) {
+        throw new IllegalArgumentException("Target is a directory, not a file: " + r.path());
+      }
+      workspace.startProposalBranch(treeDir, proposalBranch);
+      return runPipeline(treeDir, targetFile, r.path(), description, proposalBranch);
     } finally {
-      workspace.removeWorkingTree(bareDir, treeDir);
+      workspace.remove(treeDir);
     }
   }
 
   private String runPipeline(
-      File treeDir, String filepath, String description, String proposalBranch) {
+      File treeDir, File targetFile, String filepath, String description, String proposalBranch) {
 
-    File targetFile = new File(treeDir, filepath);
     String existingContext = "";
-    if (targetFile.exists()) {
-      try {
-        existingContext =
-            "\n\nExisting file (modify rather than replace if appropriate):\n"
-                + Files.readString(targetFile.toPath());
-      } catch (IOException e) {
-        log.warn("GenerateWithPlanTool: could not read existing file — treating as new");
-      }
+    if (targetFile.isFile()) {
+      existingContext =
+          "\n\nExisting file (modify rather than replace if appropriate):\n"
+              + ToolSupport.read(targetFile, filepath);
     }
 
     // ── Stage 1: Plan ─────────────────────────────────────────────────────────
     log.info("GenerateWithPlanTool: Stage 1 — Planner");
-    String plan = chat(plannerModel, PLANNER_PROMPT + "\n\nFeature: " + description);
+    String plan =
+        ToolSupport.chatProse(plannerModel, PLANNER_PROMPT + "\n\nFeature: " + description);
 
     // ── Stage 2: Plan Sanity Check (one revision max) ─────────────────────────
     log.info("GenerateWithPlanTool: Stage 2 — Plan sanity check");
-    String sanityInput =
-        SANITY_CHECK_PROMPT
-            + "\n\nOriginal requirement:\n"
-            + description
-            + "\n\nImplementation plan:\n"
-            + plan;
-    String sanityResponse = chat(plannerModel, sanityInput);
+    String sanityResponse =
+        ToolSupport.chatProse(
+            plannerModel,
+            SANITY_CHECK_PROMPT
+                + "\n\nOriginal requirement:\n"
+                + description
+                + "\n\nImplementation plan:\n"
+                + plan);
 
     String finalPlan;
     if (isApproved(sanityResponse)) {
@@ -202,85 +201,115 @@ public class GenerateWithPlanTool {
       finalPlan = plan;
     } else {
       log.info("GenerateWithPlanTool: Plan has gaps — requesting one revision");
-      String revisionInput =
-          PLANNER_REVISION_PROMPT
-              + "\n\nOriginal requirement:\n"
-              + description
-              + "\n\nOriginal plan:\n"
-              + plan
-              + "\n\nGaps identified:\n"
-              + sanityResponse;
-      finalPlan = chat(plannerModel, revisionInput);
+      finalPlan =
+          ToolSupport.chatProse(
+              plannerModel,
+              PLANNER_REVISION_PROMPT
+                  + "\n\nOriginal requirement:\n"
+                  + description
+                  + "\n\nOriginal plan:\n"
+                  + plan
+                  + "\n\nGaps identified:\n"
+                  + sanityResponse);
     }
 
-    // ── Stage 3+4: Code → Critics → Acceptance loop ───────────────────────────
-    String relPath = FileWalker.repoRelativePath(treeDir, targetFile);
-    String acceptanceFeedback = null;
-    AcceptanceResult lastAcceptance = null;
-    String lastGenerated = null;
+    // ── Stage 3+4: Code → Build → Critics → Acceptance loop ───────────────────
+    String feedback = null;
+    AcceptanceResult lastAcceptance = BUILD_FAILED;
+    BuildVerifier.Result lastBuild = null;
+    String lastGenerated = "";
+    String diff = "";
     int attempts = 0;
 
     for (int attempt = 1; attempt <= MAX_CODER_ATTEMPTS; attempt++) {
       attempts = attempt;
       log.info("GenerateWithPlanTool: Stage 3 — Coder attempt {}/{}", attempt, MAX_CODER_ATTEMPTS);
 
-      String coderInput =
-          buildCoderPrompt(filepath, finalPlan, description, existingContext, acceptanceFeedback);
-      lastGenerated = chat(coderModel, coderInput);
+      lastGenerated =
+          ToolSupport.chatCode(
+              coderModel,
+              buildCoderPrompt(filepath, finalPlan, description, existingContext, feedback));
+      ToolSupport.write(targetFile, lastGenerated, filepath);
 
-      try {
-        targetFile.getParentFile().mkdirs();
-        Files.writeString(targetFile.toPath(), lastGenerated);
-      } catch (IOException e) {
-        throw new RuntimeException("Failed to write " + filepath, e);
+      lastBuild = verifier.verify(treeDir);
+      git.run(treeDir, "add", "--", filepath);
+      diff = git.run(treeDir, "diff", "--cached", "--unified=5");
+
+      if (lastBuild.ok()) {
+        log.info("GenerateWithPlanTool: Stage 3 — Critics in parallel (attempt {})", attempt);
+        String criticInput = "File: " + filepath + "\n\nDiff:\n" + diff;
+        String[] criticResults =
+            ToolSupport.critics(
+                critic1Model,
+                CRITIC1_SYSTEM + "\n\n" + criticInput,
+                critic2Model,
+                CRITIC2_SYSTEM + "\n\n" + criticInput);
+
+        log.info("GenerateWithPlanTool: Stage 4 — Acceptance Agent (attempt {})", attempt);
+        String acceptanceInput =
+            ACCEPTANCE_PROMPT
+                + "\n\n---\nOriginal requirement:\n"
+                + description
+                + "\n\n---\nImplementation plan:\n"
+                + finalPlan
+                + "\n\n---\nCode diff:\n"
+                + diff
+                + "\n\n---\nCritic 1 (Correctness):\n"
+                + criticResults[0]
+                + "\n\n---\nCritic 2 (Design Quality):\n"
+                + criticResults[1];
+        lastAcceptance =
+            parseAcceptanceResponse(ToolSupport.chatProse(plannerModel, acceptanceInput));
+        feedback = lastAcceptance.feedback();
+      } else {
+        log.info("GenerateWithPlanTool: build failed on attempt {} — skipping Critics", attempt);
+        lastAcceptance = BUILD_FAILED;
+        feedback = BuildVerifier.coderFeedback(lastBuild);
       }
-
-      git.run(treeDir, "add", relPath);
-      String diff = git.run(treeDir, "diff", "--cached", "--unified=5");
-
-      log.info("GenerateWithPlanTool: Stage 3 — Critics in parallel (attempt {})", attempt);
-      String criticInput = "File: " + filepath + "\n\nDiff:\n" + diff;
-      String[] criticResults = runCriticsParallel(criticInput);
-
-      log.info("GenerateWithPlanTool: Stage 4 — Acceptance Agent (attempt {})", attempt);
-      String acceptanceInput =
-          ACCEPTANCE_PROMPT
-              + "\n\n---\nOriginal requirement:\n"
-              + description
-              + "\n\n---\nImplementation plan:\n"
-              + finalPlan
-              + "\n\n---\nCode diff:\n"
-              + diff
-              + "\n\n---\nCritic 1 (Correctness):\n"
-              + criticResults[0]
-              + "\n\n---\nCritic 2 (Design Quality):\n"
-              + criticResults[1];
-      lastAcceptance = parseAcceptanceResponse(chat(plannerModel, acceptanceInput));
 
       if (lastAcceptance.accepted() || attempt == MAX_CODER_ATTEMPTS) {
         break;
       }
 
       // Unstage so the next coder attempt diffs cleanly from HEAD
-      git.run(treeDir, "restore", "--staged", relPath);
-      acceptanceFeedback = lastAcceptance.feedback();
+      git.run(treeDir, "restore", "--staged", "--", filepath);
       log.info(
           "GenerateWithPlanTool: REWORK — feeding back to Coder (attempts left: {})",
           MAX_CODER_ATTEMPTS - attempt);
     }
 
-    boolean accepted = lastAcceptance != null && lastAcceptance.accepted();
+    if (diff.isBlank()) {
+      return "## Implementation: "
+          + description
+          + "\n\nNo changes — the Coder's final attempt was identical to the existing file, so "
+          + "nothing was committed.\n\n### Implementation Plan\n\n"
+          + finalPlan;
+    }
+
+    boolean accepted = lastAcceptance.accepted();
     git.run(
         treeDir,
         "commit",
         "-m",
-        "Implement: " + description + " [git-agent]" + (accepted ? "" : " [max-retries]"));
+        "Implement: "
+            + description
+            + " [git-agent]"
+            + (accepted ? "" : " [max-retries]")
+            + (lastBuild.ok() ? "" : " [does-not-compile]"));
 
     String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
     workspace.pushProposalBranch(treeDir, proposalBranch);
 
     return formatResult(
-        proposalBranch, sha, description, finalPlan, lastGenerated, lastAcceptance, attempts);
+        proposalBranch,
+        sha,
+        description,
+        finalPlan,
+        LlmText.truncateLines(
+            lastGenerated.strip(), props.getReportMaxDiffLines(), "the proposal branch"),
+        lastAcceptance,
+        lastBuild,
+        attempts);
   }
 
   private static String buildCoderPrompt(
@@ -294,27 +323,6 @@ public class GenerateWithPlanTool {
       sb.append("\n\nPrevious attempt was rejected. Required changes:\n").append(feedback);
     }
     return sb.toString();
-  }
-
-  private String[] runCriticsParallel(String criticInput) {
-    CompletableFuture<String> c1 =
-        CompletableFuture.supplyAsync(
-            () -> chat(critic1Model, CRITIC1_SYSTEM + "\n\n" + criticInput));
-    CompletableFuture<String> c2 =
-        CompletableFuture.supplyAsync(
-            () -> chat(critic2Model, CRITIC2_SYSTEM + "\n\n" + criticInput));
-    try {
-      return new String[] {c1.get(), c2.get()};
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new RuntimeException("Critic review interrupted", e);
-    } catch (ExecutionException e) {
-      throw new RuntimeException("Critic review failed", e);
-    }
-  }
-
-  private static String chat(OllamaChatModel model, String prompt) {
-    return model.chat(UserMessage.from(prompt)).aiMessage().text();
   }
 
   // ── Parsing helpers (package-private for unit testing) ───────────────────────
@@ -395,10 +403,11 @@ public class GenerateWithPlanTool {
       String plan,
       String generated,
       AcceptanceResult acceptance,
+      BuildVerifier.Result build,
       int attempts) {
 
-    boolean accepted = acceptance != null && acceptance.accepted();
-    boolean maxRetries = !accepted && attempts >= MAX_CODER_ATTEMPTS;
+    boolean accepted = acceptance.accepted();
+    boolean maxRetries = !accepted;
 
     StringBuilder sb = new StringBuilder();
     sb.append("## Implementation: ").append(description).append("\n\n");
@@ -406,7 +415,7 @@ public class GenerateWithPlanTool {
     sb.append("**Commit:** `").append(sha).append("`\n");
     sb.append("**Verdict:** ").append(accepted ? "ACCEPT" : "REWORK").append("\n");
     sb.append("**Coder attempts:** ").append(attempts).append(" / ").append(MAX_CODER_ATTEMPTS);
-    sb.append("\n");
+    sb.append("\n").append(build.summary()).append("\n");
 
     if (maxRetries) {
       sb.append(
@@ -414,29 +423,27 @@ public class GenerateWithPlanTool {
               + "Manual review recommended.\n");
     }
 
-    sb.append("\nTo accept:\n```\ngit merge ").append(proposalBranch).append("\n```\n");
-    sb.append("To discard:\n```\ngit push origin --delete ").append(proposalBranch).append("\n```");
+    sb.append('\n').append(ToolSupport.acceptDiscard(proposalBranch).strip());
 
     sb.append("\n\n---\n\n### Implementation Plan\n\n").append(plan.strip());
 
-    sb.append("\n\n---\n\n### Generated Code\n\n```java\n")
-        .append(generated != null ? generated.strip() : "")
-        .append("\n```");
+    sb.append("\n\n---\n\n### Generated Code\n\n```java\n").append(generated).append("\n```");
 
-    if (acceptance != null && !acceptance.blockers().isEmpty()) {
+    if (!acceptance.blockers().isEmpty()) {
       sb.append("\n\n---\n\n### Blockers\n");
       for (String b : acceptance.blockers()) {
         sb.append("\n- ").append(b);
       }
     }
 
-    if (acceptance != null && !acceptance.suggestions().isEmpty()) {
+    if (!acceptance.suggestions().isEmpty()) {
       sb.append("\n\n---\n\n### Suggestions\n");
       for (String s : acceptance.suggestions()) {
         sb.append("\n- ").append(s);
       }
     }
 
+    sb.append(BuildVerifier.failureSection(build));
     return sb.toString();
   }
 }

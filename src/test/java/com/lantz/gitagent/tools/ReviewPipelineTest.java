@@ -1,0 +1,45 @@
+package com.lantz.gitagent.tools;
+
+import static com.lantz.gitagent.GitFixture.FOO;
+import static com.lantz.gitagent.GitFixture.FOO_PATH;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+import com.lantz.gitagent.GitFixture;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ReviewPipelineTest {
+
+  @TempDir Path tmp;
+
+  @Test
+  void blankCoderOutput_isNoChange_andCriticsAreNotCalled() throws Exception {
+    GitFixture fx = GitFixture.create(tmp);
+    OllamaChatModel critic1 = mock(OllamaChatModel.class);
+    OllamaChatModel critic2 = mock(OllamaChatModel.class);
+    OllamaChatModel coder = GitFixture.model("<think>hmm</think>");
+    ReviewPipeline pipeline = new ReviewPipeline(fx.git, coder, critic1, critic2);
+    File tree = fx.workspace.checkout("demo", "main", "pipeline/blank");
+    try {
+      File file = new File(tree, FOO_PATH);
+
+      ReviewPipeline.FileReview review = pipeline.review(tree, file, FOO_PATH);
+
+      assertThat(review.changed()).isFalse();
+      assertThat(Files.readString(file.toPath())).isEqualTo(FOO);
+      verify(coder).chat(any(UserMessage.class));
+      verifyNoInteractions(critic1, critic2);
+    } finally {
+      fx.workspace.remove(tree);
+    }
+  }
+}

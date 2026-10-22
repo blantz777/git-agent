@@ -1,0 +1,125 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.lantz.gitagent.config.GitAgentProperties;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class BuildVerifierTest {
+
+  @TempDir Path tmp;
+
+  private BuildVerifier verifier(String command, Duration timeout, boolean enabled) {
+    GitAgentProperties p = new GitAgentProperties();
+    p.getVerify().setCommand(command);
+    p.getVerify().setTimeout(timeout);
+    p.getVerify().setEnabled(enabled);
+    return new BuildVerifier(p);
+  }
+
+  private BuildVerifier verifier(String command) {
+    return verifier(command, Duration.ofSeconds(30), true);
+  }
+
+  @Test
+  void disabled_skipped() {
+    BuildVerifier.Result r = verifier("exit 1", Duration.ofSeconds(5), false).verify(tmp.toFile());
+    assertThat(r.status()).isEqualTo(BuildVerifier.Status.SKIPPED);
+    assertThat(r.ok()).isTrue();
+    assertThat(r.summary())
+        .isEqualTo("**Build check:** skipped (disabled by git-agent.verify.enabled)");
+  }
+
+  @Test
+  void dotSlashCommandAbsent_skipped() {
+    BuildVerifier.Result r = verifier("  ./ok.sh --flag ").verify(tmp.toFile());
+    assertThat(r.status()).isEqualTo(BuildVerifier.Status.SKIPPED);
+    assertThat(r.output()).isEqualTo("./ok.sh not found in repo");
+  }
+
+  @Test
+  void dotSlashCommandIsDirectory_skipped() throws Exception {
+    Files.createDirectories(tmp.resolve("ok.sh"));
+    assertThat(verifier("./ok.sh").verify(tmp.toFile()).status())
+        .isEqualTo(BuildVerifier.Status.SKIPPED);
+  }
+
+  @Test
+  void dotSlashCommandPresent_passed() throws Exception {
+    Path script = Files.writeString(tmp.resolve("ok.sh"), "#!/bin/sh\necho built \"$1\"\n");
+    assertThat(script.toFile().setExecutable(true)).isTrue();
+    BuildVerifier.Result r = verifier("./ok.sh arg").verify(tmp.toFile());
+    assertThat(r.status()).isEqualTo(BuildVerifier.Status.PASSED);
+    assertThat(r.output()).isEqualTo("built arg");
+    assertThat(r.ok()).isTrue();
+    assertThat(r.summary()).isEqualTo("**Build check:** passed");
+    assertThat(BuildVerifier.failureSection(r)).isEmpty();
+  }
+
+  @Test
+  void nonZeroExit_failed() {
+    BuildVerifier.Result r = verifier("echo oops >&2; exit 1").verify(tmp.toFile());
+    assertThat(r.status()).isEqualTo(BuildVerifier.Status.FAILED);
+    assertThat(r.ok()).isFalse();
+    assertThat(r.output()).isEqualTo("oops");
+    assertThat(r.summary()).contains("FAILED");
+    assertThat(BuildVerifier.failureSection(r))
+        .isEqualTo("\n\n---\n\n### Build output\n\n```\noops\n```\n");
+    assertThat(BuildVerifier.coderFeedback(r))
+        .isEqualTo("The previous version failed to compile. Build output:\noops");
+  }
+
+  @Test
+  void timeout_failed() {
+    long start = System.nanoTime();
+    BuildVerifier.Result r = verifier("sleep 5", Duration.ofSeconds(1), true).verify(tmp.toFile());
+    assertThat(r.status()).isEqualTo(BuildVerifier.Status.FAILED);
+    assertThat(r.output()).startsWith("Timed out after PT1S");
+    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+  }
+
+  @Test
+  void longOutput_keepsTail() {
+    BuildVerifier.Result r = verifier("seq 1 200").verify(tmp.toFile());
+    assertThat(r.output()).startsWith("…\n121\n").endsWith("\n200");
+    assertThat(r.output().lines().count()).isEqualTo(BuildVerifier.OUTPUT_TAIL_LINES + 1);
+  }
+
+  @Test
+  void missingTreeDir_failedCouldNotRun() {
+    File missing = tmp.resolve("missing").toFile();
+    BuildVerifier.Result r = verifier("true").verify(missing);
+    assertThat(r.status()).isEqualTo(BuildVerifier.Status.FAILED);
+    assertThat(r.output()).startsWith("Could not run build:");
+  }
+
+  @Test
+  void interrupted_failed() {
+    Thread.currentThread().interrupt();
+    try {
+      BuildVerifier.Result r = verifier("sleep 3").verify(tmp.toFile());
+      assertThat(r.status()).isEqualTo(BuildVerifier.Status.FAILED);
+      assertThat(r.output()).isEqualTo("Build interrupted");
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void coderFeedback_truncatesLongOutput() {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < 100; i++) {
+      sb.append("line").append(i).append('\n');
+    }
+    String fb =
+        BuildVerifier.coderFeedback(
+            new BuildVerifier.Result(BuildVerifier.Status.FAILED, sb.toString()));
+    assertThat(fb).contains("more lines — see the build log").doesNotContain("line99");
+  }
+}

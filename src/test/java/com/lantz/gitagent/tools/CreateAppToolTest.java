@@ -3,11 +3,24 @@ package com.lantz.gitagent.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.lantz.gitagent.GitFixture;
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitRunner;
 import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 @DisplayName("CreateAppTool")
 class CreateAppToolTest {
@@ -91,6 +104,13 @@ class CreateAppToolTest {
     @DisplayName("duplicates are deduplicated")
     void duplicatesDeduped() {
       assertThat(CreateAppTool.parseTypes("react+react")).containsExactly(AppType.REACT);
+    }
+
+    @Test
+    @DisplayName("aliases of the same type are deduplicated")
+    void aliasDuplicatesDeduped() {
+      assertThat(CreateAppTool.parseTypes("mobile+react-native+api+backend"))
+          .containsExactly(AppType.REACT_NATIVE, AppType.BACKEND);
     }
 
     @Test
@@ -239,6 +259,283 @@ class CreateAppToolTest {
     void lastBlockWithoutEndMarker() {
       String input = "=== FILE: a.txt ===\ncontent here\n";
       assertThat(CreateAppTool.parseFiles(input)).containsKey("a.txt");
+    }
+  }
+
+  @Nested
+  @DisplayName("parseFiles content cleaning")
+  class ParseFilesCleaning {
+
+    @Test
+    @DisplayName("content goes through LlmText.code: single trailing newline, fences unwrapped")
+    void contentIsCleaned() {
+      String input =
+          "=== FILE: a.ts ===\n```ts\nconst a = 1;\n```\n\n=== END ===\n=== FILE: b.txt ===\nb\n\n\n=== END ===";
+      Map<String, String> files = CreateAppTool.parseFiles(input);
+      assertThat(files.get("a.ts")).isEqualTo("const a = 1;\n");
+      assertThat(files.get("b.txt")).isEqualTo("b\n");
+    }
+
+    @Test
+    @DisplayName("path line without newline or with empty path is skipped")
+    void malformedSectionsSkipped() {
+      assertThat(CreateAppTool.parseFiles("=== FILE: a.txt")).isEmpty();
+      assertThat(CreateAppTool.parseFiles("=== FILE:  ===\ncontent\n=== END ===")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("empty body gives empty content")
+    void emptyBody() {
+      assertThat(CreateAppTool.parseFiles("=== FILE: e.txt ===\n=== END ==="))
+          .containsEntry("e.txt", "");
+    }
+  }
+
+  @Nested
+  @DisplayName("parsePlanPaths / isBinary / priorFilesContext")
+  class PlanHelpers {
+
+    @Test
+    @DisplayName("extracts file paths in plan order, ignoring directories and prose")
+    void parsePlanPaths() {
+      String plan =
+          String.join(
+              "\n",
+              "Here is the plan:",
+              "1. package.json — npm manifest",
+              "2) `src/main.tsx` — entry",
+              "3. **vite.config.ts** — config",
+              "4. src/ — source directory",
+              "5. Dockerfile — container",
+              "6. README — no extension, not a known name",
+              "7. package.json — duplicate",
+              "8. src/App.tsx: main component",
+              "9. gradlew",
+              "- src/notNumbered.ts — bullet, ignored",
+              "10. app/[id].tsx — dynamic route",
+              "11. bin/run — script without extension");
+      assertThat(CreateAppTool.parsePlanPaths(plan))
+          .containsExactly(
+              "package.json",
+              "src/main.tsx",
+              "vite.config.ts",
+              "Dockerfile",
+              "src/App.tsx",
+              "gradlew",
+              "app/[id].tsx",
+              "bin/run");
+    }
+
+    @Test
+    @DisplayName("'path:' form — '1. src/App.tsx: main component' → src/App.tsx")
+    void colonAfterPath() {
+      assertThat(CreateAppTool.parsePlanPaths("1. src/App.tsx: main component"))
+          .containsExactly("src/App.tsx");
+      assertThat(CreateAppTool.parsePlanPaths("1. `src/App.tsx`: main component"))
+          .containsExactly("src/App.tsx");
+    }
+
+    @Test
+    @DisplayName("isBinary by extension, case-insensitive")
+    void isBinary() {
+      assertThat(CreateAppTool.isBinary("public/logo.PNG")).isTrue();
+      assertThat(CreateAppTool.isBinary("gradle/wrapper/gradle-wrapper.jar")).isTrue();
+      assertThat(CreateAppTool.isBinary("src/App.tsx")).isFalse();
+      assertThat(CreateAppTool.isBinary("Makefile")).isFalse();
+    }
+
+    @Test
+    @DisplayName("priorFilesContext: empty, included, and over budget")
+    void priorFilesContext() {
+      assertThat(CreateAppTool.priorFilesContext(Map.of())).isEmpty();
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("a.txt", "A\n");
+      files.put("big.txt", "x".repeat(CreateAppTool.CONTEXT_BUDGET_CHARS));
+      files.put("c.txt", "C\n");
+      String ctx = CreateAppTool.priorFilesContext(files);
+      assertThat(ctx)
+          .startsWith("Files generated so far:")
+          .contains("=== FILE: a.txt ===\nA\n=== END ===")
+          .contains("(remaining files omitted for length)")
+          .doesNotContain("big.txt")
+          .doesNotContain("c.txt");
+    }
+  }
+
+  // ── createApp end-to-end ──────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("createApp")
+  class CreateApp {
+
+    @TempDir Path tmp;
+    GitAgentProperties props;
+    GitRunner git;
+    final List<String> coderPrompts = new CopyOnWriteArrayList<>();
+
+    @BeforeEach
+    void setUp() {
+      props = new GitAgentProperties();
+      props.setWorkspace(tmp.resolve("ws").toString());
+      props.setNewRepoUrlTemplate("ssh://git.example.test/{name}.git");
+      git = new GitRunner(props);
+    }
+
+    private CreateAppTool tool(String plan, Function<String, String> coder) {
+      OllamaChatModel planner = GitFixture.model("<think>designing</think>" + plan);
+      OllamaChatModel coderModel =
+          GitFixture.model(
+              p -> {
+                coderPrompts.add(p);
+                return coder.apply(p);
+              });
+      return new CreateAppTool(git, props, planner, coderModel);
+    }
+
+    private File newDir(String name) {
+      return tmp.resolve("ws/new").resolve(name).toFile();
+    }
+
+    @Test
+    @DisplayName("per-file generation from the plan; binary and blank files skipped; committed")
+    void perFileGeneration() throws Exception {
+      String plan =
+          "1. package.json — manifest\n2. src/App.tsx: component\n3. public/logo.png — logo\n"
+              + "4. src/empty.ts — coder returns nothing";
+      CreateAppTool t =
+          tool(
+              plan,
+              p -> {
+                if (p.contains("Now write the complete content of: package.json")) {
+                  return "```json\n{ \"name\": \"todo\" }\n```";
+                }
+                if (p.contains("Now write the complete content of: src/App.tsx")) {
+                  return "export const App = () => null;";
+                }
+                return "<think>nothing</think>";
+              });
+
+      String report = t.createApp("A todo app", " todo ", "react");
+
+      File repo = newDir("todo");
+      assertThat(Files.readString(repo.toPath().resolve("package.json")))
+          .isEqualTo("{ \"name\": \"todo\" }\n");
+      assertThat(Files.readString(repo.toPath().resolve("src/App.tsx")))
+          .isEqualTo("export const App = () => null;\n");
+      assertThat(new File(repo, "public/logo.png")).doesNotExist();
+      assertThat(new File(repo, "src/empty.ts")).doesNotExist();
+      assertThat(git.run(repo, "log", "--format=%s"))
+          .isEqualTo("chore: initial scaffold — A todo app [git-agent]\n");
+      assertThat(git.run(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()).isEqualTo("main");
+      assertThat(git.run(repo, "status", "--porcelain")).isEmpty();
+
+      assertThat(coderPrompts).hasSize(3); // logo.png never sent to the coder
+      assertThat(coderPrompts.get(0)).doesNotContain("Files generated so far");
+      assertThat(coderPrompts.get(1))
+          .contains("Files generated so far")
+          .contains("=== FILE: package.json ===")
+          .contains("Tech stack: Vite 5 + React 18");
+      assertThat(report)
+          .startsWith("# App scaffolded: todo")
+          .contains("## todo (React (Vite + TypeScript))")
+          .contains("**Local path:** `" + repo.getAbsolutePath() + "`")
+          .contains("**Files written:** 2")
+          .contains("**Not generated (binary or failed):** `public/logo.png` `src/empty.ts`")
+          .contains("git remote add origin ssh://git.example.test/todo.git");
+    }
+
+    @Test
+    @DisplayName(
+        "plan without paths → single multi-file call; escaping and unwritable paths skipped")
+    void fallbackSingleCall() throws Exception {
+      String generated =
+          "<think>all files</think>"
+              + "=== FILE: build.gradle.kts ===\nplugins {}\n=== END ===\n"
+              + "=== FILE: ../escape.txt ===\nbad\n=== END ===\n"
+              + "=== FILE: .git/config ===\nbad\n=== END ===\n"
+              + "=== FILE: a ===\nfile a\n=== END ===\n"
+              + "=== FILE: a/b.txt ===\nunder a file\n=== END ===\n"
+              + "=== FILE: empty.txt ===\n=== END ===\n";
+      CreateAppTool t = tool("A Spring Boot app with a controller.", p -> generated);
+
+      String report = t.createApp("An API", "svc", "backend");
+
+      File repo = newDir("svc");
+      assertThat(coderPrompts).hasSize(1);
+      assertThat(coderPrompts.get(0)).contains("=== FILE: path/to/file.ext ===");
+      assertThat(Files.readString(repo.toPath().resolve("build.gradle.kts")))
+          .isEqualTo("plugins {}\n");
+      assertThat(Files.readString(repo.toPath().resolve("a"))).isEqualTo("file a\n");
+      assertThat(Files.readString(repo.toPath().resolve("empty.txt"))).isEqualTo("\n");
+      assertThat(tmp.resolve("ws/new/escape.txt")).doesNotExist();
+      assertThat(report).contains("**Files written:** 3").doesNotContain("Not generated");
+      assertThat(git.run(repo, "ls-files")).doesNotContain("escape").contains("build.gradle.kts");
+    }
+
+    @Test
+    @DisplayName("written == 0 throws and leaves no directory")
+    void nothingWritten_throws_noDirectory() {
+      CreateAppTool t = tool("no paths here", p -> "=== FILE: ../x.txt ===\nx\n=== END ===");
+      assertThatThrownBy(() -> t.createApp("x", "empty-app", "react"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("no usable files for empty-app");
+      assertThat(newDir("empty-app")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("multiple types → one suffixed repo each")
+    void multipleTypes() {
+      CreateAppTool t = tool("1. README.md — readme", p -> "# readme");
+      String report = t.createApp("x", "shop", "react+backend");
+      assertThat(newDir("shop-web")).isDirectory();
+      assertThat(newDir("shop-api")).isDirectory();
+      assertThat(newDir("shop")).doesNotExist();
+      assertThat(report)
+          .contains("## shop-web (React")
+          .contains("## shop-api (Spring Boot")
+          .contains("ssh://git.example.test/shop-api.git");
+    }
+
+    @Test
+    @DisplayName("existing directory refused before anything is generated")
+    void existingDirectoryRefused() {
+      assertThat(newDir("shop-api").mkdirs()).isTrue();
+      CreateAppTool t = tool("1. README.md — readme", p -> "# readme");
+      assertThatThrownBy(() -> t.createApp("x", "shop", "react+backend"))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Directory already exists");
+      assertThat(newDir("shop-web")).doesNotExist();
+      assertThat(coderPrompts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("cannot create the repo directory → IllegalStateException")
+    void mkdirsFails() throws Exception {
+      Path file = Files.writeString(tmp.resolve("plain"), "x");
+      props.setWorkspace(file.toString());
+      CreateAppTool t = tool("1. README.md — readme", p -> "# readme");
+      assertThatThrownBy(() -> t.createApp("x", "app", "react"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("Cannot create");
+    }
+
+    @Test
+    @DisplayName("invalid baseName, description and type are rejected")
+    void invalidInputs() {
+      CreateAppTool t = tool("", p -> "");
+      for (String bad : new String[] {null, "", " ", "../x", "-x", "a/b", "a b", "x".repeat(101)}) {
+        assertThatThrownBy(() -> t.createApp("desc", bad, "react"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Invalid baseName");
+      }
+      assertThatThrownBy(() -> t.createApp(null, "a", "react"))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("description is required");
+      assertThatThrownBy(() -> t.createApp(" ", "a", "react"))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> t.createApp("d", "a", null))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("No valid type");
     }
   }
 }

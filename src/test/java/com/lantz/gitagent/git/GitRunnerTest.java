@@ -1,0 +1,162 @@
+package com.lantz.gitagent.git;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.lantz.gitagent.config.GitAgentProperties;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class GitRunnerTest {
+
+  @TempDir Path tmp;
+
+  private GitAgentProperties props(String key) {
+    GitAgentProperties p = new GitAgentProperties();
+    p.setSshKey(key);
+    p.setCommitName("Agent Name");
+    p.setCommitEmail("agent@example.test");
+    p.setGitTimeout(Duration.ofSeconds(30));
+    return p;
+  }
+
+  // ── sshCommand ────────────────────────────────────────────────────────────
+
+  @Test
+  void sshCommand_nullBlankOrMissingKey_noIdentity() {
+    String base = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new";
+    assertThat(GitRunner.sshCommand(null)).isEqualTo(base);
+    assertThat(GitRunner.sshCommand("  ")).isEqualTo(base);
+    assertThat(GitRunner.sshCommand(tmp.resolve("missing").toString())).isEqualTo(base);
+  }
+
+  @Test
+  void sshCommand_directoryAsKey_noIdentity() {
+    assertThat(GitRunner.sshCommand(tmp.toString())).doesNotContain("-i");
+  }
+
+  @Test
+  void sshCommand_existingKey_addsQuotedIdentity() throws IOException {
+    Path key = Files.writeString(tmp.resolve("id_key"), "k");
+    assertThat(GitRunner.sshCommand(key.toString()))
+        .isEqualTo(
+            "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -i '"
+                + key
+                + "'");
+  }
+
+  @Test
+  void sshCommand_keyWithSingleQuote_isEscaped() throws IOException {
+    Path key = Files.writeString(tmp.resolve("it's key"), "k");
+    assertThat(GitRunner.sshCommand(key.toString())).endsWith("-i '" + tmp + "/it'\\''s key'");
+  }
+
+  // ── environment ───────────────────────────────────────────────────────────
+
+  @Test
+  void environment_containsSshPromptAndIdentity() throws IOException {
+    Path key = Files.writeString(tmp.resolve("id"), "k");
+    Map<String, String> env = new GitRunner(props(key.toString())).environment();
+    assertThat(env)
+        .containsEntry("GIT_TERMINAL_PROMPT", "0")
+        .containsEntry("GIT_AUTHOR_NAME", "Agent Name")
+        .containsEntry("GIT_AUTHOR_EMAIL", "agent@example.test")
+        .containsEntry("GIT_COMMITTER_NAME", "Agent Name")
+        .containsEntry("GIT_COMMITTER_EMAIL", "agent@example.test")
+        .containsEntry("GIT_SSH_COMMAND", GitRunner.sshCommand(key.toString()));
+    assertThat(env.get("GIT_SSH_COMMAND")).contains("BatchMode=yes").contains("-i '");
+  }
+
+  @Test
+  void constructor_acceptsNullBlankAndMissingKeys() {
+    assertThat(new GitRunner(props(null)).environment().get("GIT_SSH_COMMAND"))
+        .doesNotContain("-i");
+    assertThat(new GitRunner(props("")).environment()).isNotEmpty();
+    assertThat(new GitRunner(props(tmp.resolve("nope").toString())).environment()).isNotEmpty();
+  }
+
+  // ── run / test ────────────────────────────────────────────────────────────
+
+  @Test
+  void run_returnsStdout_andCommitsUseConfiguredIdentity() {
+    GitRunner git = new GitRunner(props(null));
+    File repo = tmp.resolve("r").toFile();
+    git.run(tmp.toFile(), "init", "--quiet", repo.getAbsolutePath());
+    git.run(repo, "commit", "--allow-empty", "--quiet", "-m", "first");
+    assertThat(git.run(repo, "log", "-1", "--format=%an <%ae>|%cn <%ce>"))
+        .isEqualTo("Agent Name <agent@example.test>|Agent Name <agent@example.test>\n");
+  }
+
+  @Test
+  void run_nonZeroExit_throwsGitExceptionWithStderr() {
+    GitRunner git = new GitRunner(props(null));
+    assertThatThrownBy(() -> git.run(tmp.toFile(), "rev-parse", "--verify", "HEAD"))
+        .isInstanceOf(GitRunner.GitException.class)
+        .hasMessageStartingWith("git rev-parse failed (exit 128)")
+        .hasMessageContaining("not a git repository");
+  }
+
+  @Test
+  void test_probeReturnsExitStatus() {
+    GitRunner git = new GitRunner(props(null));
+    assertThat(git.test(tmp.toFile(), "--version")).isTrue();
+    assertThat(git.test(tmp.toFile(), "rev-parse", "--git-dir")).isFalse();
+  }
+
+  @Test
+  void run_timeout_throws() {
+    GitAgentProperties p = props(null);
+    p.setGitTimeout(Duration.ofMillis(300));
+    GitRunner git = new GitRunner(p);
+    assertThatThrownBy(() -> git.run(tmp.toFile(), "-c", "alias.slow=!sleep 5", "slow"))
+        .isInstanceOf(GitRunner.GitException.class)
+        .hasMessageContaining("timed out after PT0.3S");
+  }
+
+  @Test
+  void test_timeout_throws() {
+    GitAgentProperties p = props(null);
+    p.setGitTimeout(Duration.ofMillis(300));
+    GitRunner git = new GitRunner(p);
+    assertThatThrownBy(() -> git.test(tmp.toFile(), "-c", "alias.slow=!sleep 5", "slow"))
+        .isInstanceOf(GitRunner.GitException.class)
+        .hasMessageContaining("timed out");
+  }
+
+  @Test
+  void run_missingWorkDir_wrapsIOException() {
+    GitRunner git = new GitRunner(props(null));
+    assertThatThrownBy(() -> git.run(tmp.resolve("missing").toFile(), "status"))
+        .isInstanceOf(GitRunner.GitException.class)
+        .hasMessageStartingWith("git status error:")
+        .hasCauseInstanceOf(IOException.class);
+  }
+
+  @Test
+  void run_interrupted_throwsAndKeepsInterruptFlag() {
+    GitRunner git = new GitRunner(props(null));
+    Thread.currentThread().interrupt();
+    try {
+      assertThatThrownBy(() -> git.run(tmp.toFile(), "-c", "alias.slow=!sleep 3", "slow"))
+          .isInstanceOf(GitRunner.GitException.class)
+          .hasMessageContaining("interrupted")
+          .hasCauseInstanceOf(InterruptedException.class);
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void gitException_constructors() {
+    RuntimeException cause = new RuntimeException("c");
+    assertThat(new GitRunner.GitException("m", cause)).hasMessage("m").hasCause(cause);
+    assertThat(new GitRunner.GitException("m")).hasMessage("m").hasNoCause();
+  }
+}

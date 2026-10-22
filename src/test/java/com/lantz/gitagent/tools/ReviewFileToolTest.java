@@ -1,0 +1,97 @@
+package com.lantz.gitagent.tools;
+
+import static com.lantz.gitagent.GitFixture.FOO;
+import static com.lantz.gitagent.GitFixture.FOO_PATH;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+import com.lantz.gitagent.GitFixture;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ReviewFileToolTest {
+
+  @TempDir Path tmp;
+  GitFixture fx;
+  final List<String> criticPrompts = new CopyOnWriteArrayList<>();
+  OllamaChatModel critic1;
+  OllamaChatModel critic2;
+
+  @BeforeEach
+  void setUp() {
+    fx = GitFixture.create(tmp);
+    critic1 =
+        GitFixture.model(
+            p -> {
+              criticPrompts.add(p);
+              return "<think>hmm</think>1. Correctness finding";
+            });
+    critic2 = GitFixture.model("No issues found.");
+  }
+
+  private ReviewFileTool tool(OllamaChatModel coder) {
+    return new ReviewFileTool(
+        fx.workspace, new ReviewPipeline(fx.git, coder, critic1, critic2), fx.props);
+  }
+
+  @Test
+  void review_changedFile_reportsDiffAndCritics_restoresOriginal_removesClone() {
+    String revised = FOO.replace("return 1;", "return 42;");
+    String report =
+        tool(GitFixture.model("```java\n" + revised + "```")).reviewFile("demo:main:" + FOO_PATH);
+
+    assertThat(report)
+        .startsWith("## Review: `" + FOO_PATH + "` @ `main`")
+        .contains("```diff")
+        .contains("-    return 1;")
+        .contains("+    return 42;")
+        .contains("### Critic 1 — Correctness & Bugs\n\n1. Correctness finding")
+        .contains("### Critic 2 — Design Quality & Security\n\nNo issues found.");
+    assertThat(criticPrompts).hasSize(1);
+    assertThat(criticPrompts.get(0))
+        .contains("=== Original file ===\n" + FOO)
+        .contains("=== Proposed diff ===");
+    assertThat(fx.leftoverClones("review-file")).isZero();
+  }
+
+  @Test
+  void review_noChange_skipsCritics() {
+    String report = tool(GitFixture.model(FOO)).reviewFile("demo:main:" + FOO_PATH);
+    assertThat(report).contains("proposed no changes");
+    verify(critic1, never()).chat(any(UserMessage.class));
+    verify(critic2, never()).chat(any(UserMessage.class));
+  }
+
+  @Test
+  void review_missingFile_throws_andRemovesClone() {
+    ReviewFileTool t = tool(GitFixture.model(FOO));
+    assertThatThrownBy(() -> t.reviewFile("demo:main:src/Nope.java"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("File not found in branch");
+    assertThat(fx.leftoverClones("review-file")).isZero();
+  }
+
+  @Test
+  void review_requiresPath() {
+    ReviewFileTool t = tool(GitFixture.model(FOO));
+    assertThatThrownBy(() -> t.reviewFile("demo:main"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void formatReport_truncatesDiff() {
+    String report =
+        ReviewFileTool.formatReport(
+            "a.java", "main", new ReviewPipeline.FileReview("+1\n+2\n+3\n", "c1", "c2"), 1);
+    assertThat(report).contains("+1\n… (2 more lines — see a local review of the file)");
+  }
+}

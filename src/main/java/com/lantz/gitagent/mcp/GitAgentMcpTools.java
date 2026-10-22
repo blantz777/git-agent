@@ -90,8 +90,9 @@ public class GitAgentMcpTools implements McpToolProvider {
         "add_unit_tests",
         "Generates a complete JUnit 5 + Mockito test class for each Java source file identified "
             + "by the ref (single file, directory, or whole repo). Skips files that already have a "
-            + "corresponding test class. Commits all new test files to a proposal branch — the "
-            + "source branch is never modified. "
+            + "corresponding test class. Compiles the generated tests and repairs failures once. "
+            + "Commits all new test files to a proposal branch — the source branch is never "
+            + "modified. Can take many minutes. "
             + "Use this when the user asks to add tests, generate unit tests, or write tests for a class.",
         List.of(
             new ToolParameter(
@@ -124,6 +125,7 @@ public class GitAgentMcpTools implements McpToolProvider {
         "document_file",
         "Adds or updates Javadoc for all public classes, methods, and fields in a Java source file "
             + "or every .java file under a directory (recursive, excluding src/test/). "
+            + "Files where the model changed anything other than comments are rejected and listed. "
             + "Commits the changes to a proposal branch — the source branch is never modified. "
             + "Use this when the user asks to add documentation, add Javadoc, or document a file or directory.",
         List.of(
@@ -164,10 +166,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                     + "Example: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java")),
         prompt -> {
           String lower = prompt.toLowerCase();
-          return (lower.contains("review")
-                  || lower.contains("critique")
-                  || lower.contains("review_file"))
-              && lower.contains(":");
+          return (lower.contains("review") || lower.contains("critique")) && lower.contains(":");
         },
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
@@ -182,8 +181,9 @@ public class GitAgentMcpTools implements McpToolProvider {
   private ToolDefinition buildFixIssueTool() {
     return ToolDefinition.of(
         "fix_issue",
-        "Applies a described fix to a single source file, commits the result to a proposal branch, "
-            + "and pushes it to origin — the source branch is never modified. "
+        "Applies a described fix to a single source file, compiles it (retrying once on a build "
+            + "failure), commits the result to a proposal branch, and pushes it to origin — the "
+            + "source branch is never modified. "
             + "Use this when the user describes a bug or problem in a specific file and wants it fixed.",
         List.of(
             new ToolParameter(
@@ -214,7 +214,9 @@ public class GitAgentMcpTools implements McpToolProvider {
         "deep_code_review",
         "Runs a full Coder + dual-Critic review on every .java source file identified by the ref "
             + "(single file, directory, or whole repo — excluding src/test/). "
-            + "Returns an aggregated markdown report. Read-only — no changes are committed. "
+            + "Reviews at most 25 files per call (the rest are listed — call again with a narrower "
+            + "path). Returns an aggregated markdown report. Read-only — no changes are committed. "
+            + "Can take a long time. "
             + "Use this when the user asks to review a package, directory, or the whole project.",
         List.of(
             new ToolParameter(
@@ -249,7 +251,8 @@ public class GitAgentMcpTools implements McpToolProvider {
             + "react (Vite + TypeScript), react-native (Expo + TypeScript), and backend "
             + "(Spring Boot 3 / Java 21 / Gradle) — or any combination. "
             + "For combinations, each component gets its own repo suffixed with -web, -mobile, or -api. "
-            + "Returns local paths and push instructions for each created repo. "
+            + "Returns local paths and push instructions for each created repo. Generates one file "
+            + "per model call, so it can take a long time. "
             + "Use this when the user wants to create, scaffold, or bootstrap a new application.",
         List.of(
             new ToolParameter(
@@ -292,8 +295,9 @@ public class GitAgentMcpTools implements McpToolProvider {
         "generate_with_plan",
         "Multi-stage code generation pipeline: (1) Planner produces a numbered implementation "
             + "plan; (2) a plan sanity check verifies coverage of the original requirement, with "
-            + "one revision pass if gaps are found; (3) Coder implements the final plan and both "
-            + "Critics review the diff in parallel; (4) an Acceptance Agent classifies findings as "
+            + "one revision pass if gaps are found; (3) Coder implements the final plan, the build "
+            + "is compiled (failures go back to the Coder), and both Critics review the diff in "
+            + "parallel; (4) an Acceptance Agent classifies findings as "
             + "BLOCKER or SUGGESTION and issues an ACCEPT or REWORK verdict — on REWORK, "
             + "synthesised feedback goes back to the Coder (up to 3 total attempts). Results are "
             + "committed to a proposal branch — the source branch is never modified. "

@@ -1,0 +1,43 @@
+package com.lantz.gitagent.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+class OllamaConfigTest {
+
+  private OllamaConfig config(String criticBaseUrl) {
+    OllamaConfig c = new OllamaConfig();
+    ReflectionTestUtils.setField(c, "baseUrl", "http://127.0.0.1:1");
+    ReflectionTestUtils.setField(c, "criticBaseUrl", criticBaseUrl);
+    ReflectionTestUtils.setField(c, "plannerModel", "p");
+    ReflectionTestUtils.setField(c, "plannerNumCtx", 1024);
+    ReflectionTestUtils.setField(c, "coderModel", "c");
+    ReflectionTestUtils.setField(c, "coderNumCtx", 1024);
+    ReflectionTestUtils.setField(c, "criticModel", "k");
+    ReflectionTestUtils.setField(c, "criticNumCtx", 1024);
+    ReflectionTestUtils.setField(c, "timeout", Duration.ofSeconds(1));
+    return c;
+  }
+
+  @Test
+  void beans_build_forBlankNullAndExplicitCriticUrl() {
+    for (String critic : new String[] {null, " ", "http://127.0.0.1:2"}) {
+      OllamaConfig c = config(critic);
+      assertThat(c.plannerChatModel()).isNotNull();
+      assertThat(c.coderChatModel()).isNotNull();
+      assertThat(c.critic1ChatModel()).isNotNull();
+      assertThat(c.critic2ChatModel()).isNotNull();
+    }
+    assertThat((String) ReflectionTestUtils.invokeMethod(config(null), "effectiveCriticBaseUrl"))
+        .isEqualTo("http://127.0.0.1:1");
+    assertThat((String) ReflectionTestUtils.invokeMethod(config(""), "effectiveCriticBaseUrl"))
+        .isEqualTo("http://127.0.0.1:1");
+    assertThat(
+            (String)
+                ReflectionTestUtils.invokeMethod(config("http://x:2"), "effectiveCriticBaseUrl"))
+        .isEqualTo("http://x:2");
+  }
+}
