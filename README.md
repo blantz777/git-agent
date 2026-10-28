@@ -68,6 +68,29 @@ To build without running quality gates:
 Unlike the ai-router, git-agent has no native libraries and does not require special JVM flags —
 `./run.sh` is a thin wrapper that simply runs `java -jar`.
 
+## Status page
+
+Open `http://defiant.blantz.net:8082/` (or `http://localhost:8082/` on the host) in a browser.
+The page shows:
+
+- **Ollama backends** — one card per role (planner, coder, critic) with its model, endpoint and
+  context window, and whether the endpoint is reachable with the model pulled. Rechecked every 30 s.
+- **In-flight runs** — tool calls running now, with their arguments and elapsed time.
+- **Recent runs** — the last 50 finished calls: ok or error, how long they took, the first line of
+  the report (or the exception), and the `git-agent/…` proposal branch a write-back tool pushed.
+- **Configuration** — registered repos, workspace, commit identity, build check, report limits, and
+  the tool list.
+
+Run history is kept in memory, so it starts empty after a restart. A call keeps running (and is
+recorded when it ends) even if the caller — e.g. the router's `timeout-seconds` — gave up first.
+
+The same data is available as JSON:
+
+```bash
+curl -s localhost:8082/api/status          # service, config, tools, runs.inFlight, runs.recent
+curl -s localhost:8082/api/status/ollama   # {"status":"UP"|"DOWN","endpoints":{url: "ok" | problem}}
+```
+
 ## Configuration
 
 All settings live in `src/main/resources/application.properties`. Override any property at runtime
@@ -114,7 +137,8 @@ The key (`Ai-router`, `ingest-watcher`) is the short name used in tool refs.
 | `ollama.timeout` | `PT10M` | Ollama HTTP timeout (ISO-8601 duration) |
 
 `GET /actuator/health` includes an `ollama` component that checks each endpoint is reachable and
-has these models pulled; the same check is logged at startup.
+has these models pulled; the same check is logged at startup and shown on the
+[status page](#status-page).
 
 ## Integration with ai-router
 

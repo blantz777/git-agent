@@ -1,142 +1,166 @@
 # Git Agent MCP Service — Design
 
-**Status:** Implementation complete — all six tools built and verified; pending M2 Ultra deployment  
-**Depends on:** Mac Studio M2 Ultra (primary inference node), Mac Studio M2 Max (critics at 10.0.1.247), local git server with SSH access  
-**Related:** `Retired_Hardware_Reuse_Design.docx` (Mac Pro code-execution sandbox role)
+**Status:** Implemented — seven tools, build verification and a status page; runs on `defiant`
+next to the router (refreshed 2026-10-28 to match the code)  
+**Depends on:** Mac Studio M1 Ultra 64GB (planner/coder, `10.0.1.246`), Mac Studio M2 Max
+(critics, `10.0.1.247`), Synology git server over SSH (`synology.blantz.net:29418`)  
+**Related:** `Retired_Hardware_Reuse_Design.docx` (Mac Pro code-execution sandbox role);
+operational reference in `../CLAUDE.md` and `../README.md`
 
 ---
 
 ## 1. Overview
 
 `git-agent` is a standalone Spring Boot service that exposes git-aware code operations as MCP
-tools. The router imports it via the existing `mcpclient` mechanism and advertises its tools to
-Claude Code alongside the cluster's own tools. From the client's perspective, calling
-`review_file`, `add_unit_tests`, or `fix_issue` is identical to calling any other MCP tool —
-the git operations, Ollama inference, and diff generation are fully encapsulated inside the
-service.
+tools. The router imports it as an external HTTP MCP server (`com.lantz:mcpclient`) and advertises
+its tools to Claude Code alongside the cluster's own tools. From the client's perspective, calling
+`review_file`, `add_unit_tests` or `fix_issue` is identical to calling any other MCP tool — the git
+operations, Ollama inference, build checks and diff generation are all inside the service.
 
 ### Problem it solves
 
-The router's current `review_file` pipeline reads file content and passes it as raw text to
-the Coder and Critics. This forces chunking (4 000 chars per chunk, driven by the 8 k context
-window of the 7b models), produces bullet-point suggestions rather than an actionable revised
-file, and means Critics review the original code rather than a proposed change.
+The router's original `review_file` pipeline read file content and passed it as raw text to the
+Coder and Critics. That forced chunking (4 000 chars per chunk, driven by the 8 k context window of
+the 7b models of the time), produced bullet-point suggestions rather than an actionable revised
+file, and meant Critics reviewed the original code rather than a proposed change.
 
-Passing a git reference (`repo:branch:filepath`) instead of raw content fixes all three
-problems:
+Passing a git reference (`repo:branch:filepath`) instead of raw content fixes all three problems:
 
-| Current pipeline | git-agent pipeline |
+| Original router pipeline | git-agent pipeline |
 |---|---|
-| Router reads file, chunks at 4 000 chars | Service fetches full file via git, no chunking |
+| Router reads file, chunks at 4 000 chars | Service checks the branch out via git; whole file, no chunking |
 | Coder returns bullet-point suggestions | Coder returns a complete revised file |
 | Critics review the original code | Critics review a compact `git diff` |
 | No traceability | Every operation tied to a repo/branch/commit |
-| No write-back | Optional commit of Coder output back to branch |
+| No write-back | Write-back tools push a proposal branch; the source branch is never touched |
+| No ground truth | Generated code is compiled before it is committed |
 
 ---
 
 ## 2. Infrastructure
 
-### 2.1 Host: Mac Studio M2 Ultra (`<ULTRA_IP>`)
+### 2.1 Placement
 
-The service runs on the M2 Ultra for two reasons:
+git-agent runs on **`defiant`** (Mac Studio M1 Ultra 128GB, `10.0.0.247`), co-located with the
+router (`defiant.blantz.net:8080`); git-agent listens on `:8082`. It does no inference itself — every
+model call goes over the LAN to Ollama on the plan/code and critic nodes, which are the same
+placements as the router's `ultra-plan` / `ultra-code` / `macstudio-critic*` backends:
 
-1. **Ollama co-location for the heavy calls** — Coder and Planner calls go to `localhost:11434`
-   on the Ultra. These are the most context-intensive steps; keeping them local avoids a network
-   hop and model-swap contention from a remote caller.
-2. **Node utilisation** — when no git-agent tool call is in flight, the Ultra continues serving
-   Strong/Planner/Coder traffic. The node is never idle.
+| Role | Node | Ollama endpoint | Model | `numCtx` |
+|---|---|---|---|---|
+| Planner (plan, sanity check, acceptance judge, `create_app` file plan) | M1 Ultra 64GB | `http://10.0.1.246:11434` | `qwen3.6:35b-mlx` | 32768 |
+| Coder (revise, fix, Javadoc, tests, generate, scaffold) | M1 Ultra 64GB | `http://10.0.1.246:11434` | `qwen3.8:27b-mlx` | 32768 |
+| Critic 1 (correctness) and Critic 2 (design/security) | M2 Max | `http://10.0.1.247:11434` | `qwen3.6:35b-mlx` | 32768 |
 
-The M2 Ultra runs:
-- `qwen3.8:27b-mlx` — Coder role (swaps in on demand alongside the 235b model)
-- `qwen3:235b-a22b` — Planner / StrongAgent role (upgrade from `qwen3:30b-a3b` on M2 Max)
+Model settings that are hardcoded in `OllamaConfig` rather than properties:
 
-Critic calls go **over the network** to the M2 Max (10.0.1.247), which runs `qwen2.5:32b` for
-the cluster's critic role. This is the only remote hop in the pipeline; Critics are parallel,
-fast relative to Coder, and the 32b upgrade (from the previous 7b) more than offsets the
-negligible LAN latency.
+- **Coder `.think(false)`** — `qwen3.8` reasons by default, which only adds latency to code output.
+  The planner prompts instead start with `/think`.
+- **`.truncate(false)` on all four beans** — Ollama otherwise silently truncates a prompt longer
+  than `numCtx` and answers from what is left. With it off, an over-budget call fails loudly.
+- One `ollama.timeout` (`PT10M`) for all four beans.
+
+Model output is always cleaned (`LlmText`): `<think>…</think>` blocks are stripped from every
+response, and file-producing calls also have markdown fences unwrapped.
+
+Critic 1 and Critic 2 are separate beans on the same model and run in parallel
+(`CompletableFuture`), so a review costs max(critic1, critic2), not the sum.
+
+The `OllamaHealthIndicator` checks at startup, on `/actuator/health` and on the status page that
+each endpoint answers `/api/tags` and has its configured models pulled.
 
 ### 2.2 Git server access
 
-- Local self-hosted git server (Gitea/Forgejo or bare SSH repos) on the LAN
-- SSH key pair generated on the Mac Studio; public key authorised on the git server
-- Service shells out to the system `git` binary via `ProcessBuilder` — no JGit dependency
-- Repos are addressed by short name (e.g. `Ai-router`) mapped to full SSH URLs in
-  `application.properties`
-- Git server: Synology NAS at `synology:29418` (non-standard SSH port)
-- No git server runs on the Mac Studio — the service SSHes from the Studio to the Synology
+- Git server: Synology NAS, SSH on the non-standard port 29418.
+- Repos are addressed by short name mapped to full SSH URLs in `application.properties`, e.g.
+  `git-agent.repos.Ai-router=ssh://brian@synology.blantz.net:29418/Ai-router.git`.
+- The service shells out to the system `git` binary (`GitRunner` → `ProcessRunner`) — no JGit.
+- Every git command is non-interactive: `GIT_SSH_COMMAND` sets `BatchMode=yes` (a missing
+  credential fails instead of hanging) and `StrictHostKeyChecking=accept-new`;
+  `GIT_TERMINAL_PROMPT=0`; commit identity comes from `GIT_AUTHOR_*` / `GIT_COMMITTER_*`, not
+  `~/.gitconfig`. Each command is killed after `git-agent.git-timeout` (`PT10M`).
 
-#### SSH key setup (one-time, on Mac Studio)
+#### SSH key (optional)
+
+`git-agent.ssh-key` defaults to `${user.home}/.ssh/id_git_agent`. If that file exists it is passed
+as `-i … -o IdentitiesOnly=yes`; if not, the default SSH identity and `~/.ssh/config` are used and
+a warning is logged at startup. On `defiant` no dedicated key exists, so the service uses the
+host's normal identity for the Synology. To give git-agent its own key:
 
 ```bash
-# 1. Generate a dedicated key pair for the git-agent service
-ssh-keygen -t ed25519 -f ~/.ssh/id_git_agent -C "git-agent@ultra.blantz.net" -N ""
-
-# 2. Add the Host alias to ~/.ssh/config so git resolves 'gitserver' correctly
-cat >> ~/.ssh/config << 'EOF'
-Host gitserver
-    HostName synology
-    Port 29418
-    User git
-    IdentityFile ~/.ssh/id_git_agent
-    StrictHostKeyChecking accept-new
-EOF
-
-# 3. Authorise the public key on the git server
-#    (copy the output of the next command and add it to the git server's authorised keys)
-cat ~/.ssh/id_git_agent.pub
-
-# 4. Smoke-test the connection (port 29418 via the alias)
-ssh -T gitserver
-
-# 5. Create the workspace directories
-sudo mkdir -p /opt/git-agent/repos /opt/git-agent/work
-sudo chown -R brian:staff /opt/git-agent
+ssh-keygen -t ed25519 -f ~/.ssh/id_git_agent -C "git-agent@defiant" -N ""
+cat ~/.ssh/id_git_agent.pub     # authorise this on the Synology git account
+GIT_SSH_COMMAND="ssh -i ~/.ssh/id_git_agent -o IdentitiesOnly=yes" \
+  git ls-remote ssh://brian@synology.blantz.net:29418/Ai-router.git   # smoke test
 ```
 
 ### 2.3 Local workspace layout
 
 ```
-/opt/git-agent/
+{git-agent.workspace}/              default ${user.home}/git-agent-workspace
 ├── repos/
-│   ├── Ai-router.git/        ← bare clone cache; updated by git fetch on each request
+│   ├── Ai-router.git/              bare cache; fetch refspec +refs/heads/*:refs/heads/*
 │   └── ingest-watcher.git/
-└── work/
-    └── {repo}/{proposal-branch}/   ← ephemeral local working directory; deleted after push
+├── work/
+│   └── {repo}/{tool}/{runId}/      per-run clone; deleted in a finally block
+└── new/
+    └── {repoName}/                 create_app output; kept
 ```
 
-Local working directories are ephemeral — created per tool call, used to perform edits,
-then **deleted from the server immediately after the proposal branch is pushed**. If the JVM
-exits mid-operation a startup cleanup pass removes any stale work directories.
+`repos/` and `work/` are created at startup; startup fails if the workspace is not writable.
 
-The proposal branch itself (on the git server) is **not** deleted. See Section 2.4.
+**Checkout = bare cache + `git clone --local`, not `git worktree`.** Per call, under a per-repo
+lock, `GitWorkspace.checkout()`:
 
----
+1. clones the bare cache on first use (`git clone --bare`);
+2. sets `remote.origin.fetch` to `+refs/heads/*:refs/heads/*` (a bare clone configures no
+   refspec, so a plain fetch would never move the cached branches) and runs `git fetch --prune`;
+3. checks the branch exists, then `git clone --local --branch={branch}` into
+   `work/{repo}/{tool}/{runId}` — a local clone hard-links the cache's objects, so it is nearly as
+   cheap as a worktree;
+4. re-points the clone's `origin` at the server, so a proposal branch is pushed straight to the
+   Synology and nothing accumulates in the cache.
+
+Because every run has its own clone, any number of runs can use the same branch at once (worktrees
+refuse a branch that is already checked out), and cleanup is deleting one directory. There is no
+startup sweep of `work/`; if the JVM is killed mid-run its clone is left behind and can be deleted
+by hand.
+
+`runId` is `yyyyMMdd-HHmmss-xxxx` (timestamp plus 4 random hex digits), so two runs in the same
+second never collide.
 
 ### 2.4 Proposal-branch model
 
-All write-back tools (`add_unit_tests`, `fix_issue`, `document_file`) follow a
-**propose-don't-commit-to-source** model:
+All write-back tools (`document_file`, `add_unit_tests`, `fix_issue`, `generate_with_plan`) follow
+a **propose-don't-commit-to-source** model:
 
-1. A new branch is created from the source branch named
-   `git-agent/{tool}/{source-branch}/{yyyyMMdd-HHmmss}` (e.g.
-   `git-agent/fix-issue/main/20240612-143022`).
-2. The Coder's output is committed to the proposal branch and pushed to the git server.
-3. The local working directory under `/opt/git-agent/work/` is deleted.
-4. The source branch is never touched.
+1. In the per-run clone, a branch `git-agent/{tool-slug}/{source-branch}/{runId}` is created from
+   the source branch (e.g. `git-agent/fix-issue/main/20261028-143022-9f3a`).
+2. The change is committed there and pushed to the git server (`git push origin
+   refs/heads/{proposal}`).
+3. The clone is deleted. The source branch is never modified.
 
-The proposal branch remains on the server until the user decides:
+The report always names the branch and commit, and ends with:
 
 | Action | Command |
 |---|---|
-| Accept — merge into source branch | `git merge git-agent/fix-issue/main/20240612-143022` |
-| Reject — delete the proposal branch | `git push origin --delete git-agent/fix-issue/main/20240612-143022` |
-| Abandon — do nothing; branch is pruned | Periodic `git remote prune` or manual cleanup |
+| Accept | `git fetch origin && git merge origin/{proposal}` |
+| Discard | `git push origin --delete {proposal}` |
 
-The tool return value always includes the proposal branch name so the user can act on it
-immediately.
+Commit-message tags: `[git-agent]` always; `[does-not-compile]` when the build check still failed
+after the retry; `[max-retries]` when `generate_with_plan` ran out of attempts without an ACCEPT.
+The best attempt is always committed, with the tag saying why it may need work.
 
-`review_file` does not write back to any branch and is unaffected by this model.
+`review_file` and `deep_code_review` are read-only and never create a branch. `create_app` writes a
+new local repo instead (Section 4.7).
+
+### 2.5 Ref validation
+
+Tool arguments come from an LLM via the router, so they are validated once, in `GitRef`:
+`repo:branch[:path]` is parsed, branch names starting with `-` or containing characters git forbids
+in refs are rejected, and paths are resolved with `GitRef.resolveInside()`, which rejects `..`,
+absolute paths and paths into `.git`. Caller text is never passed to git where it could be read as
+an option.
 
 ---
 
@@ -144,340 +168,220 @@ immediately.
 
 ### 3.1 Import mechanism
 
-The router already supports two MCP import modes via `mcpclient`:
+The router supports two MCP import modes via `mcpclient`:
 
-- **Subprocess JAR** — JAR dropped in `src/main/resources/mcp/`; launched as a subprocess at
-  startup; communicates over stdio.
-- **HTTP endpoint** — external service at a configured URL; communicates over HTTP MCP
-  JSON-RPC.
+- **Subprocess JAR** — JAR in `src/main/resources/mcp/`, launched at startup, stdio transport
+  (this is how `mcpsample` runs).
+- **HTTP endpoint** — external service at a configured URL, MCP JSON-RPC over HTTP.
 
-`git-agent` uses the **HTTP endpoint** mode. It is a long-running Spring Boot service, not a
-subprocess, because it maintains the local bare clone cache and working trees between calls.
+git-agent uses the **HTTP endpoint** mode. It is a long-running service with its own process,
+because it keeps the bare clone cache between calls, runs for many minutes per call, and can be
+restarted or redeployed without touching the router.
 
 ```properties
-# Ai-Router application.properties — HTTP MCP server via the mcpclient mcp.http.servers[*] block.
+# Ai-router src/main/resources/mcp.properties
 # (The base URL is the host; the client appends /mcp itself.)
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://10.0.1.247:8082
-mcp.http.servers[0].timeout-seconds=600
-# mcp.http.servers[0].headers[0]=X-API-Key: <secret>   # if the service requires auth
+mcp.http.servers[0].url=http://defiant.blantz.net:8082
+mcp.http.servers[0].timeout-seconds=3600
+# mcp.http.servers[0].enabled=false              # turn the connection off without removing it
+# mcp.http.servers[0].protocol-version=2025-11-25 # pin if the handshake's version probe fails
 ```
 
-The router's `ExternalMcpRegistry` (in the `com.lantz:mcpclient` library) connects each enabled
-`mcp.http.servers[*]` entry at startup, discovers the tools via `listTools()`, and surfaces them
-to `ClusterMcpTools` through the `LocalConfig` seam (`ClusterConfig.allToolDefinitions()`); they
-are then advertised to Claude Code in every `/v1/messages` response. No router code changes are
-required beyond the properties entry.
+`timeout-seconds` matters: the router's default per-call timeout
+(`mcp.external.tool-timeout-seconds`) is 90 s, and `generate_with_plan`, `deep_code_review` and
+`create_app` routinely run 20+ minutes. If the router does give up, git-agent keeps running the call
+to completion; its status page shows how it ended.
+
+The router's `ExternalMcpRegistry` connects each enabled `mcp.http.servers[*]` entry at startup and
+discovers its tools via `listTools()`; a server that is down at startup is retried by its health
+check, so the router starts fine without git-agent. The tools reach `ClusterMcpTools` through
+`ClusterConfig.allToolDefinitions()` and are advertised to Claude Code. The router's dashboard
+(`/api/status`) probes git-agent live as `mcp_git-agent`.
+
+git-agent can also be used from Claude Code directly, without the router — see the
+`~/.claude.json` entry in `../CLAUDE.md`.
 
 ### 3.2 Tool name prefix
 
-MCP tools imported via `ExternalMcpRegistry` are advertised to Claude Code with a
-`mcp__private-cluster__` prefix (the router's MCP server name). Git-agent tools follow the
-same convention:
+Through the router, tools are advertised under the router's MCP server name, `private-cluster`:
 
 ```
 mcp__private-cluster__review_file
+mcp__private-cluster__document_file
 mcp__private-cluster__add_unit_tests
 mcp__private-cluster__fix_issue
-mcp__private-cluster__document_file
 mcp__private-cluster__deep_code_review
 mcp__private-cluster__generate_with_plan
+mcp__private-cluster__create_app
 ```
 
 ---
 
 ## 4. MCP Tool Definitions
 
-All tools accept a git reference in the form `repo:branch:filepath`. The `filepath` is
-relative to the repository root.
+Tools registered in `GitAgentMcpTools`, in this order:
 
-**Example:** `Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java`
+| Tool | Class | Mode | Parameters |
+|---|---|---|---|
+| `review_file` | `ReviewFileTool` | Read-only | `ref` (file) |
+| `document_file` | `DocumentFileTool` | Write-back | `ref` (file, directory or repo) |
+| `add_unit_tests` | `AddUnitTestsTool` | Write-back | `ref` (file, directory or repo) |
+| `fix_issue` | `FixIssueTool` | Write-back | `ref` (file), `description` |
+| `deep_code_review` | `DeepCodeReviewTool` | Read-only | `ref` (file, directory or repo) |
+| `generate_with_plan` | `GenerateWithPlanTool` | Write-back | `ref` (target file), `description` |
+| `create_app` | `CreateAppTool` | Scaffold | `description`, `baseName`, `type` |
+
+`ref` is `repo:branch:path`, path relative to the repository root, e.g.
+`Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java`. Tools that accept a
+directory or repo resolve files with `FileWalker`: a `.java` file → that file; a directory → every
+`.java` file under it, recursively and sorted; no path → the whole clone. `src/test/` is always
+excluded, at any depth.
+
+Every call goes through `GitAgentMcpTools.run()`, which records it in `ToolRunTracker` for the
+status page (Section 7) and wraps the markdown report as one MCP text block. A tool that throws
+(bad ref, unknown repo or branch, file not found) returns an MCP error result with the message.
 
 ---
 
 ### 4.1 `review_file`
 
-**Purpose:** Full Coder + dual-Critic review of a single file. Coder produces a revised
-version; Critics review the diff between original and revised.
+**Purpose:** Coder + dual-Critic review of one file. The Coder produces a revised file; the Critics
+review the diff between original and revised.
 
-**Input parameters:**
+**Output:** `## Review: {path} @ {branch}` with the unified diff (cut to
+`git-agent.report-max-diff-lines`), Critic 1 findings and Critic 2 findings. If the Coder changes
+nothing, the report says so and the Critics are not run.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `ref` | string | `repo:branch:filepath` |
-
-**Output:** Markdown report containing the unified diff, Coder rationale, Critic 1 findings,
-and Critic 2 findings.
-
-**Pipeline:**
+**Pipeline (`ReviewPipeline`, shared with `deep_code_review`):**
 
 ```
-1. git fetch origin                         → update bare clone cache
-2. git worktree add {workDir} {branch}      → check out branch into ephemeral working tree
-3. Read {workDir}/{filepath}                → original file content
-4. Coder (qwen3.8:27b-mlx, numCtx=32768)
-   Prompt: "Return the complete revised file with all improvements applied.
-            Output only the file content — no explanation, no markdown fences."
-   → revised file content
-5. Write revised content to {workDir}/{filepath}
-6. git diff --unified=5 {filepath}          → compact unified diff (within working tree)
-7. Critic 1 (qwen2.5:32b, numCtx=8192, → M2 Max) ─┐
-   Prompt: filepath + original + diff               │ parallel
-   "Review this diff for correctness bugs,          │
-    logic errors, edge cases, null risks"           │
-                                                    │
-   Critic 2 (qwen2.5:32b, numCtx=8192, → M2 Max) ─┘
-   Prompt: filepath + original + diff
-   "Review this diff for design quality,
-    SOLID/DRY violations, security, performance"
-8. git worktree remove --force {workDir}    → delete ephemeral working tree
-9. Return: diff block + Critic 1 + Critic 2
+1. GitWorkspace.checkout(repo, branch, "review-file/{runId}")   → per-run clone
+2. Read {path}                                                   → original
+3. Coder — "Return the complete revised file with all improvements applied…
+            Output ONLY the file content"                        → revised
+4. Write revised; git diff --unified=5 -- {path}; write original back
+                                                                 → diff (nothing staged)
+5. Critic 1 (correctness: bugs, logic, edge cases, null safety)  ─┐ parallel;
+   Critic 2 (design: SOLID/DRY, security, performance)           ─┘ both get path + original + diff
+6. Delete clone; return report
 ```
-
-**Context window note:** The diff passed to Critics is typically 1–3 k chars — well within
-the current 8 k context window. The full file passed to Coder is typically 5–20 k chars;
-this requires `numCtx=32768` on the 32b model, which fits comfortably in the Mac Studio's
-32 GB unified memory.
 
 ---
 
 ### 4.2 `add_unit_tests`
 
-**Purpose:** Generate complete JUnit 5 test classes for a source file, a directory, or an
-entire repo branch, and commit them all to a single proposal branch. Skips any source file
-that already has a corresponding test class.
+**Purpose:** Generate a JUnit 5 + Mockito test class for each source file in scope that has none,
+compile them, and commit them to one proposal branch.
 
-**Input parameters:**
-
-| Parameter | Type | Description |
-|---|---|---|
-| `ref` | string | `repo:branch:filepath` (single file or directory) or `repo:branch` (whole repo — walks `src/main/java/`) |
-
-**Path resolution:**
-
-| `ref` form | Behaviour |
-|---|---|
-| `repo:branch:path` (`.java` file) | Generate test for that file only |
-| `repo:branch:path` (directory) | Walk recursively; generate tests for every `.java` file found |
-| `repo:branch` (no path) | Walk entire `src/main/java/`; generate tests for all source files |
-
-**Output:** Proposal branch name, commit SHA, and list of generated test file paths. Files skipped (existing tests) are noted separately.
-
-```
-Proposal branch: git-agent/add-unit-tests/{branch}/{timestamp}
-
-Accept:  git merge git-agent/add-unit-tests/{branch}/{timestamp}
-Discard: git push origin --delete git-agent/add-unit-tests/{branch}/{timestamp}
-```
+**Output:** proposal branch, commit, build-check line, accept/discard commands, generated test
+paths, skipped paths (test already exists, or the file is itself a `*Test.java`), files the Coder
+returned nothing for, the diff, and the build output tail if the check failed.
 
 **Pipeline:**
 
 ```
-1. git fetch origin                         → update bare clone cache
-2. git checkout -b git-agent/add-unit-tests/{branch}/{timestamp} {branch}
-                                            → create proposal branch from source
-3. Checkout proposal branch into local working directory
-4. FileWalker.resolveJavaFiles(workDir, path)
-   → list of .java source files (skips src/test/; skips files whose FooTest.java
-     already exists in src/test/)
-5. For each source file:
-   a. Read {workDir}/{filepath}             → source file content
-   b. Coder (qwen3.8:27b-mlx)
-      Prompt: "Generate a complete, compilable unit test class for this file.
-               Use JUnit 5 and Mockito. Output only the Java source — no explanation."
-      → test class source
-   c. Derive test file path from source path
-      (e.g. src/main/java/com/lantz/Foo.java → src/test/java/com/lantz/FooTest.java)
-   d. Write test file to working directory
-   e. git add {test file path}
-6. git commit -m "Add unit tests [{n} files] [git-agent]"
-7. git push origin git-agent/add-unit-tests/{branch}/{timestamp}
-8. Delete local working directory           ← source branch untouched
-9. Return: proposal branch name + commit SHA + list of generated test paths + list of skipped paths
+1. Checkout; FileWalker → source files (error if none)
+2. git checkout -b git-agent/add-unit-tests/{branch}/{runId}
+3. For each source file:
+     test path = src/main/… → src/test/…, Foo.java → FooTest.java
+     skip if that file exists (or source is *Test.java)
+     Coder — JUnit 5 + Mockito, all public methods, mock dependencies → write test file
+4. Build check (Section 5). If it fails:
+     for each generated test whose path appears in the build output:
+       Coder again with the compiler output + its previous version
+     build check again
+5. git add the generated tests; commit
+   "Add unit tests for {path | n classes} [git-agent][ [does-not-compile]]"
+6. Push the proposal branch; delete clone
 ```
 
-**Note:** For large repos the commit bundles all generated test files together. If only a
-subset of files need tests, prefer a directory-scoped ref rather than the whole-repo form to
-keep the proposal branch focused.
+For large repos prefer a directory ref — one proposal branch holds every generated test.
 
 ---
 
 ### 4.3 `fix_issue`
 
-**Purpose:** Apply a described fix to a file and commit the result.
+**Purpose:** Apply a described fix to one file, compile it, and commit it.
 
-**Input parameters:**
-
-| Parameter | Type | Description |
-|---|---|---|
-| `ref` | string | `repo:branch:filepath` |
-| `description` | string | Plain-English description of the issue to fix |
-
-**Output:** Proposal branch name, commit SHA, and unified diff of the change.
-
-```
-Proposal branch: git-agent/fix-issue/{branch}/{timestamp}
-
-Accept:  git merge git-agent/fix-issue/{branch}/{timestamp}
-Discard: git push origin --delete git-agent/fix-issue/{branch}/{timestamp}
-```
+**Output:** issue, proposal branch, commit, build-check line, accept/discard commands, the diff, and
+the build output tail if the check failed. "No changes" if the Coder returned nothing or identical
+content (nothing is committed).
 
 **Pipeline:**
 
 ```
-1. git fetch origin                         → update bare clone cache
-2. git checkout -b git-agent/fix-issue/{branch}/{timestamp} {branch}
-                                            → create proposal branch from source
-3. Checkout proposal branch into local working directory
-4. git show {branch}:filepath               → original content
-5. Coder (qwen3.8:27b-mlx)
-   Prompt: "Fix the following issue in this file: {description}
-            Return the complete revised file — no explanation, no fences."
-   → revised content
-6. Write revised file to working directory
-7. git diff original revised               → diff for return value
-8. git add {filepath}
-9. git commit -m "Fix: {description} [git-agent]"
-10. git push origin git-agent/fix-issue/{branch}/{timestamp}
-11. Delete local working directory          ← source branch untouched
-12. Return: proposal branch name + commit SHA + diff
+1. Checkout; file must exist; git checkout -b git-agent/fix-issue/{branch}/{runId}
+2. Coder — "Fix the following issue…: {description}. Apply the minimal change…
+            Do not refactor unrelated code. Output ONLY the complete revised file"
+3. Write; if git diff is empty → "No changes"
+4. Build check. If it fails: Coder again with the original, its revision and the compiler
+   output; write; build check again
+5. git add; commit "Fix: {description} [git-agent][ [does-not-compile]]"
+6. Push; delete clone
 ```
 
 ---
 
 ### 4.4 `document_file`
 
-**Purpose:** Generate or update Javadoc / docstrings for a source file or every source file
-under a directory (recursive). Each file is processed individually and committed together in
-one proposal branch.
+**Purpose:** Add or update Javadoc for all public classes, methods and fields in a file or every
+`.java` file under a directory (or the repo), committed together on one proposal branch.
 
-**Input parameters:**
-
-| Parameter | Type | Description |
-|---|---|---|
-| `ref` | string | `repo:branch:filepath` — filepath may be a `.java` file or a directory |
-
-**Path resolution:**
-
-| `ref` path | Behaviour |
-|---|---|
-| `.java` file | Document that single file |
-| directory | Walk the tree recursively; document every `.java` file found |
-
-**Output:** Proposal branch name, commit SHA, and unified diff of all documentation additions.
-
-```
-Proposal branch: git-agent/document-file/{branch}/{timestamp}
-
-Accept:  git merge git-agent/document-file/{branch}/{timestamp}
-Discard: git push origin --delete git-agent/document-file/{branch}/{timestamp}
-```
+**Output:** proposal branch, commit, accept/discard commands, rejected files, and the diff.
 
 **Pipeline:**
 
 ```
-1. git fetch origin                         → update bare clone cache
-2. git checkout -b git-agent/document-file/{branch}/{timestamp} {branch}
-                                            → create proposal branch from source
-3. Checkout proposal branch into local working directory
-4. Resolve file list from path
-   (single file → [filepath]; directory → recursive walk for *.java)
-5. For each file:
-   a. git show {branch}:{filepath}          → original content
-   b. Coder (qwen3.8:27b-mlx)
-      Prompt: "Add or update Javadoc for all public classes, methods, and fields in this file.
-               Preserve all existing code exactly. Return the complete file."
-      → documented content
-   c. Write file to working directory
-   d. git diff original documented          → per-file diff
-   e. git add {filepath}
-6. git commit -m "Add Javadoc to {path} [git-agent]"
-7. git push origin git-agent/document-file/{branch}/{timestamp}
-8. Delete local working directory           ← source branch untouched
-9. Return: proposal branch name + commit SHA + aggregated diff
+1. Checkout; FileWalker → files (error if none)
+2. git checkout -b git-agent/document-file/{branch}/{runId}
+3. For each file:
+     Coder — "Add or update Javadoc… Preserve ALL existing code exactly…
+              Do not add @author or @version tags"
+     Reject the file (left untouched, listed in the report) if the output is empty or
+     JavaSource.sameCode(original, revised) is false — i.e. anything other than comments changed
+     Otherwise write and git add
+4. If nothing staged → "No changes committed"
+5. Commit "Add Javadoc to {path | n files} [git-agent]"; push; delete clone
 ```
+
+There is no build check: a comments-only change cannot break compilation, and `sameCode()` (which
+strips comments, aware of string literals and text blocks) is a stricter guard.
 
 ---
 
 ### 4.5 `deep_code_review`
 
-**Purpose:** Coder + dual-Critic review of a file, directory, or entire repository branch.
-Replaces the router's paste-based `deep_code_review`, which fails on large inputs by forcing
-all content into a single context window. The git-ref approach fetches only what is needed
-and processes files individually.
+**Purpose:** `review_file`'s pipeline over every `.java` file in a directory or the whole repo.
+Replaced the router's paste-based `deep_code_review` and `review_directory`, which failed on large
+inputs.
 
-**Input parameters:**
+**Output:** `# Deep Code Review @ {branch}` with one section per file (diff, Critic 1, Critic 2 — or
+"no suggested changes"), in path order. At most `git-agent.deep-review-max-files` (25) files are
+reviewed; the rest are listed under "Not reviewed" with a hint to call again with a narrower path.
+Read-only — no branch, no commit.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `ref` | string | `repo:branch` (whole repo) or `repo:branch:path` (path = file or directory) |
-
-**Output:** Markdown review report. No write-back — this tool does not create a proposal
-branch. (Use `review_file` for single-file review with a diff; use this tool when you want
-broad coverage of a directory or whole project.)
-
-**Scope resolution:**
-
-| `ref` form | Behaviour |
-|---|---|
-| `repo:branch` | Walk all source files under `src/main/java`; review each |
-| `repo:branch:path` (directory) | Walk all `.java` files under `path`; review each |
-| `repo:branch:path` (file) | Review that file only (same pipeline as `review_file`) |
-
-**Pipeline (per file):**
+**Pipeline:**
 
 ```
-1. git fetch origin                         → update bare clone cache
-2. git worktree add {workDir} {branch}      → check out branch into ephemeral working tree
-3. FileWalker.resolveJavaFiles(workDir, path) → list of .java source files (skips src/test/)
-4. For each file:
-   a. Read {workDir}/{filepath}             → original file content
-   b. Coder (qwen3.8:27b-mlx, numCtx=32768)
-      "Return the complete revised file with all improvements applied."
-      → revised file content
-   c. Write revised content to {workDir}/{filepath}
-   d. git diff --unified=5 {filepath}       → compact unified diff (within working tree)
-   e. Restore original file content         ← read-only: no commit, no proposal branch
-   f. Critic 1 (qwen2.5:32b, → M2 Max)    ─┐
-      filepath + original + diff             │ parallel
-      "Review for correctness bugs,          │
-       logic errors, edge cases, null risks" │
-                                             │
-      Critic 2 (qwen2.5:32b, → M2 Max)    ─┘
-      "Review for design quality,
-       SOLID/DRY violations, security, perf"
-5. git worktree remove --force {workDir}    → delete ephemeral working tree
+1. Checkout once; FileWalker → files (error if none); take the first 25
+2. For each file: ReviewPipeline.review() (Section 4.1, steps 2–5)
+   A failure on one file (e.g. a prompt over numCtx, which truncate(false) turns into an error)
+   is reported in that file's section and the run continues
+3. Delete clone; return the aggregated report
 ```
-
-Multi-file runs aggregate the per-file results into a single markdown report ordered by file
-path. The working tree is checked out so Coder and Critics have proper file context; all
-changes are discarded (original restored before worktree removal).
 
 ---
 
 ### 4.6 `generate_with_plan`
 
-**Purpose:** Full multi-stage code generation that commits results to a proposal branch.
-Adds a plan sanity check before coding begins and an acceptance feedback loop after review,
-so the committed result is verified against the original requirement before the user sees it.
+**Purpose:** Multi-stage generation of one target file (new or existing) from a description, with a
+plan sanity check before coding and an acceptance loop after it, committed to a proposal branch.
 
-**Input parameters:**
-
-| Parameter | Type | Description |
-|---|---|---|
-| `ref` | string | `repo:branch:filepath` — target file to create or replace |
-| `description` | string | Plain-English description of what to implement |
-
-**Output:** Proposal branch name, commit SHA, final plan, acceptance verdict, and classified
-critic findings (blockers vs. suggestions). A warning is included if the result was committed
-after exhausting retries without an ACCEPT verdict.
-
-```
-Proposal branch: git-agent/generate-with-plan/{branch}/{timestamp}
-
-Accept:  git merge git-agent/generate-with-plan/{branch}/{timestamp}
-Discard: git push origin --delete git-agent/generate-with-plan/{branch}/{timestamp}
-```
+**Output:** proposal branch, commit, verdict (ACCEPT / REWORK), coder attempts used (of 3),
+build-check line, a warning if retries ran out, accept/discard commands, the final plan, the
+generated code (cut to `report-max-diff-lines`), blockers and suggestions from the acceptance judge,
+and the build output tail if the last build failed.
 
 **Pipeline overview:**
 
@@ -485,184 +389,156 @@ Discard: git push origin --delete git-agent/generate-with-plan/{branch}/{timesta
 Description
     │
     ▼
-[Stage 1] Planner (/think)
+[1] Planner (/think) ─► plan
     │
-    ▼ plan
-[Stage 2] Plan Sanity Check
-    ├── APPROVED  ──────────────────────────────────────────┐
-    └── GAPS FOUND → Planner revision (once) ──────────────┤
-                                                            ▼ final plan
-                                          [Stage 3] Coder  ◄──────────────────────┐
-                                                    │                              │
-                                                    ▼ diff                         │
-                                          Critics (parallel)                       │
-                                                    │                              │ synthesised
-                                                    ▼ findings                     │ feedback
-                                          [Stage 4] Acceptance Agent               │ (max 2 retries)
-                                                    ├── ACCEPT → commit            │
-                                                    └── REWORK ────────────────────┘
-                                                               (on retry exhaustion: commit best + warning)
+    ▼
+[2] Sanity check ── APPROVED ───────────────────┐
+    └── gaps ─► Planner revision (once) ────────┤
+                                                ▼ final plan
+[3] Coder ◄───────────────────────────────────────────────┐
+    │                                                     │
+    ▼                                                     │
+    Build check ── failed ─► feedback = compiler output ──┤
+    │ passed                                              │
+    ▼                                                     │ (max 3
+    Critic 1 ∥ Critic 2 (on the diff)                     │  attempts)
+    │                                                     │
+    ▼                                                     │
+[4] Acceptance judge (planner model)                      │
+    ├── ACCEPT ─► commit                                  │
+    └── REWORK ─► feedback = REQUIRED CHANGES ────────────┘
+                  (after attempt 3: commit the last attempt with
+                   [max-retries] and/or [does-not-compile])
 ```
 
-**Detailed pipeline:**
+**Details:**
 
 ```
-// ── Stage 1: Plan ────────────────────────────────────────────────────────────
+1. Checkout; target must not be a directory;
+   git checkout -b git-agent/generate-with-plan/{branch}/{runId}
+   If the target exists, its content is added to the Coder prompt
+   ("modify rather than replace if appropriate")
 
-1. git fetch origin                            → update bare clone cache
-2. git checkout -b git-agent/generate-with-plan/{branch}/{timestamp} {branch}
-3. Checkout proposal branch into local working directory
-4. git show {branch}:{filepath} if exists      → existing file content (context only)
+2. Planner — "/think … numbered implementation plan … Output only the numbered plan"
 
-5. Planner (qwen3:235b-a22b, /think)
-   Prompt: "Break down this feature into a clear, numbered implementation plan: {description}
-            If a current file is provided, your plan should account for its existing structure."
-   → numbered plan
+3. Sanity check (planner model) — requirement + plan
+   → response starting with APPROVED (case-insensitive), or a bulleted gap list
+   If gaps: one revision call with requirement + plan + gaps → final plan
 
-// ── Stage 2: Plan Sanity Check ───────────────────────────────────────────────
+4. For attempt 1..3:
+   a. Coder — target path + final plan + requirement [+ existing file]
+      [+ "Previous attempt was rejected. Required changes: {feedback}"]
+   b. Write; build check; git add; diff = git diff --cached --unified=5
+   c. Build failed → skip critics; verdict REWORK; feedback = compiler output
+      Build passed →
+        Critic 1 ∥ Critic 2 on path + diff
+        Acceptance judge (planner model) on requirement + plan + diff + both critic outputs,
+          answering in a fixed format:
+            1. PLAN COVERAGE  2. CRITIC FINDINGS (each BLOCKER or SUGGESTION)
+            3. VERDICT: ACCEPT or REWORK  4. REQUIRED CHANGES (only if REWORK)
+        ACCEPT only if "VERDICT: ACCEPT" appears and "VERDICT: REWORK" does not;
+        feedback = text after "REQUIRED CHANGES:"
+   d. ACCEPT or last attempt → stop; otherwise git restore --staged and loop
 
-6. Plan Sanity Check (qwen3:235b-a22b, /think)
-   Inputs: original description + plan
-   Prompt: "Does this plan fully address the requirement below? List any gaps or missing
-            steps concisely. If the plan is complete, respond with APPROVED and nothing else.
-
-            Requirement: {description}
-            Plan: {plan}"
-   → "APPROVED" | list of gaps
-
-   If gaps found (one revision only):
-     6a. Planner (qwen3:235b-a22b, /think)
-         Prompt: original description + original plan + gaps
-         "Revise this plan to address the following gaps: {gaps}"
-         → revised plan → final_plan
-   Else:
-     final_plan = plan from step 5
-
-// ── Stage 3: Code + Review (loop, max 3 attempts total) ──────────────────────
-
-7. Coder (qwen3.8:27b-mlx, numCtx=32768)          [attempt n of 3]
-   Prompt: "Implement the following plan: {final_plan}
-            Target file: {filepath}. Output only the file content — no explanation.
-            {if attempt > 1: 'A previous attempt was rejected. Address these specific
-            issues: {acceptance_feedback}'}"
-   → generated file content
-
-8. Write generated content to {workDir}/{filepath}
-   git diff --unified=5 {filepath}                   → diff
-
-9. Critic 1 (qwen2.5:32b, → M2 Max)       ─┐
-   Inputs: filepath + final_plan + diff       │ parallel
-   "Review for correctness bugs,              │
-    logic errors, edge cases, null risks"     │
-                                              │
-   Critic 2 (qwen2.5:32b, → M2 Max)       ─┘
-   "Review for design quality,
-    SOLID/DRY violations, security, perf"
-
-// ── Stage 4: Acceptance ───────────────────────────────────────────────────────
-
-10. Acceptance Agent (qwen3:235b-a22b, /think)
-    Inputs: description + final_plan + diff + critic_1_output + critic_2_output
-    Prompt:
-      "You are reviewing an AI-generated code change against its original requirement and plan.
-
-       Requirement: {description}
-       Plan: {final_plan}
-       Diff: {diff}
-       Critic 1 findings: {critic_1}
-       Critic 2 findings: {critic_2}
-
-       Answer the following:
-       1. Does the diff implement the plan? (yes/no, with reason if no)
-       2. Classify each critic finding as BLOCKER (must fix before accepting) or
-          SUGGESTION (valid but not blocking).
-       3. Verdict: ACCEPT or REWORK.
-       4. If REWORK: provide a concise, numbered list of required changes for the coder.
-          Be specific — reference line numbers or method names where possible.
-          Do not include suggestions in this list."
-    → {
-        implements_plan: bool,
-        blockers: [...],
-        suggestions: [...],
-        verdict: "ACCEPT" | "REWORK",
-        feedback: "..."        // populated only on REWORK
-      }
-
-    If ACCEPT → proceed to commit
-    If REWORK and attempts_remaining > 0:
-      → restore {workDir}/{filepath} to original content
-      → decrement attempts_remaining, acceptance_feedback = response.feedback
-      → go to step 7
-    If REWORK and attempts_remaining == 0:
-      → proceed to commit with warning
-
-// ── Commit ───────────────────────────────────────────────────────────────────
-
-11. git add {filepath}
-12. git commit -m "Implement: {description} [git-agent]"
-    (or "Implement: {description} [git-agent][max-retries]" if exhausted)
-13. git push origin git-agent/generate-with-plan/{branch}/{timestamp}
-14. Delete local working directory              ← source branch untouched
-
-15. Return:
-    - proposal branch name + commit SHA
-    - final_plan
-    - acceptance verdict + number of coder attempts used
-    - blockers (critic findings classified as blocking)
-    - suggestions (critic findings classified as non-blocking)
-    - warning if max retries reached without ACCEPT verdict
+5. If the final diff is empty → "No changes", nothing committed
+6. Commit "Implement: {description} [git-agent][ [max-retries]][ [does-not-compile]]"
+7. Push; delete clone
 ```
 
-**Implementation notes:**
-- Plan Sanity Check and Acceptance Agent use direct `OllamaChatModel` calls within
-  `GenerateWithPlanTool.java` — no new `@AiService` beans. Same pattern as `GenerateImageTool`.
-- Both reasoning steps use `qwen3:235b-a22b` on the Ultra — same endpoint as the Planner,
-  no additional model swaps.
-- Critics re-run on every coder attempt since the diff changes each pass.
-- The acceptance prompt assembles description + plan + diff + two critic outputs. Diff rather
-  than full file content is used throughout to keep context compact. If the assembled prompt
-  exceeds 32k tokens, diff is truncated to 8k chars with a note in the output.
+**Notes:**
+
+- All planner, judge and coder calls are direct `OllamaChatModel.chat()` calls — no `@AiService`.
+- Critics re-run on every attempt that compiles, since the diff changes each pass.
+- Unlike `review_file`, these critics see the diff only, not the original file — the target is
+  usually new.
 
 ---
 
-## 5. Build / Verify Loop (Future Phase)
+### 4.7 `create_app`
 
-Once the service is stable, a build step can be added after the Coder produces a revised or
-new file. The build step provides a ground-truth signal: the code either compiles and passes
-tests or it does not. This closes the verify loop that pure LLM review cannot provide.
+**Purpose:** Scaffold a new application from a description into a new local git repo, one repo
+per component type.
 
-**Proposed loop for `fix_issue` and `add_unit_tests`:**
+**Parameters:**
+
+| Parameter | Description |
+|---|---|
+| `description` | What the application should do |
+| `baseName` | Repo name; letters, digits, `.`, `_`, `-`, starting with a letter or digit |
+| `type` | One or more of `react`, `react-native` (aliases `reactnative`, `mobile`), `backend` (aliases `api`, `server`, `spring`), separated by `+` or `,` |
+
+| Type | Stack | Repo name in a combination |
+|---|---|---|
+| `react` | Vite 5 + React 18 + TypeScript, CSS modules | `{baseName}-web` |
+| `react-native` | Expo SDK + TypeScript + Expo Router | `{baseName}-mobile` |
+| `backend` | Spring Boot 3 + Java 21 + Gradle (Kotlin DSL) | `{baseName}-api` |
+
+A single type uses `baseName` as-is.
+
+**Output:** `# App scaffolded: {baseName}`, then per repo: local path, number of files written,
+files not generated (binary or empty), and push commands using `git-agent.new-repo-url-template`.
+
+**Pipeline (per type):**
 
 ```
-Coder output
-     │
-     ▼
-  Build (./gradlew compileJava testClasses)
-     │
-  ┌──┴──────────────────────┐
-  │ Success                 │ Failure (stdout/stderr)
-  ▼                         ▼
-Commit + push          Feed errors back to Coder
-proposal branch              │
-Delete local work dir  Retry (max 3 attempts)
-                             │
-                       Still failing → delete local work dir,
-                                       return error report, no commit
+0. Before anything: refuse if any target {workspace}/new/{repoName} already exists, so a
+   combination never half-overwrites an earlier scaffold
+1. Planner (/think) — numbered list of every file to create, one line each, no .gitignore'd
+   paths
+2. Parse paths from the numbered list. For each path:
+     binary extension (jar, png, ttf, …) → skip
+     Coder — one call per file, with the description, stack notes, the full plan and the files
+     generated so far (up to 40 000 chars of context) → file content (empty → skip)
+   If no paths could be parsed: fall back to one Coder call that returns every file between
+   "=== FILE: path ===" / "=== END ===" markers
+3. Write files under new/{repoName}/ (paths resolved with GitRef.resolveInside; anything
+   escaping the root is skipped). Zero files written → delete the directory and fail
+4. git init -b main; git add .; commit "chore: initial scaffold — {description} [git-agent]"
 ```
 
-On success the proposal branch is on the git server (never the source branch) and the local
-working directory has been deleted. The user merges or discards per the model in Section 2.4.
+No `GitWorkspace` or remote is involved; the user adds the remote and pushes.
 
-The service shells out to the project's build tool in the working tree. stdout/stderr from
-the build is captured and injected into the Coder's next prompt as context. No separate
-sandbox infrastructure is needed — the working tree is already isolated per request.
+---
 
-**Why the Mac Pro (10.0.1.250) is also relevant here:**  
-The Mac Pro runs the code-execution sandbox role in the cluster. For test execution (not just
-compilation), sandboxed Docker containers on the Mac Pro (no network, `--cap-drop ALL`,
-resource limits) provide a safe environment for running generated tests. The git-agent service
-on the Mac Studio can delegate test execution to the Mac Pro via a simple HTTP call, keeping
-the two concerns separate.
+## 5. Build Verification
+
+Write-back tools that generate code compile it in the per-run clone before committing
+(`BuildVerifier`). This gives the ground-truth signal LLM review cannot: the code compiles or it
+does not.
+
+| Property | Default | Notes |
+|---|---|---|
+| `git-agent.verify.enabled` | `true` | `false` → every check is SKIPPED |
+| `git-agent.verify.command` | `./gradlew compileJava compileTestJava --console=plain -q` | Run with `sh -c` in the clone root |
+| `git-agent.verify.timeout` | `PT15M` | The build is killed and counted as FAILED |
+
+Results: **PASSED**, **FAILED** (non-zero exit, timeout, or could not start), or **SKIPPED**
+(disabled, or the command starts with `./` and that file is not in the repo — e.g. a repo without
+`./gradlew`). Only FAILED blocks; a SKIPPED check is reported but treated like a pass. The last 80
+lines of output are kept for the report and the Coder.
+
+| Tool | On a failed build |
+|---|---|
+| `fix_issue` | Coder retries once with the compiler output; re-check |
+| `add_unit_tests` | Test files named in the compiler output are regenerated once with the errors; re-check |
+| `generate_with_plan` | Critics and judge are skipped; the compiler output is the rework feedback for the next attempt (up to 3) |
+| `document_file` | No build check (comments-only changes; see Section 4.4) |
+
+Code that still fails is **committed anyway**, tagged `[does-not-compile]`, with a
+`**Build check:** FAILED` line and the build-output tail in the report. This matches the
+`[max-retries]` approach: the human always gets the best attempt plus the reason.
+
+The build runs with the service's own JDK and `~/.gradle`. For the cluster repos that means the
+`com.lantz:*` libraries must be in `~/.m2` on `defiant` (`publishToMavenLocal`). Spotless's
+`spotlessApply` reformats generated files as part of `compileJava`, which is why files are staged
+after the check rather than before.
+
+### Future: sandboxed test execution
+
+The build check compiles but does not run tests. Running generated tests safely would need
+isolation — e.g. delegating to sandboxed Docker containers on the Mac Pro (`10.0.1.250`; no
+network, `--cap-drop ALL`, resource limits) over HTTP, keeping that concern out of git-agent. Not
+started.
 
 ---
 
@@ -674,125 +550,169 @@ the two concerns separate.
 server.port=8082
 spring.application.name=git-agent
 
-# MCP server identity (advertised in listTools response)
+# MCP server identity
 mcp.server.http=true
 mcp.server.name=git-agent
 mcp.server.version=0.0.1
 
-# Ollama — Coder and Planner on localhost (M2 Ultra, co-located)
-ollama.base-url=http://localhost:11434
-ollama.planner-model=qwen3:235b-a22b
+# Show per-component details (incl. the "ollama" check) on /actuator/health
+management.endpoint.health.show-details=always
+
+# Ollama — Planner, Sanity-Check, Acceptance and Coder on the M1 Ultra 64GB plan/code node
+ollama.base-url=http://10.0.1.246:11434
+ollama.planner-model=qwen3.6:35b-mlx
 ollama.planner-num-ctx=32768
 ollama.coder-model=qwen3.8:27b-mlx
 ollama.coder-num-ctx=32768
 ollama.timeout=PT10M
 
-# Ollama — Critics on M2 Max (remote; upgraded from qwen2.5:7b)
+# Ollama — Critics on the M2 Max; defaults to base-url if not set
 ollama.critic-base-url=http://10.0.1.247:11434
-ollama.critic-model=qwen2.5:32b
-ollama.critic-num-ctx=8192
+ollama.critic-model=qwen3.6:35b-mlx
+ollama.critic-num-ctx=32768
 
-# Git workspace
-git-agent.workspace=/opt/git-agent
-git-agent.ssh-key=/home/brian/.ssh/id_git_agent
+# Git workspace — repos/, work/, new/
+git-agent.workspace=${user.home}/git-agent-workspace
+git-agent.git-timeout=PT10M
+# git-agent.ssh-key defaults to ${user.home}/.ssh/id_git_agent (used only if it exists)
 
 # Git commit identity (used for all write-back tool commits)
 git-agent.commit-name=git-agent
 git-agent.commit-email=git-agent@local
 
-# Repo name → SSH URL mapping
-# gitserver resolves via ~/.ssh/config Host alias → studio.blantz.net
-git-agent.repos.Ai-router=git@gitserver:brian/Ai-router.git
-git-agent.repos.ingest-watcher=git@gitserver:brian/ingest-watcher.git
+# Repo name → remote URL
+git-agent.repos.Ai-router=ssh://brian@synology.blantz.net:29418/Ai-router.git
+git-agent.repos.ingest-watcher=ssh://brian@synology.blantz.net:29418/ingest-watcher.git
+
+# Remote shown in create_app push instructions; {name} is the new repo's name
+git-agent.new-repo-url-template=ssh://brian@synology.blantz.net:29418/{name}.git
+
+# Report limits
+git-agent.deep-review-max-files=25
+git-agent.report-max-diff-lines=300
+
+# Build check (Section 5)
+git-agent.verify.enabled=true
+git-agent.verify.command=./gradlew compileJava compileTestJava --console=plain -q
+git-agent.verify.timeout=PT15M
 ```
 
-### 6.2 Ai-Router `application.properties` additions
+Any property can be overridden at start-up: `./run.sh --ollama.planner-model=…`.
 
-```properties
-# git-agent MCP server — HTTP endpoint mode (mcpclient mcp.http.servers[*] block)
-mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://<ULTRA_IP>:8082
-mcp.http.servers[0].timeout-seconds=600
-```
+### 6.2 Ai-router `mcp.properties`
+
+See Section 3.1.
 
 ---
 
-## 7. Spring Boot Project Structure
+## 7. Observability
+
+- **Startup log** — the Ollama check logs each endpoint as OK or not ready (wrong URL, model not
+  pulled). Startup never fails on it; a node that is down now may be up when it is needed.
+- **`GET /actuator/health`** — includes the `ollama` component with per-endpoint details.
+- **Status page at `/`** (`src/main/resources/static/index.html`):
+  - Ollama role cards (planner/coder/critic → model, endpoint, context, live up/down), rechecked
+    every 30 s via `GET /api/status/ollama`;
+  - in-flight tool runs with elapsed time, and the last 50 finished runs (ok/error, duration,
+    report headline or exception, proposal branch), from `GET /api/status` every 5 s;
+  - the effective configuration and tool list.
+
+`ToolRunTracker` wraps every MCP call at the single dispatch point (`GitAgentMcpTools.run()`), so
+the tools know nothing about it. History is bounded and in memory — it is empty after a restart.
+That is enough for "what is it doing, and what did it just do"; the full report goes back to the
+caller and the change is on its proposal branch. The tracker sees a run end even after the
+router's MCP client has timed out on it, which is when the page is most useful.
+
+---
+
+## 8. Spring Boot Project Structure
 
 ```
 git-agent/
 ├── build.gradle
-│     Spring Boot 3.5.x
-│     com.lantz:mcpserver          ← MCP server library (same as router)
-│     langchain4j-ollama           ← Ollama chat model
-│     spring-boot-starter-web
-│     spring-boot-starter-actuator
+│     Spring Boot 3.5.3 (starter-web, starter-actuator)
+│     com.lantz:mcpserver:1.6.0     ← MCP server library (same as the router)
+│     langchain4j-ollama (BOM 1.21.0)
+│     Spotless + PMD 7.3.0 + JaCoCo (LINE and BRANCH ≥ 0.95) in ./gradlew check
+│
+├── src/main/resources/
+│   ├── application.properties
+│   └── static/index.html           status page served at /
 │
 └── src/main/java/com/lantz/gitagent/
-    ├── GitAgentApplication.java
+    ├── GitAgentApplication.java     scans com.lantz.gitagent + com.lantz.mcp
     ├── config/
-    │   ├── GitAgentProperties.java  @ConfigurationProperties(prefix="git-agent"); workspace, sshKey, repos map, commitName, commitEmail
-    │   └── OllamaConfig.java        OllamaChatModel beans (planner, coder, critic1, critic2)
+    │   ├── GitAgentProperties.java  @ConfigurationProperties("git-agent"): workspace, sshKey, repos,
+    │   │                            commit identity, gitTimeout, report limits, newRepoUrlTemplate,
+    │   │                            verify.*
+    │   ├── OllamaConfig.java        planner, coder, critic1, critic2 OllamaChatModel beans
+    │   └── OllamaHealthIndicator.java  "ollama" health: /api/tags + models present; startup log
     ├── git/
-    │   ├── GitWorkspace.java        bare clone cache, worktree create/remove, proposal branch create/push
-    │   └── GitRunner.java           ProcessBuilder wrapper; injects GIT_SSH_COMMAND + commit identity env vars
+    │   ├── GitRef.java              parse/validate repo:branch[:path]; resolveInside()
+    │   ├── GitRunner.java           git via ProcessRunner; non-interactive SSH; commit identity env
+    │   └── GitWorkspace.java        bare cache, clone --local checkout, proposal branch, push, remove
+    ├── mcp/
+    │   └── GitAgentMcpTools.java    McpToolProvider; registers the seven tools; run() → tracker
+    ├── status/
+    │   ├── ToolRunTracker.java      in-flight map + last 50 finished runs
+    │   ├── ToolRun.java             one call: tool, args summary, times, outcome, detail, branch
+    │   └── StatusController.java    GET /api/status, GET /api/status/ollama
     ├── tools/
-    │   ├── ReviewFileTool.java          review_file — read-only, single file
-    │   ├── AddUnitTestsTool.java        add_unit_tests — write-back, file/dir/repo scope, skips existing tests
-    │   ├── FixIssueTool.java            fix_issue — write-back, single file, takes ref + description
-    │   ├── DocumentFileTool.java        document_file — write-back, file/dir scope
-    │   ├── DeepCodeReviewTool.java      deep_code_review — read-only, file/dir/repo scope
-    │   └── GenerateWithPlanTool.java    generate_with_plan — write-back; plan → sanity check (1 revision) →
-    │                                    coder → critics → acceptance agent (max 2 retries) → commit
-    ├── util/
-    │   └── FileWalker.java          resolveJavaFiles(treeDir, path); repoRelativePath; skips src/test/
-    └── mcp/
-        └── GitAgentMcpTools.java   implements McpToolProvider; registers all six tools
+    │   ├── ToolSupport.java         chat/chatProse/chatCode, parallel critics, read/write, report bits
+    │   ├── ReviewPipeline.java      Coder → diff → restore → Critic1 ∥ Critic2
+    │   ├── BuildVerifier.java       build check: PASSED / FAILED / SKIPPED + output tail
+    │   ├── ReviewFileTool.java      review_file
+    │   ├── DeepCodeReviewTool.java  deep_code_review
+    │   ├── DocumentFileTool.java    document_file
+    │   ├── AddUnitTestsTool.java    add_unit_tests
+    │   ├── FixIssueTool.java        fix_issue
+    │   ├── GenerateWithPlanTool.java  generate_with_plan
+    │   └── CreateAppTool.java       create_app
+    └── util/
+        ├── FileWalker.java          file/dir/repo → sorted .java files, excluding src/test/
+        ├── LlmText.java             strip <think>, unwrap fences, truncateLines
+        ├── JavaSource.java          stripComments(), sameCode()
+        └── ProcessRunner.java       process with timeout, output via temp files
 ```
+
+Tests run the git layer and tools end-to-end against throwaway local repos (a bare repo on disk as
+the configured remote) with mocked `OllamaChatModel`s — no network or Ollama needed.
 
 ---
 
-## 8. Phased Implementation
+## 9. Implementation History
 
 | Phase | Deliverable | Status |
 |---|---|---|
-| 1 | Service scaffold, SSH git access, `review_file` (worktree checkout, 32b coder) | ✅ Done |
+| 1 | Service scaffold, SSH git access, `review_file` | ✅ Done |
 | 2 | `document_file` — write-back, file/dir scope via FileWalker | ✅ Done |
 | 3 | `add_unit_tests` — write-back, file/dir/repo scope, skip existing tests | ✅ Done |
 | 4 | `fix_issue` — write-back, single file + description | ✅ Done |
 | 5 | `deep_code_review` — read-only, file/dir/repo scope | ✅ Done |
-| 6 | `generate_with_plan` — planner → coder → critics → proposal branch (basic pipeline) | ✅ Done |
-| 6a | `generate_with_plan` enhanced — plan sanity check + acceptance agent feedback loop (max 2 coder retries) | Pending |
-| 7+8 | Remove replaced tools from router **and** deploy git-agent to M2 Ultra in the same release — do not deploy one without the other to avoid duplicate tool names under `mcp__private-cluster__`. Steps: (1) remove from router, build+deploy router, (2) set up `/opt/git-agent/` workspace and SSH key on the Ultra, deploy git-agent JAR, start service, (3) add `mcp.http.servers[0]` entry to router `mcp.properties` pointing at `<ULTRA_IP>:8082`, redeploy router. | Pending |
-| 9 | Build step in fix/test loops (compile + test, Coder retry on failure) | Future — after Phase 8 stable |
-| 10 | Sandboxed test execution via Mac Pro | Future — after Phase 9 stable |
+| 6 | `generate_with_plan` — planner → coder → critics → proposal branch | ✅ Done |
+| 6a | `generate_with_plan` — plan sanity check + acceptance loop (max 3 coder attempts) | ✅ Done |
+| 7+8 | Remove the replaced tools from the router; deploy git-agent and register it in the router's `mcp.properties` | ✅ Done — git-agent runs on `defiant` |
+| 9 | Build check in the write-back tools, Coder retry on failure (Section 5) | ✅ Done |
+| — | `create_app` scaffold tool (Section 4.7) | ✅ Done |
+| — | Workspace switched from `git worktree` to bare cache + `git clone --local` (Section 2.3) | ✅ Done |
+| — | `deep_code_review` file cap; comments-only guard for `document_file`; `truncate(false)` | ✅ Done |
+| 10 | Sandboxed test execution via the Mac Pro | Future |
+| 11 | Status page at `/` — Ollama health, in-flight / recent runs, config (Section 7) | ✅ Done |
 
 ---
 
-## 9. Relation to Existing Router Tools
+## 10. Relation to the Router's Former Tools
 
-| Tool | Location | Stays or replaced? |
+git-agent replaced four tools that used to live in the router's `ClusterMcpTools`. All four have
+been removed from the router; `generate_image`, `web_search` and `fetch_page` remain there.
+
+| Former router tool | Replaced by | Why |
 |---|---|---|
-| `review_file` (router) | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `review_file`. Router version passes raw pasted content; git-agent version checks out a worktree so Coder and Critics have proper file context. Remove from router after Phase 8 smoke-test passes. |
-| `deep_code_review` (router) | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `deep_code_review` (Section 4.5). Router version fails on large inputs due to paste-based context limits; git-agent version processes files individually from a worktree and scales to directory or full-repo scope. Remove from router after Phase 8 smoke-test passes. |
-| `review_directory` | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `deep_code_review` (Section 4.5), which handles file, directory, and whole-repo scope via git ref. Remove from router after Phase 8 smoke-test passes. |
-| `generate_with_plan` (router) | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `generate_with_plan` (Section 4.6). Router version returns plain text; git-agent version commits output to a proposal branch. Remove from router after Phase 8 smoke-test passes. |
+| `review_file` | `review_file` | Router version took pasted content; git-agent checks the file out so Coder and Critics have full context and review a diff |
+| `deep_code_review` | `deep_code_review` | Router version failed on large inputs (everything in one context window); git-agent reviews file by file from a checkout |
+| `review_directory` | `deep_code_review` | Directory and whole-repo scope via the git ref |
+| `generate_with_plan` | `generate_with_plan` | Router version returned plain text; git-agent compiles, reviews, judges and commits to a proposal branch |
 
-### Removing the replaced tools from the router (Phase 7)
-
-In `ClusterMcpTools.java` (`src/main/java/com/lantz/airouter/utils/ClusterMcpTools.java`):
-
-1. Delete the four `ToolDefinition.of(...)` blocks for `review_file`, `review_directory`,
-   `deep_code_review`, and `generate_with_plan` from the `internal` list in the constructor.
-2. Delete the four corresponding `case` arms from the `dispatch()` switch statement that
-   builds a keyword string for prompt detection (`"Please review file: ..."`, etc.).
-3. Delete the now-unused `ReviewFileTool`, `ReviewDirectoryTool`, `DeepCodeReviewTool`, and
-   `GenerateWithPlanTool` classes from `src/main/java/com/lantz/airouter/tools/`.
-4. Remove any unused imports from `ClusterMcpTools.java`.
-5. Build and verify: `./gradlew build -x test`
-
-`generate_image` and `web_search` are unaffected — leave them in place.
-
-The router's `PromptClassifier` requires no changes. Git-agent tool calls arrive as MCP
-`tools/call` requests after Claude Code matches the tool description — the classifier is
-bypassed for MCP calls entirely (MCP detection runs before classification in `ClusterService`).
+The router's `PromptClassifier` needed no changes: git-agent calls arrive as MCP `tools/call`
+requests after Claude Code picks the tool by its description, and MCP detection runs before
+classification in `ClusterService`.

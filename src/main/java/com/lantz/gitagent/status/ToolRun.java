@@ -1,0 +1,47 @@
+package com.lantz.gitagent.status;
+
+import java.time.Instant;
+
+/**
+ * One MCP tool call, as shown on the status page.
+ *
+ * @param id sequence number, unique since startup
+ * @param tool MCP tool name
+ * @param args summary of the call's arguments
+ * @param started when the call arrived
+ * @param finished when it returned or threw; {@code null} while running
+ * @param durationMs run time in milliseconds (elapsed so far while running)
+ * @param outcome {@link #RUNNING}, {@link #OK} or {@link #ERROR}
+ * @param detail first line of the report, or the exception; {@code null} while running
+ * @param branch proposal branch named in the report, if any
+ */
+public record ToolRun(
+    long id,
+    String tool,
+    String args,
+    Instant started,
+    Instant finished,
+    long durationMs,
+    String outcome,
+    String detail,
+    String branch) {
+
+  /** Outcome of a call still in progress. */
+  public static final String RUNNING = "running";
+
+  /** Outcome of a call that returned a report. */
+  public static final String OK = "ok";
+
+  /** Outcome of a call that threw. */
+  public static final String ERROR = "error";
+
+  /**
+   * Returns a copy with a different {@link #durationMs()}.
+   *
+   * @param ms the new duration
+   * @return the copy
+   */
+  ToolRun withDuration(long ms) {
+    return new ToolRun(id, tool, args, started, finished, ms, outcome, detail, branch);
+  }
+}

@@ -34,6 +34,12 @@ models pulled; the same check is logged once at startup):
 curl -s localhost:8082/actuator/health
 ```
 
+Status page at `http://defiant.blantz.net:8082/` (`static/index.html`): Ollama role cards
+(planner/coder/critic → model, endpoint, context, live up/down), in-flight tool runs with elapsed
+time, the last 50 finished runs (outcome, duration, report headline or exception, proposal
+branch), and the effective config. It polls `GET /api/status` every 5 s and
+`GET /api/status/ollama` every 30 s. Run history is in memory only — it is empty after a restart.
+
 ## Source layout
 
 ```
@@ -62,7 +68,17 @@ src/main/java/com/lantz/gitagent/
 │                                  newRunId() = timestamp + random suffix
 ├── mcp/
 │   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all seven tools;
-│                                  mcpServerName() = "git-agent"
+│                                  mcpServerName() = "git-agent"; every handler goes through
+│                                  run(), which records the call in ToolRunTracker
+├── status/
+│   ├── ToolRunTracker.java        In-memory in-flight map + last 50 finished runs; track() wraps a
+│   │                              call, passes result/exception through; parses the report's
+│   │                              headline and git-agent/… proposal branch
+│   ├── ToolRun.java               Record shown on the page (id, tool, args summary, times,
+│   │                              outcome running/ok/error, detail, branch)
+│   └── StatusController.java      GET /api/status (service, config, tools, runs) and
+│                                  GET /api/status/ollama (OllamaHealthIndicator); page is
+│                                  src/main/resources/static/index.html
 ├── tools/
 │   ├── ToolSupport.java           Package-private helpers: chat/chatProse/chatCode, parallel
 │   │                              critics, read/write, accept/discard + diff report fragments
@@ -295,6 +311,13 @@ object store every clone hard-links from, so a run costs one `git fetch` plus a 
     Code that still fails is committed anyway but tagged `[does-not-compile]`, matching the
     `[max-retries]` approach: the human always gets the best attempt plus the reason.
 
+12. **Status from an in-memory tracker, not logs or a database** — `ToolRunTracker` wraps every
+    MCP call at the single dispatch point (`GitAgentMcpTools.run()`), so the tools themselves know
+    nothing about it. History is bounded (50 runs) and lost on restart, which is fine for "what is
+    it doing / what did it just do"; the full report still goes back to the caller and the change
+    is on its proposal branch. The tracker sees the run end even when the router's MCP client has
+    already timed out, which is the case the page is most useful for.
+
 ## Integration with ai-router
 
 git-agent is an MCP server consumed by the ai-router (`~/git/Ai-router`). The ai-router's
@@ -340,7 +363,10 @@ can review and propose changes to the router codebase directly.
    need `GitRunner` and `GitAgentProperties`).
 2. Register it in `GitAgentMcpTools` — add a field, constructor parameter, and a
    `buildMyTool()` private method that returns a `ToolDefinition.of(name, description, params,
-   matchPredicate, handler)`. Add the result to the `List.of(...)` in the constructor.
+   matchPredicate, handler)`. Add the result to the `List.of(...)` in the constructor. The
+   handler must be `(args, memoryKey) -> run("my_tool", args, () -> myTool.doIt(...))` — `run()`
+   records the call in `ToolRunTracker` (so it appears on the status page) and wraps the report
+   as the MCP text block. Pass the same name as the `ToolDefinition`.
 3. Parse the ref with `GitRef.parse()` / `parseWithPath()` and resolve paths with
    `ref.resolve(treeDir)` or `GitRef.resolveInside()` — never `new File(treeDir, userPath)`.
 4. For **read-only** tools: `File tree = workspace.checkout(repo, branch, "my-tool/" +

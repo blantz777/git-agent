@@ -1,18 +1,26 @@
 package com.lantz.gitagent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.lantz.gitagent.mcp.GitAgentMcpTools;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 @TestPropertySource(
     properties = {
       // Closed local port: the startup Ollama check fails fast without touching the network.
@@ -31,10 +39,30 @@ class GitAgentApplicationTest {
   }
 
   @Autowired GitAgentMcpTools tools;
+  @Autowired MockMvc mvc;
 
   @Test
   void contextLoads() {
     assertThat(tools.toolDefinitions()).hasSize(7);
     assertThat(workspace.resolve("repos")).isDirectory();
+  }
+
+  @Test
+  void statusPageAndApi() throws Exception {
+    mvc.perform(get("/")).andExpect(status().isOk()).andExpect(forwardedUrl("index.html"));
+    mvc.perform(get("/index.html"))
+        .andExpect(status().isOk())
+        .andExpect(content().string(org.hamcrest.Matchers.containsString("api/status")));
+    mvc.perform(get("/api/status"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.service.name").value("git-agent"))
+        .andExpect(jsonPath("$.service.startedAt").isString())
+        .andExpect(jsonPath("$.config.ollama.roles.critic.url").value("http://127.0.0.1:1"))
+        .andExpect(jsonPath("$.tools.length()").value(7))
+        .andExpect(jsonPath("$.runs.recent").isArray());
+    mvc.perform(get("/api/status/ollama"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("DOWN"))
+        .andExpect(jsonPath("$.endpoints['http://127.0.0.1:1']").isString());
   }
 }

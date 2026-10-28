@@ -1,7 +1,9 @@
 package com.lantz.gitagent.mcp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
 import com.lantz.gitagent.tools.CreateAppTool;
 import com.lantz.gitagent.tools.DeepCodeReviewTool;
@@ -13,12 +15,14 @@ import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.mcpserver.pojo.ToolParameter;
 import java.util.List;
+import java.util.concurrent.Callable;
 import org.springframework.stereotype.Component;
 
 /**
  * Implements {@link McpToolProvider} for the git-agent service.
  *
- * <p>Registers one tool per tool class. Add entries here as new tools are implemented.
+ * <p>Registers one tool per tool class. Add entries here as new tools are implemented. Every call
+ * is recorded in the {@link ToolRunTracker} for the status page.
  */
 @Component
 public class GitAgentMcpTools implements McpToolProvider {
@@ -30,6 +34,7 @@ public class GitAgentMcpTools implements McpToolProvider {
   private final DeepCodeReviewTool deepCodeReviewTool;
   private final GenerateWithPlanTool generateWithPlanTool;
   private final CreateAppTool createAppTool;
+  private final ToolRunTracker tracker;
   private final List<ToolDefinition> tools;
 
   /**
@@ -43,6 +48,7 @@ public class GitAgentMcpTools implements McpToolProvider {
    * @param deepCodeReviewTool backs the {@code deep_code_review} tool
    * @param generateWithPlanTool backs the {@code generate_with_plan} tool
    * @param createAppTool backs the {@code create_app} tool
+   * @param tracker records each tool call for the status page
    */
   public GitAgentMcpTools(
       ReviewFileTool reviewFileTool,
@@ -51,7 +57,8 @@ public class GitAgentMcpTools implements McpToolProvider {
       FixIssueTool fixIssueTool,
       DeepCodeReviewTool deepCodeReviewTool,
       GenerateWithPlanTool generateWithPlanTool,
-      CreateAppTool createAppTool) {
+      CreateAppTool createAppTool,
+      ToolRunTracker tracker) {
     this.reviewFileTool = reviewFileTool;
     this.documentFileTool = documentFileTool;
     this.addUnitTestsTool = addUnitTestsTool;
@@ -59,6 +66,7 @@ public class GitAgentMcpTools implements McpToolProvider {
     this.deepCodeReviewTool = deepCodeReviewTool;
     this.generateWithPlanTool = generateWithPlanTool;
     this.createAppTool = createAppTool;
+    this.tracker = tracker;
     this.tools =
         List.of(
             buildReviewFileTool(),
@@ -83,6 +91,15 @@ public class GitAgentMcpTools implements McpToolProvider {
   @Override
   public String mcpServerVersion() {
     return "0.0.1";
+  }
+
+  /** Runs one tool call under the tracker and wraps its report as a single MCP text block. */
+  private ArrayNode run(String tool, JsonNode args, Callable<String> body) throws Exception {
+    String result = tracker.track(tool, args, body);
+    JsonNodeFactory f = JsonNodeFactory.instance;
+    ArrayNode content = f.arrayNode();
+    content.add(f.objectNode().put("type", "text").put("text", result));
+    return content;
   }
 
   private ToolDefinition buildAddUnitTestsTool() {
@@ -112,11 +129,7 @@ public class GitAgentMcpTools implements McpToolProvider {
         },
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
-          String result = addUnitTestsTool.addUnitTests(ref);
-          JsonNodeFactory f = JsonNodeFactory.instance;
-          ArrayNode content = f.arrayNode();
-          content.add(f.objectNode().put("type", "text").put("text", result));
-          return content;
+          return run("add_unit_tests", args, () -> addUnitTestsTool.addUnitTests(ref));
         });
   }
 
@@ -144,11 +157,7 @@ public class GitAgentMcpTools implements McpToolProvider {
         },
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
-          String result = documentFileTool.documentFile(ref);
-          JsonNodeFactory f = JsonNodeFactory.instance;
-          ArrayNode content = f.arrayNode();
-          content.add(f.objectNode().put("type", "text").put("text", result));
-          return content;
+          return run("document_file", args, () -> documentFileTool.documentFile(ref));
         });
   }
 
@@ -170,11 +179,7 @@ public class GitAgentMcpTools implements McpToolProvider {
         },
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
-          String result = reviewFileTool.reviewFile(ref);
-          JsonNodeFactory f = JsonNodeFactory.instance;
-          ArrayNode content = f.arrayNode();
-          content.add(f.objectNode().put("type", "text").put("text", result));
-          return content;
+          return run("review_file", args, () -> reviewFileTool.reviewFile(ref));
         });
   }
 
@@ -201,11 +206,7 @@ public class GitAgentMcpTools implements McpToolProvider {
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
           String description = args.path("description").asText();
-          String result = fixIssueTool.fixIssue(ref, description);
-          JsonNodeFactory f = JsonNodeFactory.instance;
-          ArrayNode content = f.arrayNode();
-          content.add(f.objectNode().put("type", "text").put("text", result));
-          return content;
+          return run("fix_issue", args, () -> fixIssueTool.fixIssue(ref, description));
         });
   }
 
@@ -235,11 +236,7 @@ public class GitAgentMcpTools implements McpToolProvider {
         },
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
-          String result = deepCodeReviewTool.deepCodeReview(ref);
-          JsonNodeFactory f = JsonNodeFactory.instance;
-          ArrayNode content = f.arrayNode();
-          content.add(f.objectNode().put("type", "text").put("text", result));
-          return content;
+          return run("deep_code_review", args, () -> deepCodeReviewTool.deepCodeReview(ref));
         });
   }
 
@@ -282,11 +279,8 @@ public class GitAgentMcpTools implements McpToolProvider {
           String description = args.path("description").asText();
           String baseName = args.path("baseName").asText();
           String type = args.path("type").asText();
-          String result = createAppTool.createApp(description, baseName, type);
-          JsonNodeFactory f = JsonNodeFactory.instance;
-          ArrayNode content = f.arrayNode();
-          content.add(f.objectNode().put("type", "text").put("text", result));
-          return content;
+          return run(
+              "create_app", args, () -> createAppTool.createApp(description, baseName, type));
         });
   }
 
@@ -319,11 +313,10 @@ public class GitAgentMcpTools implements McpToolProvider {
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
           String description = args.path("description").asText();
-          String result = generateWithPlanTool.generateWithPlan(ref, description);
-          JsonNodeFactory f = JsonNodeFactory.instance;
-          ArrayNode content = f.arrayNode();
-          content.add(f.objectNode().put("type", "text").put("text", result));
-          return content;
+          return run(
+              "generate_with_plan",
+              args,
+              () -> generateWithPlanTool.generateWithPlan(ref, description));
         });
   }
 }

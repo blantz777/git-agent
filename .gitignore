@@ -3,3 +3,8 @@ build/
 *.class
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+
+.ua/intermediate/
+.ua/diff-overlay.json
+.ua/tmp/
+.ua/.trash-*/

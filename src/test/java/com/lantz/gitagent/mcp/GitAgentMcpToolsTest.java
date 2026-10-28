@@ -1,6 +1,7 @@
 package com.lantz.gitagent.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -9,6 +10,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.gitagent.status.ToolRun;
+import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
 import com.lantz.gitagent.tools.CreateAppTool;
 import com.lantz.gitagent.tools.DeepCodeReviewTool;
@@ -33,12 +36,13 @@ class GitAgentMcpToolsTest {
   DeepCodeReviewTool deep = mock(DeepCodeReviewTool.class);
   GenerateWithPlanTool generate = mock(GenerateWithPlanTool.class);
   CreateAppTool create = mock(CreateAppTool.class);
+  ToolRunTracker tracker = new ToolRunTracker();
   GitAgentMcpTools tools;
   Map<String, ToolDefinition> byName;
 
   @BeforeEach
   void setUp() {
-    tools = new GitAgentMcpTools(review, document, addTests, fix, deep, generate, create);
+    tools = new GitAgentMcpTools(review, document, addTests, fix, deep, generate, create, tracker);
     byName =
         tools.toolDefinitions().stream()
             .collect(Collectors.toMap(ToolDefinition::name, Function.identity()));
@@ -202,5 +206,20 @@ class GitAgentMcpToolsTest {
     when(fix.fixIssue("", "")).thenReturn("empty");
     assertThat(call("fix_issue", JsonNodeFactory.instance.objectNode())).isEqualTo("empty");
     verify(fix).fixIssue("", "");
+  }
+
+  @Test
+  void calls_areRecordedInTracker() throws Exception {
+    when(review.reviewFile("demo:main:A.java")).thenReturn("## Review\nbody");
+    when(fix.fixIssue("r", "d")).thenThrow(new IllegalArgumentException("bad ref"));
+    call("review_file", args("ref", "demo:main:A.java"));
+    assertThatThrownBy(() -> call("fix_issue", args("ref", "r", "description", "d")))
+        .hasMessage("bad ref");
+    assertThat(tracker.recent())
+        .extracting(ToolRun::tool, ToolRun::outcome, ToolRun::args)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(
+                "fix_issue", ToolRun.ERROR, "ref=r · description=d"),
+            org.assertj.core.groups.Tuple.tuple("review_file", ToolRun.OK, "ref=demo:main:A.java"));
   }
 }

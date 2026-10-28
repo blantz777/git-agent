@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>git-agent status</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 2rem 1rem;
+      font-size: 0.9rem;
+    }
+
+    main { max-width: 1100px; margin: 0 auto; }
+
+    header { text-align: center; margin-bottom: 2rem; }
+    header h1 { font-size: 2rem; font-weight: 700; color: #fff; letter-spacing: 0.05em; }
+    header .subtitle { margin-top: 0.4rem; color: #94a3b8; }
+    header .last-checked { margin-top: 0.75rem; font-size: 0.8rem; color: #64748b; }
+    header .last-checked.stale { color: #f87171; }
+
+    h2.section-title {
+      margin: 2rem 0 0.75rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #475569;
+      border-bottom: 1px solid #1e2130;
+      padding-bottom: 0.4rem;
+      display: flex;
+      justify-content: space-between;
+    }
+    h2.section-title .count { color: #64748b; letter-spacing: normal; text-transform: none; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .card {
+      background: #1e2130;
+      border: 1px solid #2d3348;
+      border-radius: 10px;
+      padding: 1.1rem 1.4rem;
+    }
+    .card.up { border-color: #166534; }
+    .card.down { border-color: #7f1d1d; }
+    .card h3 {
+      font-size: 1rem; color: #fff; margin-bottom: 0.6rem;
+      display: flex; align-items: center; gap: 0.5rem;
+    }
+    .card .muted, .muted { color: #94a3b8; }
+    .card .problem { color: #fca5a5; margin-top: 0.5rem; word-break: break-word; }
+
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #475569; flex: none; }
+    .dot.up { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+    .dot.down { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+    .dot.running { background: #3b82f6; animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: 0.3; } }
+
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; }
+    dt { color: #94a3b8; }
+    dd { word-break: break-all; }
+
+    .table-wrap { overflow-x: auto; background: #1e2130; border: 1px solid #2d3348; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 0.55rem 0.9rem; border-bottom: 1px solid #2d3348; vertical-align: top; }
+    th { color: #64748b; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    tr:last-child td { border-bottom: none; }
+    td.args { max-width: 340px; word-break: break-word; color: #cbd5e1; }
+    td.detail { max-width: 320px; word-break: break-word; }
+    td.nowrap { white-space: nowrap; }
+    .empty { padding: 1rem; color: #64748b; text-align: center; }
+
+    .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+    .badge.ok { background: #14532d; color: #86efac; }
+    .badge.error { background: #7f1d1d; color: #fecaca; }
+    .badge.running { background: #1e3a8a; color: #bfdbfe; }
+
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; color: #a5b4fc; }
+    .tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .tools code { background: #1e2130; border: 1px solid #2d3348; border-radius: 6px; padding: 0.25rem 0.6rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>git-agent</h1>
+    <div class="subtitle" id="subtitle">Autonomous coding agent · MCP over HTTP</div>
+    <div class="last-checked" id="last-checked">Loading…</div>
+  </header>
+
+  <h2 class="section-title">Ollama backends <span class="count" id="ollama-checked"></span></h2>
+  <div class="grid" id="ollama"></div>
+
+  <h2 class="section-title">In-flight runs <span class="count" id="inflight-count"></span></h2>
+  <div class="table-wrap" id="inflight"></div>
+
+  <h2 class="section-title">Recent runs <span class="count" id="recent-count"></span></h2>
+  <div class="table-wrap" id="recent"></div>
+
+  <h2 class="section-title">Configuration</h2>
+  <div class="grid" id="config"></div>
+
+  <h2 class="section-title">Tools</h2>
+  <div class="tools" id="tools"></div>
+</main>
+
+<script>
+  const STATUS_MS = 5000;
+  const OLLAMA_MS = 30000;
+  let status = null;
+  let ollama = null;
+  let ollamaAt = null;
+  let fetchedAt = null;
+  let clockSkew = 0;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function duration(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    if (h) return `${h}h ${m}m`;
+    if (m) return `${m}m ${String(sec).padStart(2, "0")}s`;
+    return `${sec}s`;
+  }
+
+  function when(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const sameDay = d.toDateString() === new Date().toDateString();
+    return sameDay ? d.toLocaleTimeString() : d.toLocaleString();
+  }
+
+  function renderOllama() {
+    const el = $("ollama");
+    if (!status) return;
+    const roles = status.config.ollama.roles;
+    el.innerHTML = Object.entries(roles).map(([name, r]) => {
+      const s = ollama ? ollama.endpoints[r.url] : undefined;
+      const cls = s === undefined ? "" : s === "ok" ? "up" : "down";
+      return `<div class="card ${cls}">
+        <h3><span class="dot ${cls}"></span>${esc(name)}</h3>
+        <dl>
+          <dt>Model</dt><dd><code>${esc(r.model)}</code></dd>
+          <dt>Endpoint</dt><dd>${esc(r.url)}</dd>
+          <dt>Context</dt><dd>${esc(r.numCtx.toLocaleString())} tokens</dd>
+        </dl>
+        ${s === undefined ? `<div class="muted" style="margin-top:.5rem">Checking…</div>`
+          : s !== "ok" ? `<div class="problem">${esc(s)}</div>` : ""}
+      </div>`;
+    }).join("");
+    $("ollama-checked").textContent = ollamaAt
+      ? `checked ${ollamaAt.toLocaleTimeString()} · timeout ${status.config.ollama.timeout}` : "";
+  }
+
+  function argsCell(r) { return `<td class="args">${esc(r.args) || '<span class="muted">—</span>'}</td>`; }
+
+  function renderInflight() {
+    const now = Date.now() + clockSkew;
+    const inflight = status.runs.inFlight;
+    $("inflight-count").textContent = inflight.length ? `${inflight.length} running` : "";
+    $("inflight").innerHTML = inflight.length === 0
+      ? `<div class="empty">Nothing running.</div>`
+      : `<table><thead><tr><th>#</th><th>Tool</th><th>Arguments</th><th>Started</th><th>Elapsed</th></tr></thead><tbody>
+        ${inflight.map((r) => `<tr>
+          <td class="nowrap muted">${r.id}</td>
+          <td class="nowrap"><span class="badge running">${esc(r.tool)}</span></td>
+          ${argsCell(r)}
+          <td class="nowrap">${esc(when(r.started))}</td>
+          <td class="nowrap">${duration(now - new Date(r.started).getTime())}</td>
+        </tr>`).join("")}</tbody></table>`;
+  }
+
+  function renderRecent() {
+    const recent = status.runs.recent;
+    $("recent-count").textContent = recent.length
+      ? `${recent.filter((r) => r.outcome === "ok").length} ok · ${recent.filter((r) => r.outcome === "error").length} failed · since ${when(status.service.startedAt)}`
+      : "";
+    $("recent").innerHTML = recent.length === 0
+      ? `<div class="empty">No runs since startup.</div>`
+      : `<table><thead><tr><th>#</th><th>Result</th><th>Tool</th><th>Arguments</th><th>Finished</th><th>Took</th><th>Detail</th></tr></thead><tbody>
+        ${recent.map((r) => `<tr>
+          <td class="nowrap muted">${r.id}</td>
+          <td><span class="badge ${esc(r.outcome)}">${esc(r.outcome)}</span></td>
+          <td class="nowrap"><code>${esc(r.tool)}</code></td>
+          ${argsCell(r)}
+          <td class="nowrap">${esc(when(r.finished))}</td>
+          <td class="nowrap">${duration(r.durationMs)}</td>
+          <td class="detail">${esc(r.detail)}${r.branch ? `<br><code>${esc(r.branch)}</code>` : ""}</td>
+        </tr>`).join("")}</tbody></table>`;
+  }
+
+  function renderConfig() {
+    const c = status.config;
+    const repos = Object.entries(c.git.repos || {});
+    $("config").innerHTML = `
+      <div class="card"><h3>Repositories</h3>
+        ${repos.length === 0 ? `<div class="muted">None configured.</div>` : `<dl>${repos.map(([k, v]) =>
+          `<dt><code>${esc(k)}</code></dt><dd>${esc(v)}</dd>`).join("")}</dl>`}
+      </div>
+      <div class="card"><h3>Git</h3><dl>
+        <dt>Workspace</dt><dd>${esc(c.git.workspace)}</dd>
+        <dt>Commit as</dt><dd>${esc(c.git.commitIdentity)}</dd>
+        <dt>Git timeout</dt><dd>${esc(c.git.gitTimeout)}</dd>
+        <dt>New repos</dt><dd>${esc(c.git.newRepoUrlTemplate)}</dd>
+      </dl></div>
+      <div class="card"><h3>Build check &amp; limits</h3><dl>
+        <dt>Build check</dt><dd>${c.verify.enabled ? "enabled" : "disabled"}</dd>
+        <dt>Command</dt><dd><code>${esc(c.verify.command)}</code></dd>
+        <dt>Timeout</dt><dd>${esc(c.verify.timeout)}</dd>
+        <dt>Deep review</dt><dd>${esc(c.limits.deepReviewMaxFiles)} files max</dd>
+        <dt>Report diffs</dt><dd>${esc(c.limits.reportMaxDiffLines)} lines max</dd>
+      </dl></div>`;
+    $("tools").innerHTML = status.tools.map((t) => `<code>${esc(t)}</code>`).join("");
+  }
+
+  function renderHeader() {
+    const lc = $("last-checked");
+    if (!status) return;
+    const s = status.service;
+    const up = Date.now() + clockSkew - new Date(s.startedAt).getTime();
+    $("subtitle").textContent = `MCP server ${s.name} ${s.version} · Java ${s.java} · up ${duration(up)}`;
+    const stale = fetchedAt && Date.now() - fetchedAt > STATUS_MS * 3;
+    lc.classList.toggle("stale", !!stale);
+    lc.textContent = stale
+      ? `Not responding — last update ${new Date(fetchedAt).toLocaleTimeString()}`
+      : `Updated ${new Date(fetchedAt).toLocaleTimeString()} · refreshes every ${STATUS_MS / 1000}s`;
+  }
+
+  async function loadStatus() {
+    try {
+      const res = await fetch("api/status", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      status = await res.json();
+      fetchedAt = Date.now();
+      clockSkew = new Date(status.service.now).getTime() - fetchedAt;
+      renderConfig();
+      renderInflight();
+      renderRecent();
+      renderOllama();
+    } catch (e) {
+      if (!status) $("last-checked").textContent = `Could not load status: ${e.message}`;
+    }
+    renderHeader();
+  }
+
+  async function loadOllama() {
+    try {
+      const res = await fetch("api/status/ollama", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      ollama = await res.json();
+      ollamaAt = new Date();
+      renderOllama();
+    } catch (e) {
+      // keep the last result; the header shows if the whole service stopped answering
+    }
+  }
+
+  loadStatus();
+  loadOllama();
+  setInterval(loadStatus, STATUS_MS);
+  setInterval(loadOllama, OLLAMA_MS);
+  // tick elapsed times between polls (only the in-flight table, so selecting text in the others works)
+  setInterval(() => { if (status) { renderInflight(); renderHeader(); } }, 1000);
+</script>
+</body>
+</html>
