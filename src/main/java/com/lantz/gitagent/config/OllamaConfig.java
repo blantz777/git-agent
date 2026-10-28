@@ -74,7 +74,9 @@ public class OllamaConfig {
 
   /**
    * Creates the coder model bean, used for code generation, review revisions, documentation, test
-   * generation, and fixes across all write-back and read-only tools.
+   * generation, and fixes across all write-back and read-only tools. Thinking is disabled: the
+   * coder's output is used as-is (code, docs, tests), and qwen3.8 otherwise reasons by default,
+   * which only adds latency here. Harmless on non-thinking models.
    *
    * @return a configured {@link OllamaChatModel} pointed at {@code ollama.base-url}
    */
@@ -85,6 +87,7 @@ public class OllamaConfig {
         .modelName(coderModel)
         .numCtx(coderNumCtx)
         .timeout(timeout)
+        .think(false)
         .truncate(false)
         .build();
   }

@@ -48,7 +48,7 @@ The service runs on the M2 Ultra for two reasons:
    Strong/Planner/Coder traffic. The node is never idle.
 
 The M2 Ultra runs:
-- `qwen2.5-coder:32b` — Coder role (swaps in on demand alongside the 235b model)
+- `qwen3.8:27b-mlx` — Coder role (swaps in on demand alongside the 235b model)
 - `qwen3:235b-a22b` — Planner / StrongAgent role (upgrade from `qwen3:30b-a3b` on M2 Max)
 
 Critic calls go **over the network** to the M2 Max (10.0.1.247), which runs `qwen2.5:32b` for
@@ -215,7 +215,7 @@ and Critic 2 findings.
 1. git fetch origin                         → update bare clone cache
 2. git worktree add {workDir} {branch}      → check out branch into ephemeral working tree
 3. Read {workDir}/{filepath}                → original file content
-4. Coder (qwen2.5-coder:32b, numCtx=32768)
+4. Coder (qwen3.8:27b-mlx, numCtx=32768)
    Prompt: "Return the complete revised file with all improvements applied.
             Output only the file content — no explanation, no markdown fences."
    → revised file content
@@ -282,7 +282,7 @@ Discard: git push origin --delete git-agent/add-unit-tests/{branch}/{timestamp}
      already exists in src/test/)
 5. For each source file:
    a. Read {workDir}/{filepath}             → source file content
-   b. Coder (qwen2.5-coder:32b)
+   b. Coder (qwen3.8:27b-mlx)
       Prompt: "Generate a complete, compilable unit test class for this file.
                Use JUnit 5 and Mockito. Output only the Java source — no explanation."
       → test class source
@@ -330,7 +330,7 @@ Discard: git push origin --delete git-agent/fix-issue/{branch}/{timestamp}
                                             → create proposal branch from source
 3. Checkout proposal branch into local working directory
 4. git show {branch}:filepath               → original content
-5. Coder (qwen2.5-coder:32b)
+5. Coder (qwen3.8:27b-mlx)
    Prompt: "Fix the following issue in this file: {description}
             Return the complete revised file — no explanation, no fences."
    → revised content
@@ -384,7 +384,7 @@ Discard: git push origin --delete git-agent/document-file/{branch}/{timestamp}
    (single file → [filepath]; directory → recursive walk for *.java)
 5. For each file:
    a. git show {branch}:{filepath}          → original content
-   b. Coder (qwen2.5-coder:32b)
+   b. Coder (qwen3.8:27b-mlx)
       Prompt: "Add or update Javadoc for all public classes, methods, and fields in this file.
                Preserve all existing code exactly. Return the complete file."
       → documented content
@@ -432,7 +432,7 @@ broad coverage of a directory or whole project.)
 3. FileWalker.resolveJavaFiles(workDir, path) → list of .java source files (skips src/test/)
 4. For each file:
    a. Read {workDir}/{filepath}             → original file content
-   b. Coder (qwen2.5-coder:32b, numCtx=32768)
+   b. Coder (qwen3.8:27b-mlx, numCtx=32768)
       "Return the complete revised file with all improvements applied."
       → revised file content
    c. Write revised content to {workDir}/{filepath}
@@ -540,7 +540,7 @@ Description
 
 // ── Stage 3: Code + Review (loop, max 3 attempts total) ──────────────────────
 
-7. Coder (qwen2.5-coder:32b, numCtx=32768)          [attempt n of 3]
+7. Coder (qwen3.8:27b-mlx, numCtx=32768)          [attempt n of 3]
    Prompt: "Implement the following plan: {final_plan}
             Target file: {filepath}. Output only the file content — no explanation.
             {if attempt > 1: 'A previous attempt was rejected. Address these specific
@@ -683,7 +683,7 @@ mcp.server.version=0.0.1
 ollama.base-url=http://localhost:11434
 ollama.planner-model=qwen3:235b-a22b
 ollama.planner-num-ctx=32768
-ollama.coder-model=qwen2.5-coder:32b
+ollama.coder-model=qwen3.8:27b-mlx
 ollama.coder-num-ctx=32768
 ollama.timeout=PT10M
 

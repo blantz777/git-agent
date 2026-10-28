@@ -106,7 +106,7 @@ The key (`Ai-router`, `ingest-watcher`) is the short name used in tool refs.
 | `ollama.base-url` | `http://10.0.1.246:11434` | Planner and coder Ollama endpoint |
 | `ollama.planner-model` | `qwen3.6:35b-mlx` | Planner, sanity-check, and acceptance judge |
 | `ollama.planner-num-ctx` | `32768` | Planner context window |
-| `ollama.coder-model` | `qwen2.5-coder:32b` | Code generation, docs, tests, fixes |
+| `ollama.coder-model` | `qwen3.8:27b-mlx` | Code generation, docs, tests, fixes |
 | `ollama.coder-num-ctx` | `32768` | Coder context window |
 | `ollama.critic-base-url` | `http://10.0.1.247:11434` | Critic Ollama endpoint; defaults to `base-url` if blank |
 | `ollama.critic-model` | `qwen3.6:35b-mlx` | Critic 1 (correctness) and Critic 2 (design) |
@@ -123,7 +123,7 @@ registers it in `src/main/resources/mcp.properties`:
 
 ```properties
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://10.0.1.251:8082
+mcp.http.servers[0].url=http://defiant.blantz.net:8082
 mcp.http.servers[0].timeout-seconds=3600
 ```
 
@@ -135,7 +135,7 @@ git-agent directly from Claude Code instead, add it to `~/.claude.json`:
   "mcpServers": {
     "git-agent": {
       "type": "http",
-      "url": "http://10.0.1.251:8082/mcp",
+      "url": "http://defiant.blantz.net:8082/mcp",
       "timeout": 3600000
     }
   }

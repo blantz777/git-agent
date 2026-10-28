@@ -172,7 +172,7 @@ cluster repos that means the `com.lantz:*` libraries must be in `~/.m2` on the g
 | `ollama.base-url` | `http://10.0.1.246:11434` | Planner, Coder, and Acceptance models (M1 Ultra 64GB plan/code node) |
 | `ollama.planner-model` | `qwen3.6:35b-mlx` | Plan, Sanity-check, Acceptance judge |
 | `ollama.planner-num-ctx` | `32768` | Planner context window (tokens) |
-| `ollama.coder-model` | `qwen2.5-coder:32b` | Code gen, doc, tests, fix |
+| `ollama.coder-model` | `qwen3.8:27b-mlx` | Code gen, doc, tests, fix |
 | `ollama.coder-num-ctx` | `32768` | Coder context window (tokens) |
 | `ollama.critic-base-url` | `http://10.0.1.247:11434` | Critic endpoint (M2 Max); blank = same as base-url |
 | `ollama.critic-model` | `qwen3.6:35b-mlx` | Both critics use the same model |
@@ -181,6 +181,9 @@ cluster repos that means the `com.lantz:*` libraries must be in `~/.m2` on the g
 
 Placement mirrors Ai-router's `ultra-plan` / `ultra-code` / `macstudio-critic*` backends in
 `Ai-router/src/main/resources/backends.properties`.
+
+The coder bean also sets `.think(false)` (hardcoded): qwen3.8 reasons by default, which only adds
+latency to code/doc/test generation.
 
 All four beans also set `.truncate(false)` (hardcoded in `OllamaConfig`, not a property). Ollama's
 server-side default silently truncates a prompt that exceeds `numCtx` and answers from what's left,
@@ -196,7 +199,7 @@ calls also have markdown fences unwrapped — models add them despite the "no fe
 ## Key dependency notes
 
 - **Spring Boot 3.5.3** — starter-web + starter-actuator. No Spring Data, no JPA.
-- **LangChain4j BOM `1.20.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
+- **LangChain4j BOM `1.21.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `com.lantz:mcpserver`, not an MCP client, so it's unexposed to the MCP
   protocol-version changes in langchain4j-mcp 1.19.0; see `mcpclient`'s CLAUDE.md for that). No
   `@AiService` interfaces. All LLM calls are direct
@@ -300,7 +303,7 @@ entry is in `Ai-router/src/main/resources/mcp.properties`:
 
 ```properties
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://10.0.1.251:8082
+mcp.http.servers[0].url=http://defiant.blantz.net:8082
 mcp.http.servers[0].timeout-seconds=3600
 ```
 
@@ -312,7 +315,7 @@ many minutes. To use git-agent directly from Claude Code instead, the `~/.claude
   "mcpServers": {
     "git-agent": {
       "type": "http",
-      "url": "http://10.0.1.251:8082/mcp",
+      "url": "http://defiant.blantz.net:8082/mcp",
       "timeout": 3600000
     }
   }
