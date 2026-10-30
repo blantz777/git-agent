@@ -246,3 +246,16 @@ git push -u origin main
 ## todo-app-api (Spring Boot 3 (Java 21 / Gradle))
 …
 ```
+
+## Exploring the codebase
+
+This project has an [Understand Anything](https://github.com/Egonex-AI/Understand-Anything)
+knowledge graph checked into `.ua/`, mapping its architecture, layers, and a guided tour of the
+source. To browse it, run:
+
+```bash
+npx https://github.com/Egonex-AI/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/git-agent
+```
+
+This starts a local dashboard server and prints a one-time tokenized URL to open in your
+browser (the token is generated fresh per run, so there's no fixed link to bookmark here).
