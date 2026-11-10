@@ -23,6 +23,8 @@ if $DEBUG; then
   echo "Remote debug on port ${DEBUG_PORT} (suspend=${DEBUG_SUSPEND})"
 fi
 
-exec java "${JVM_ARGS[@]}" \
+# ${a[@]+"${a[@]}"}: macOS /bin/bash 3.2 (what launchd runs) treats an empty array as unbound
+# under set -u, so a plain "${a[@]}" aborts the script when neither -d nor extra args are given.
+exec java ${JVM_ARGS[@]+"${JVM_ARGS[@]}"} \
   -jar "$(dirname "$0")"/build/libs/git-agent-*.jar \
-  "${EXTRA_ARGS[@]}"
+  ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}

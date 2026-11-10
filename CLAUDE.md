@@ -1,6 +1,6 @@
 # git-agent — Autonomous AI Coding Agent
 
-Spring Boot 3.5.3 service (port **8082**) that exposes seven AI-powered tools over the MCP protocol
+Spring Boot 3.5.16 service (port **8082**) that exposes seven AI-powered tools over the MCP protocol
 (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
 working directory (a `git clone --local` of a bare cache), run one or more LLM pipelines, and
 return a markdown result. Write-back tools commit to
@@ -10,22 +10,35 @@ branch is never modified. `create_app` works differently: it scaffolds a new rep
 
 ## Build & run
 
+Build through the composite build in `~/git/ai/cluster-build`, which substitutes the `com.lantz:*`
+libraries (mcpserver, mcp-api) from source — no `publishToMavenLocal` step:
+
 ```bash
-./gradlew bootJar      # build fat JAR; runs Spotless + PMD + tests
-./gradlew bootJar -x check  # build without quality gates
+cd ~/git/ai/cluster-build
+./check-all.sh git-agent             # Spotless + PMD + tests + coverage
+./gradlew :git-agent:bootJar         # fat JAR in ~/git/ai/git-agent/build/libs
+```
+
+A standalone `./gradlew bootJar` in this directory also works, but resolves the libraries from
+`~/.m2` (refresh them with `./gradlew publishLibraries` in cluster-build).
+
+```bash
 ./run.sh               # start on port 8082 (plain java -jar, no special JVM flags needed)
 ./run.sh -d            # remote debug port 5005 (suspends until debugger attaches)
 ./run.sh -d 5006       # remote debug on custom port
-./gradlew test         # run tests only
-./gradlew check        # Spotless + PMD + tests (same as a full build)
 ```
+
+Deployed as the launchd system daemon `com.lantz.git-agent` on defiant (plist in `deploy/`, runs
+`run.sh` from this checkout). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and calls
+`./restart.sh` (`cluster-build/ops/restart-service.sh`: `launchctl kickstart` + wait for
+`/actuator/health`). Claude does not run either — deploying and restarting is left to the user.
 
 Unlike ai-router, git-agent has no ONNX/gRPC native libraries. `./run.sh` is a plain
 `java -jar` with no extra JVM flags.
 
 Override properties at runtime without rebuilding:
 ```bash
-./run.sh --server.port=9090 --ollama.planner-model=qwen3:30b-a3b
+./run.sh --server.port=9090 --ollama.planner-model=<model>
 ```
 
 Health (includes an `ollama` component that checks each endpoint is up and has the configured
@@ -158,7 +171,7 @@ All properties in `src/main/resources/application.properties`.
 
 | Property | Default | Notes |
 |---|---|---|
-| `git-agent.workspace` | `${user.home}/git-agent-workspace` | Root dir; `repos/`, `work/` (and `new/`) created automatically; startup fails if not writable |
+| `git-agent.workspace` | `${user.home}/ai-env/git-agent-workspace` | Root dir; `repos/`, `work/` (and `new/`) created automatically; startup fails if not writable |
 | `git-agent.ssh-key` | `${user.home}/.ssh/id_git_agent` | Passed as `ssh -i` only if the file exists; otherwise the default SSH identity / `~/.ssh/config` is used (warning logged) |
 | `git-agent.git-timeout` | `PT10M` | Per git command; the process is killed after this |
 | `git-agent.commit-name` | `git-agent` | Git author/committer name on all proposal commits |
@@ -176,24 +189,30 @@ All properties in `src/main/resources/application.properties`.
 | `git-agent.verify.command` | `./gradlew compileJava compileTestJava --console=plain -q` | Run via `sh -c` in the clone root; skipped if it starts with `./` and that file is absent |
 | `git-agent.verify.timeout` | `PT15M` | Build is killed and counted as failed after this |
 
-The build check runs in the per-run clone with the service's own JDK and `~/.gradle`. For the
-cluster repos that means the `com.lantz:*` libraries must be in `~/.m2` on the git-agent host
-(`publishToMavenLocal`), and Spotless's `spotlessApply` will reformat generated files as part of
+The build check runs in the per-run clone with the service's own JDK and `~/.gradle`. A clone is
+a standalone build (not the composite), so for the cluster repos the `com.lantz:*` libraries must be
+in `~/.m2` on the git-agent host (`cd ~/git/ai/cluster-build && ./gradlew publishLibraries`), and Spotless's `spotlessApply` will reformat generated files as part of
 `compileJava` — which is why files are staged after the check.
 
 ### Ollama models
 
-| Property | Default | Notes |
+Hosts, models and `num_ctx` come from the shared cluster file:
+`application.properties` imports `${cluster.config:~/ai-env/cluster/cluster.properties}` (canonical copy
+`~/git/ai/cluster-build/config/cluster.properties`, the same file the router reads) and each property
+below is `${cluster.<key>:<fallback>}`, the fallback being used only for a standalone run. Keep
+`num_ctx` equal to the router's for the same host+model, or Ollama reloads the model on every switch.
+
+| Property | Cluster key | Notes |
 |---|---|---|
-| `ollama.base-url` | `http://10.0.1.246:11434` | Planner, Coder, and Acceptance models (M1 Ultra 64GB plan/code node) |
-| `ollama.planner-model` | `qwen3.6:35b-mlx` | Plan, Sanity-check, Acceptance judge |
-| `ollama.planner-num-ctx` | `32768` | Planner context window (tokens) |
-| `ollama.coder-model` | `qwen3.8:27b-mlx` | Code gen, doc, tests, fix |
-| `ollama.coder-num-ctx` | `32768` | Coder context window (tokens) |
-| `ollama.critic-base-url` | `http://10.0.1.247:11434` | Critic endpoint (M2 Max); blank = same as base-url |
-| `ollama.critic-model` | `qwen3.6:35b-mlx` | Both critics use the same model |
-| `ollama.critic-num-ctx` | `32768` | Critic context window — the prompt carries the whole file plus the diff |
-| `ollama.timeout` | `PT10M` | ISO-8601 duration; applies to all four model beans |
+| `ollama.base-url` | `cluster.ollama.ultra64.url` | Planner, Coder, and Acceptance models (plan/code node) |
+| `ollama.planner-model` | `cluster.model.plan` | Plan, Sanity-check, Acceptance judge |
+| `ollama.planner-num-ctx` | `cluster.num-ctx.plan` | Planner context window (tokens) |
+| `ollama.coder-model` | `cluster.model.code` | Code gen, doc, tests, fix |
+| `ollama.coder-num-ctx` | `cluster.num-ctx.code` | Coder context window (tokens) |
+| `ollama.critic-base-url` | `cluster.ollama.m2max.url` | Critic endpoint (critic node); blank = same as base-url |
+| `ollama.critic-model` | `cluster.model.critic` | Both critics use the same model |
+| `ollama.critic-num-ctx` | `cluster.num-ctx.critic` | Critic context window — the prompt carries the whole file plus the diff |
+| `ollama.timeout` | — (`PT10M`) | ISO-8601 duration; applies to all four model beans |
 
 Placement mirrors Ai-router's `ultra-plan` / `ultra-code` / `macstudio-critic*` backends in
 `Ai-router/src/main/resources/backends.properties`.
@@ -214,19 +233,21 @@ calls also have markdown fences unwrapped — models add them despite the "no fe
 
 ## Key dependency notes
 
-- **Spring Boot 3.5.3** — starter-web + starter-actuator. No Spring Data, no JPA.
+- **Spring Boot 3.5.16** — starter-web + starter-actuator. No Spring Data, no JPA.
 - **LangChain4j BOM `1.21.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
-  is an MCP *server* via `com.lantz:mcpserver`, not an MCP client, so it's unexposed to the MCP
-  protocol-version changes in langchain4j-mcp 1.19.0; see `mcpclient`'s CLAUDE.md for that). No
-  `@AiService` interfaces. All LLM calls are direct
-  `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
-- **`com.lantz:mcpserver:1.6.0`** — provides `McpController` (JSON-RPC 2.0 over HTTP),
-  `McpToolProvider`, and `ToolDefinition`. Published to `~/.m2`. Rebuild with
-  `cd ../mcpserver && ./gradlew publishToMavenLocal` if the MCP library changes. The component
-  scan includes `com.lantz.mcp` for this library's controllers.
-- **Logback 1.5.18** — force-pinned via `resolutionStrategy` to prevent transitive downgrades
+  is an MCP *server* via `com.lantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
+  All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
+- **`com.lantz:mcpserver:2.1.0`** — the MCP server library (built on the official MCP Java SDK);
+  provides `McpController` (Streamable HTTP, JSON-RPC 2.0) and `McpToolProvider`, and brings
+  `com.lantz:mcp-api` (`ToolDefinition`, `ToolParameter`) transitively. Inside cluster-build it is
+  substituted from `~/git/ai/mcpserver` source. The component scan includes `com.lantz.mcp`
+  (`@ComponentScan({"com.lantz.gitagent", "com.lantz.mcp"})`) for this library's beans.
+  `mcp.server.session-recovery=true` serves a client's stale `Mcp-Session-Id` on a fresh session
+  after a restart instead of answering 404.
+- **Logback 1.5.34** — force-pinned via `resolutionStrategy` to prevent transitive downgrades
   that cause `AbstractMethodError` with Spring Boot 3.5.x.
-- **Java 21** — `sourceCompatibility = JavaVersion.VERSION_21`.
+- **Java 21**, Spotless, PMD and JaCoCo all come from the `lantz.app-conventions` plugin
+  (`~/git/ai/build-logic`).
 - **No Lombok** — manual getters/setters in `GitAgentProperties`; no annotation processors.
 - **No ONNX, no gRPC, no native libs** — no JVM flags required.
 
@@ -235,7 +256,8 @@ calls also have markdown fences unwrapped — models add them despite the "no fe
 `./gradlew check` runs:
 - **Spotless** (google-java-format) — `compileJava` depends on `spotlessApply`; sources are
   auto-formatted on every build.
-- **PMD 7.3.0** (`pmd-ruleset.xml`) — `pmdMain` runs after `test`; `pmdTest` is disabled.
+- **PMD 7.3.0** (shared `lantz-pmd-ruleset.xml` from build-logic) — `pmdMain` runs after `test`;
+  `pmdTest` is disabled.
 - **JUnit 5 tests** — unit tests per class; the git layer and tools are tested end-to-end against
   throwaway local repos (a bare "server" repo on disk used as the configured remote URL) with
   mocked `OllamaChatModel`s, so no network or Ollama is needed.
@@ -320,15 +342,19 @@ object store every clone hard-links from, so a run costs one `git fetch` plus a 
 
 ## Integration with ai-router
 
-git-agent is an MCP server consumed by the ai-router (`~/git/Ai-router`). The ai-router's
+git-agent is an MCP server consumed by the ai-router (`~/git/ai/Ai-router`). The ai-router's
 `ExternalMcpRegistry` discovers git-agent's tools and proxies them to Claude Code. The router's
 entry is in `Ai-router/src/main/resources/mcp.properties`:
 
 ```properties
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://defiant.blantz.net:8082
+mcp.http.servers[0].url=${cluster.git-agent.url}
 mcp.http.servers[0].timeout-seconds=3600
+mcp.http.servers[0].enabled=false
 ```
+
+The entry is currently disabled (`enabled=false`) in the router; re-enable it there to expose the
+tools through the router again.
 
 `timeout-seconds` matters: the router's default per-call timeout is 90 s, and these tools run for
 many minutes. To use git-agent directly from Claude Code instead, the `~/.claude.json` entry is:
@@ -349,8 +375,8 @@ many minutes. To use git-agent directly from Claude Code instead, the `~/.claude
 20+ minutes; `deep_code_review` at the 25-file cap and `create_app` (one call per file, per
 component) are similar. Set it generously.
 
-Both projects use `com.lantz:mcpserver:1.6.0`. If the mcpserver library is updated, rebuild and
-republish both before deploying.
+Both projects use `com.lantz:mcpserver:2.1.0`. If the mcpserver library changes, run
+`./check-all.sh mcpserver` in cluster-build (it checks every dependent) and redeploy both.
 
 The ai-router's own repo (`Ai-router`) is registered in `git-agent.repos.Ai-router`, so git-agent
 can review and propose changes to the router codebase directly.

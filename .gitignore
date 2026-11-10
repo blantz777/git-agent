@@ -8,3 +8,4 @@ build/
 .ua/diff-overlay.json
 .ua/tmp/
 .ua/.trash-*/
+logs/

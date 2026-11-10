@@ -3,7 +3,7 @@ package com.lantz.gitagent.status;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.config.OllamaHealthIndicator;
 import com.lantz.gitagent.mcp.GitAgentMcpTools;
-import com.lantz.mcpserver.pojo.ToolDefinition;
+import com.lantz.mcp.api.ToolDefinition;
 import java.lang.management.ManagementFactory;
 import java.time.Instant;
 import java.util.ArrayList;

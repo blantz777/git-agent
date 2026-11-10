@@ -7,7 +7,7 @@ import static org.mockito.Mockito.when;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.config.OllamaHealthIndicator;
 import com.lantz.gitagent.mcp.GitAgentMcpTools;
-import com.lantz.mcpserver.pojo.ToolDefinition;
+import com.lantz.mcp.api.ToolDefinition;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;

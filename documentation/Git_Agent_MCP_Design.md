@@ -2,10 +2,10 @@
 
 **Status:** Implemented — seven tools, build verification and a status page; runs on `defiant`
 next to the router (refreshed 2026-10-28 to match the code)  
-**Depends on:** Mac Studio M1 Ultra 64GB (planner/coder, `10.0.1.246`), Mac Studio M2 Max
-(critics, `10.0.1.247`), Synology git server over SSH (`synology.blantz.net:29418`)  
-**Related:** `Retired_Hardware_Reuse_Design.docx` (Mac Pro code-execution sandbox role);
-operational reference in `../CLAUDE.md` and `../README.md`
+**Depends on:** Ollama on the plan/code node and the critic node (hosts and models from
+`~/git/ai/cluster-build/config/cluster.properties`), Synology git server over SSH
+(`synology.blantz.net:29418`)  
+**Related:** operational reference in `../CLAUDE.md` and `../README.md`
 
 ---
 
@@ -44,13 +44,15 @@ Passing a git reference (`repo:branch:filepath`) instead of raw content fixes al
 git-agent runs on **`defiant`** (Mac Studio M1 Ultra 128GB, `10.0.0.247`), co-located with the
 router (`defiant.blantz.net:8080`); git-agent listens on `:8082`. It does no inference itself — every
 model call goes over the LAN to Ollama on the plan/code and critic nodes, which are the same
-placements as the router's `ultra-plan` / `ultra-code` / `macstudio-critic*` backends:
+placements as the router's `ultra-plan` / `ultra-code` / `macstudio-critic*` backends. Hosts, models
+and `numCtx` are read from the shared `cluster.properties` (the same file the router reads), so the
+two always agree:
 
-| Role | Node | Ollama endpoint | Model | `numCtx` |
+| Role | Node | Endpoint key | Model key | `numCtx` key |
 |---|---|---|---|---|
-| Planner (plan, sanity check, acceptance judge, `create_app` file plan) | M1 Ultra 64GB | `http://10.0.1.246:11434` | `qwen3.6:35b-mlx` | 32768 |
-| Coder (revise, fix, Javadoc, tests, generate, scaffold) | M1 Ultra 64GB | `http://10.0.1.246:11434` | `qwen3.8:27b-mlx` | 32768 |
-| Critic 1 (correctness) and Critic 2 (design/security) | M2 Max | `http://10.0.1.247:11434` | `qwen3.6:35b-mlx` | 32768 |
+| Planner (plan, sanity check, acceptance judge, `create_app` file plan) | M1 Ultra 64GB (plan/code) | `cluster.ollama.ultra64.url` | `cluster.model.plan` | `cluster.num-ctx.plan` |
+| Coder (revise, fix, Javadoc, tests, generate, scaffold) | M1 Ultra 64GB (plan/code) | `cluster.ollama.ultra64.url` | `cluster.model.code` | `cluster.num-ctx.code` |
+| Critic 1 (correctness) and Critic 2 (design/security) | M2 Max (critic/vision) | `cluster.ollama.m2max.url` | `cluster.model.critic` | `cluster.num-ctx.critic` |
 
 Model settings that are hardcoded in `OllamaConfig` rather than properties:
 
@@ -97,7 +99,7 @@ GIT_SSH_COMMAND="ssh -i ~/.ssh/id_git_agent -o IdentitiesOnly=yes" \
 ### 2.3 Local workspace layout
 
 ```
-{git-agent.workspace}/              default ${user.home}/git-agent-workspace
+{git-agent.workspace}/              default ${user.home}/ai-env/git-agent-workspace
 ├── repos/
 │   ├── Ai-router.git/              bare cache; fetch refspec +refs/heads/*:refs/heads/*
 │   └── ingest-watcher.git/
@@ -182,9 +184,9 @@ restarted or redeployed without touching the router.
 # Ai-router src/main/resources/mcp.properties
 # (The base URL is the host; the client appends /mcp itself.)
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://defiant.blantz.net:8082
+mcp.http.servers[0].url=${cluster.git-agent.url}
 mcp.http.servers[0].timeout-seconds=3600
-# mcp.http.servers[0].enabled=false              # turn the connection off without removing it
+mcp.http.servers[0].enabled=false                # currently off in the router; remove to enable
 # mcp.http.servers[0].protocol-version=2025-11-25 # pin if the handshake's version probe fails
 ```
 
@@ -529,16 +531,17 @@ Code that still fails is **committed anyway**, tagged `[does-not-compile]`, with
 `[max-retries]` approach: the human always gets the best attempt plus the reason.
 
 The build runs with the service's own JDK and `~/.gradle`. For the cluster repos that means the
-`com.lantz:*` libraries must be in `~/.m2` on `defiant` (`publishToMavenLocal`). Spotless's
+`com.lantz:*` libraries must be in `~/.m2` on `defiant` (`./gradlew publishLibraries` in
+`~/git/ai/cluster-build`; a per-run clone is a standalone build, not the composite). Spotless's
 `spotlessApply` reformats generated files as part of `compileJava`, which is why files are staged
 after the check rather than before.
 
 ### Future: sandboxed test execution
 
 The build check compiles but does not run tests. Running generated tests safely would need
-isolation — e.g. delegating to sandboxed Docker containers on the Mac Pro (`10.0.1.250`; no
-network, `--cap-drop ALL`, resource limits) over HTTP, keeping that concern out of git-agent. Not
-started.
+isolation — e.g. delegating to sandboxed Docker containers on a separate host (no network,
+`--cap-drop ALL`, resource limits) over HTTP, keeping that concern out of git-agent. Not started;
+no sandbox host is in the cluster today.
 
 ---
 
@@ -558,21 +561,26 @@ mcp.server.version=0.0.1
 # Show per-component details (incl. the "ollama" check) on /actuator/health
 management.endpoint.health.show-details=always
 
-# Ollama — Planner, Sanity-Check, Acceptance and Coder on the M1 Ultra 64GB plan/code node
-ollama.base-url=http://10.0.1.246:11434
-ollama.planner-model=qwen3.6:35b-mlx
-ollama.planner-num-ctx=32768
-ollama.coder-model=qwen3.8:27b-mlx
-ollama.coder-num-ctx=32768
+# Restart with a stale Mcp-Session-Id serves it on a fresh session instead of 404 (mcpserver 2.1.0)
+mcp.server.session-recovery=true
+
+# Hosts, models and num_ctx from the shared cluster file; values after ':' are standalone fallbacks
+spring.config.import=optional:file:${cluster.config:${user.home}/ai-env/cluster/cluster.properties}
+# Planner, Sanity-Check, Acceptance and Coder on the plan/code node
+ollama.base-url=${cluster.ollama.ultra64.url:…}
+ollama.planner-model=${cluster.model.plan:…}
+ollama.planner-num-ctx=${cluster.num-ctx.plan:32768}
+ollama.coder-model=${cluster.model.code:…}
+ollama.coder-num-ctx=${cluster.num-ctx.code:32768}
 ollama.timeout=PT10M
 
-# Ollama — Critics on the M2 Max; defaults to base-url if not set
-ollama.critic-base-url=http://10.0.1.247:11434
-ollama.critic-model=qwen3.6:35b-mlx
-ollama.critic-num-ctx=32768
+# Critics on the critic node; defaults to base-url if not set
+ollama.critic-base-url=${cluster.ollama.m2max.url:…}
+ollama.critic-model=${cluster.model.critic:…}
+ollama.critic-num-ctx=${cluster.num-ctx.critic:32768}
 
 # Git workspace — repos/, work/, new/
-git-agent.workspace=${user.home}/git-agent-workspace
+git-agent.workspace=${user.home}/ai-env/git-agent-workspace
 git-agent.git-timeout=PT10M
 # git-agent.ssh-key defaults to ${user.home}/.ssh/id_git_agent (used only if it exists)
 
@@ -630,10 +638,11 @@ router's MCP client has timed out on it, which is when the page is most useful.
 ```
 git-agent/
 ├── build.gradle
-│     Spring Boot 3.5.3 (starter-web, starter-actuator)
-│     com.lantz:mcpserver:1.6.0     ← MCP server library (same as the router)
+│     Spring Boot 3.5.16 (starter-web, starter-actuator)
+│     com.lantz:mcpserver:2.1.0     ← MCP server library on the official MCP SDK (same as the router)
 │     langchain4j-ollama (BOM 1.21.0)
-│     Spotless + PMD 7.3.0 + JaCoCo (LINE and BRANCH ≥ 0.95) in ./gradlew check
+│     lantz.app-conventions (build-logic): Java 21, Spotless, PMD 7.3.0,
+│       JaCoCo (LINE and BRANCH ≥ 0.95) in ./gradlew check
 │
 ├── src/main/resources/
 │   ├── application.properties
@@ -691,12 +700,12 @@ the configured remote) with mocked `OllamaChatModel`s — no network or Ollama n
 | 5 | `deep_code_review` — read-only, file/dir/repo scope | ✅ Done |
 | 6 | `generate_with_plan` — planner → coder → critics → proposal branch | ✅ Done |
 | 6a | `generate_with_plan` — plan sanity check + acceptance loop (max 3 coder attempts) | ✅ Done |
-| 7+8 | Remove the replaced tools from the router; deploy git-agent and register it in the router's `mcp.properties` | ✅ Done — git-agent runs on `defiant` |
+| 7+8 | Remove the replaced tools from the router; deploy git-agent and register it in the router's `mcp.properties` | ✅ Done — git-agent runs on `defiant` (router entry currently `enabled=false`) |
 | 9 | Build check in the write-back tools, Coder retry on failure (Section 5) | ✅ Done |
 | — | `create_app` scaffold tool (Section 4.7) | ✅ Done |
 | — | Workspace switched from `git worktree` to bare cache + `git clone --local` (Section 2.3) | ✅ Done |
 | — | `deep_code_review` file cap; comments-only guard for `document_file`; `truncate(false)` | ✅ Done |
-| 10 | Sandboxed test execution via the Mac Pro | Future |
+| 10 | Sandboxed test execution on a separate sandbox host | Future |
 | 11 | Status page at `/` — Ollama health, in-flight / recent runs, config (Section 7) | ✅ Done |
 
 ---

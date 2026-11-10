@@ -22,13 +22,17 @@ public class OllamaConfig {
    */
   public OllamaConfig() {}
 
-  /** Base URL for Planner, Coder, Sanity-Check, and Acceptance models (co-located on M2 Ultra). */
+  /**
+   * Base URL for Planner, Coder, Sanity-Check, and Acceptance models (all on one node; defaults to
+   * {@code cluster.ollama.ultra64.url}).
+   */
   @Value("${ollama.base-url}")
   private String baseUrl;
 
   /**
    * Base URL for Critic models — defaults to {@code ollama.base-url} when not set, so a single node
-   * deployment works without extra configuration. Set to the M2 Max address in production.
+   * deployment works without extra configuration. In the cluster it is {@code
+   * cluster.ollama.m2max.url} (the critic node).
    */
   @Value("${ollama.critic-base-url:}")
   private String criticBaseUrl;

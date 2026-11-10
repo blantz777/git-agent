@@ -9,6 +9,7 @@
    "markdown",
    "properties",
    "shell",
+   "unknown",
    "xml"
   ],
   "frameworks": [
@@ -17,8 +18,8 @@
    "JUnit"
   ],
   "description": "An autonomous AI coding agent, built as a Spring Boot MCP server, that checks out code from configured git repositories and runs it through an Ollama-backed LLM pipeline (plan, code, build check, review, accept). Its seven MCP tools produce read-only reviews, push proposal branches for human review, or scaffold brand-new applications. A built-in status page tracks tool runs and Ollama health.",
-  "analyzedAt": "2026-10-28T18:19:20Z",
-  "gitCommitHash": "5bd7a5dfa2bd401197c2bbce53615474fc7640d5"
+  "analyzedAt": "2026-11-09T21:00:17Z",
+  "gitCommitHash": "48620c232413847ac383827d47be249aa24fd0ac"
  },
  "nodes": [
   {
@@ -2583,90 +2584,6 @@
    "complexity": "simple"
   },
   {
-   "id": "config:build.gradle",
-   "type": "config",
-   "name": "build.gradle",
-   "filePath": "build.gradle",
-   "summary": "Gradle build for the Spring Boot 3.5.3 / Java 21 service, declaring web, actuator, langchain4j-ollama and com.lantz:mcpserver dependencies, a Logback pin, and quality gates: Spotless, PMD (pmd-ruleset.xml), and JaCoCo verification at 95% line and branch coverage wired into check.",
-   "tags": [
-    "build-system",
-    "configuration",
-    "gradle",
-    "quality-gates",
-    "dependencies"
-   ],
-   "complexity": "moderate",
-   "languageNotes": "Coverage excludes are applied by rewriting classDirectories with fileTree excludes in both the report and verification tasks; pmdMain is ordered after test and pmdTest is disabled."
-  },
-  {
-   "id": "config:pmd-ruleset.xml",
-   "type": "config",
-   "name": "pmd-ruleset.xml",
-   "filePath": "pmd-ruleset.xml",
-   "summary": "Custom PMD 7 ruleset enabling the bestpractices, codestyle, design, errorprone, multithreading, performance and security categories with project-specific exclusions and tuned rules (UseUtilityClass, TooManyStaticImports, UnusedPrivateMethod).",
-   "tags": [
-    "configuration",
-    "static-analysis",
-    "code-quality",
-    "pmd"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "file:run.sh",
-   "type": "file",
-   "name": "run.sh",
-   "filePath": "run.sh",
-   "summary": "Launcher script that runs the built git-agent fat JAR with plain java -jar, optionally enabling JDWP remote debugging via -d [port] and passing remaining arguments through as Spring property overrides.",
-   "tags": [
-    "script",
-    "entry-point",
-    "launcher",
-    "debugging"
-   ],
-   "complexity": "simple"
-  },
-  {
-   "id": "config:settings.gradle",
-   "type": "config",
-   "name": "settings.gradle",
-   "filePath": "settings.gradle",
-   "summary": "Gradle settings file that sets the root project name to git-agent, which determines the built JAR name.",
-   "tags": [
-    "configuration",
-    "build-system",
-    "gradle"
-   ],
-   "complexity": "simple"
-  },
-  {
-   "id": "file:gradle/wrapper/gradle-wrapper.jar",
-   "type": "file",
-   "name": "gradle-wrapper.jar",
-   "filePath": "gradle/wrapper/gradle-wrapper.jar",
-   "summary": "Gradle wrapper bootstrap binary that downloads and launches the pinned Gradle distribution; invoked by the gradlew launcher script.",
-   "tags": [
-    "build-system",
-    "gradle",
-    "binary",
-    "bootstrap"
-   ],
-   "complexity": "simple"
-  },
-  {
-   "id": "config:gradle/wrapper/gradle-wrapper.properties",
-   "type": "config",
-   "name": "gradle-wrapper.properties",
-   "filePath": "gradle/wrapper/gradle-wrapper.properties",
-   "summary": "Gradle wrapper configuration pinning the Gradle 9.2.1 binary distribution URL with distribution URL validation and network timeout settings.",
-   "tags": [
-    "configuration",
-    "build-system",
-    "gradle"
-   ],
-   "complexity": "simple"
-  },
-  {
    "id": "file:gradlew",
    "type": "file",
    "name": "gradlew",
@@ -2709,107 +2626,6 @@
    "lineRange": [
     14,
     30
-   ]
-  },
-  {
-   "id": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "type": "file",
-   "name": "OllamaConfig.java",
-   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "summary": "Spring @Configuration that builds the LangChain4j OllamaChatModel beans for the planner, coder and two critic roles from ollama.* properties, with the critic endpoint falling back to the base URL.",
-   "tags": [
-    "config",
-    "factory",
-    "llm",
-    "ollama",
-    "langchain4j",
-    "tested"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "class:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:OllamaConfig",
-   "type": "class",
-   "name": "OllamaConfig",
-   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "summary": "Configuration class exposing planner, coder, critic1 and critic2 OllamaChatModel beans with per-role model name, context size and timeout.",
-   "tags": [
-    "config",
-    "factory",
-    "llm"
-   ],
-   "complexity": "moderate",
-   "lineRange": [
-    16,
-    132
-   ]
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:plannerChatModel",
-   "type": "function",
-   "name": "plannerChatModel",
-   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "summary": "Builds the planner chat model used for plan generation, sanity checks and acceptance verdicts.",
-   "tags": [
-    "factory",
-    "llm",
-    "spring-bean"
-   ],
-   "complexity": "simple",
-   "lineRange": [
-    64,
-    73
-   ]
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:coderChatModel",
-   "type": "function",
-   "name": "coderChatModel",
-   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "summary": "Builds the coder chat model used to generate and revise code.",
-   "tags": [
-    "factory",
-    "llm",
-    "spring-bean"
-   ],
-   "complexity": "simple",
-   "lineRange": [
-    83,
-    93
-   ]
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic1ChatModel",
-   "type": "function",
-   "name": "critic1ChatModel",
-   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "summary": "Builds the first critic chat model pointed at the effective critic endpoint.",
-   "tags": [
-    "factory",
-    "llm",
-    "spring-bean"
-   ],
-   "complexity": "simple",
-   "lineRange": [
-    101,
-    110
-   ]
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic2ChatModel",
-   "type": "function",
-   "name": "critic2ChatModel",
-   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "summary": "Builds the second critic chat model pointed at the effective critic endpoint.",
-   "tags": [
-    "factory",
-    "llm",
-    "spring-bean"
-   ],
-   "complexity": "simple",
-   "lineRange": [
-    118,
-    127
    ]
   },
   {
@@ -2912,21 +2728,6 @@
     94,
     122
    ]
-  },
-  {
-   "id": "config:src/main/resources/application.properties",
-   "type": "config",
-   "name": "application.properties",
-   "filePath": "src/main/resources/application.properties",
-   "summary": "Main Spring Boot configuration: server port and app name, MCP server mode/identity, actuator health details, ollama.* endpoints/models/context sizes/timeouts, and git-agent.* workspace, SSH key, commit identity, repo URL mapping, review limits and build-verify settings.",
-   "tags": [
-    "configuration",
-    "spring-boot",
-    "ollama",
-    "mcp",
-    "git"
-   ],
-   "complexity": "moderate"
   },
   {
    "id": "file:src/test/java/com/lantz/gitagent/config/GitAgentPropertiesTest.java",
@@ -3306,17 +3107,17 @@
    "type": "class",
    "name": "ToolRun",
    "filePath": "src/main/java/com/lantz/gitagent/status/ToolRun.java",
-   "lineRange": [
-    18,
-    47
-   ],
    "summary": "Record of a single tool run with RUNNING/OK/ERROR outcome constants and a withDuration copy helper used for elapsed-time snapshots.",
    "tags": [
     "data-model",
     "record",
     "status"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    18,
+    47
+   ]
   },
   {
    "id": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
@@ -3340,10 +3141,6 @@
    "type": "class",
    "name": "ToolRunTracker",
    "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "lineRange": [
-    28,
-    176
-   ],
    "summary": "In-memory tracker of MCP tool runs; track() executes a Callable while recording start/finish, outcome and extracted report details.",
    "tags": [
     "service",
@@ -3351,92 +3148,114 @@
     "monitoring",
     "component"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    28,
+    176
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
    "type": "function",
    "name": "track",
    "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "lineRange": [
-    68,
-    82
-   ],
    "summary": "Runs a tool body as a tracked call: registers it in flight, then records OK with headline/branch or ERROR with exception text, passing results and exceptions through unchanged.",
    "tags": [
     "service",
     "instrumentation",
     "error-handling"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    68,
+    82
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:inFlight",
    "type": "function",
    "name": "inFlight",
    "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "lineRange": [
-    90,
-    98
-   ],
    "summary": "Returns a snapshot of running calls, oldest first, with duration set to time elapsed so far.",
    "tags": [
     "query",
     "status",
     "snapshot"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    90,
+    98
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:recent",
+   "type": "function",
+   "name": "recent",
+   "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
+   "summary": "Returns a snapshot of the finished tool runs, newest first, capped at the HISTORY limit; synchronized on the bounded history deque.",
+   "tags": [
+    "accessor",
+    "snapshot",
+    "thread-safe",
+    "status"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    105,
+    109
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:finish",
    "type": "function",
    "name": "finish",
    "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "lineRange": [
-    111,
-    131
-   ],
    "summary": "Builds the completed ToolRun, pushes it onto the bounded newest-first history and removes it from the in-flight map.",
    "tags": [
     "state-management",
     "status",
     "concurrency"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    111,
+    131
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:summarise",
    "type": "function",
    "name": "summarise",
    "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "lineRange": [
-    134,
-    143
-   ],
    "summary": "Summarises JSON tool arguments as name=value pairs joined by a middle dot, normalising whitespace and truncating each value.",
    "tags": [
     "utility",
     "serialization",
     "formatting"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    134,
+    143
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:headline",
    "type": "function",
    "name": "headline",
    "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "lineRange": [
-    146,
-    156
-   ],
    "summary": "Extracts the first non-blank line of a markdown report, stripping heading and bold markers, as the run detail.",
    "tags": [
     "utility",
     "parsing",
     "markdown"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    146,
+    156
+   ]
   },
   {
    "id": "file:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
@@ -3458,153 +3277,153 @@
    "type": "class",
    "name": "GitAgentMcpToolsTest",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    30,
-    225
-   ],
    "summary": "JUnit 5 test class exercising every MCP tool specification against mocked tool services and a real ToolRunTracker.",
    "tags": [
     "test",
     "mcp",
     "mockito"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    30,
+    225
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:toolDefinitions_sizeAndNames",
    "type": "function",
    "name": "toolDefinitions_sizeAndNames",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    76,
-    95
-   ],
    "summary": "Asserts seven tool definitions with the expected names.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    76,
+    95
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:reviewFile",
    "type": "function",
    "name": "reviewFile",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    97,
-    106
-   ],
    "summary": "Verifies the review_file handler forwards its ref.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    97,
+    106
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:documentFile",
    "type": "function",
    "name": "documentFile",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    108,
-    118
-   ],
    "summary": "Verifies the document_file handler forwards its ref.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    108,
+    118
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:addUnitTests",
    "type": "function",
    "name": "addUnitTests",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    120,
-    135
-   ],
    "summary": "Verifies the add_unit_tests handler forwards its ref to the mocked tool.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    120,
+    135
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:deepCodeReview",
    "type": "function",
    "name": "deepCodeReview",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    147,
-    163
-   ],
    "summary": "Verifies the deep_code_review handler forwards arguments to the mocked tool.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    147,
+    163
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:generateWithPlan",
    "type": "function",
    "name": "generateWithPlan",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    165,
-    180
-   ],
    "summary": "Verifies the generate_with_plan handler forwards ref and description.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    165,
+    180
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:createApp",
    "type": "function",
    "name": "createApp",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    182,
-    202
-   ],
    "summary": "Verifies the create_app handler forwards description, component types, and repo name, and checks its prompt matcher.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    182,
+    202
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java:calls_areRecordedInTracker",
    "type": "function",
    "name": "calls_areRecordedInTracker",
    "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "lineRange": [
-    211,
-    224
-   ],
    "summary": "Verifies successful and failing tool calls are recorded in the tracker history newest first with OK/ERROR outcomes and summarised args.",
    "tags": [
     "method",
     "test",
     "mcp"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    211,
+    224
+   ]
   },
   {
    "id": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
@@ -3628,95 +3447,210 @@
    "type": "class",
    "name": "GitAgentMcpTools",
    "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    27,
-    322
-   ],
    "summary": "McpToolProvider component holding the seven tool beans plus ToolRunTracker, building immutable ToolDefinitions and exposing server name/version.",
    "tags": [
     "mcp",
     "tool-registry",
     "factory"
    ],
-   "complexity": "complex"
+   "complexity": "complex",
+   "lineRange": [
+    27,
+    322
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
    "type": "function",
    "name": "GitAgentMcpTools",
    "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    53,
-    79
-   ],
    "summary": "Constructor wiring the seven tool services and the ToolRunTracker, then building the immutable tool definition list.",
    "tags": [
     "constructor",
     "dependency-injection",
     "mcp"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    53,
+    79
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:toolDefinitions",
    "type": "function",
    "name": "toolDefinitions",
    "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    81,
-    84
-   ],
    "summary": "Returns the immutable list of registered MCP ToolDefinitions.",
    "tags": [
     "mcp",
     "accessor",
     "tool-registry"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    81,
+    84
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:mcpServerName",
    "type": "function",
    "name": "mcpServerName",
    "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    86,
-    89
-   ],
    "summary": "Returns the MCP server name 'git-agent'.",
    "tags": [
     "mcp",
     "accessor",
     "metadata"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    86,
+    89
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:mcpServerVersion",
    "type": "function",
    "name": "mcpServerVersion",
    "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    91,
-    94
-   ],
    "summary": "Returns the MCP server version string '0.0.1'.",
    "tags": [
     "mcp",
     "accessor",
     "metadata"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    91,
+    94
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildAddUnitTestsTool",
+   "type": "function",
+   "name": "buildAddUnitTestsTool",
+   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "summary": "Builds the add_unit_tests ToolDefinition schema and a handler that invokes AddUnitTestsTool.addUnitTests through the tracked run() wrapper.",
+   "tags": [
+    "mcp",
+    "schema",
+    "factory"
+   ],
+   "complexity": "moderate",
+   "lineRange": [
+    105,
+    134
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDocumentFileTool",
+   "type": "function",
+   "name": "buildDocumentFileTool",
+   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "summary": "Builds the document_file ToolDefinition schema and a handler that invokes DocumentFileTool.documentFile through the tracked run() wrapper.",
+   "tags": [
+    "mcp",
+    "schema",
+    "factory"
+   ],
+   "complexity": "moderate",
+   "lineRange": [
+    136,
+    162
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildReviewFileTool",
+   "type": "function",
+   "name": "buildReviewFileTool",
+   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "summary": "Builds the review_file ToolDefinition schema and a handler that invokes ReviewFileTool.reviewFile through the tracked run() wrapper.",
+   "tags": [
+    "mcp",
+    "schema",
+    "factory"
+   ],
+   "complexity": "moderate",
+   "lineRange": [
+    164,
+    184
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildFixIssueTool",
+   "type": "function",
+   "name": "buildFixIssueTool",
+   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "summary": "Builds the fix_issue ToolDefinition schema and a handler that invokes FixIssueTool.fixIssue through the tracked run() wrapper.",
+   "tags": [
+    "mcp",
+    "schema",
+    "factory"
+   ],
+   "complexity": "moderate",
+   "lineRange": [
+    186,
+    211
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDeepCodeReviewTool",
+   "type": "function",
+   "name": "buildDeepCodeReviewTool",
+   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "summary": "Builds the deep_code_review ToolDefinition schema and a handler that invokes DeepCodeReviewTool.deepCodeReview through the tracked run() wrapper.",
+   "tags": [
+    "mcp",
+    "schema",
+    "factory"
+   ],
+   "complexity": "moderate",
+   "lineRange": [
+    213,
+    241
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildCreateAppTool",
+   "type": "function",
+   "name": "buildCreateAppTool",
+   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "summary": "Builds the create_app ToolDefinition schema (description, component types, repo name) and a handler that invokes CreateAppTool.createApp through the tracked run() wrapper.",
+   "tags": [
+    "mcp",
+    "schema",
+    "factory"
+   ],
+   "complexity": "moderate",
+   "lineRange": [
+    243,
+    285
+   ]
+  },
+  {
+   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildGenerateWithPlanTool",
+   "type": "function",
+   "name": "buildGenerateWithPlanTool",
+   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "summary": "Builds the generate_with_plan ToolDefinition schema and a handler that invokes GenerateWithPlanTool.generateWithPlan through the tracked run() wrapper.",
+   "tags": [
+    "mcp",
+    "schema",
+    "factory"
+   ],
+   "complexity": "moderate",
+   "lineRange": [
+    287,
+    321
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
    "type": "function",
    "name": "run",
    "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    97,
-    103
-   ],
    "summary": "Dispatch wrapper that executes one tool call under ToolRunTracker.track and wraps the resulting report as a single MCP text content block.",
    "tags": [
     "dispatch",
@@ -3724,126 +3658,11 @@
     "mcp",
     "wrapper"
    ],
-   "complexity": "simple"
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildAddUnitTestsTool",
-   "type": "function",
-   "name": "buildAddUnitTestsTool",
-   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "complexity": "simple",
    "lineRange": [
-    105,
-    134
-   ],
-   "summary": "Builds the add_unit_tests ToolDefinition schema and a handler that invokes AddUnitTestsTool.addUnitTests through the tracked run() wrapper.",
-   "tags": [
-    "mcp",
-    "schema",
-    "factory"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDocumentFileTool",
-   "type": "function",
-   "name": "buildDocumentFileTool",
-   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    136,
-    162
-   ],
-   "summary": "Builds the document_file ToolDefinition schema and a handler that invokes DocumentFileTool.documentFile through the tracked run() wrapper.",
-   "tags": [
-    "mcp",
-    "schema",
-    "factory"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildReviewFileTool",
-   "type": "function",
-   "name": "buildReviewFileTool",
-   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    164,
-    184
-   ],
-   "summary": "Builds the review_file ToolDefinition schema and a handler that invokes ReviewFileTool.reviewFile through the tracked run() wrapper.",
-   "tags": [
-    "mcp",
-    "schema",
-    "factory"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildFixIssueTool",
-   "type": "function",
-   "name": "buildFixIssueTool",
-   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    186,
-    211
-   ],
-   "summary": "Builds the fix_issue ToolDefinition schema and a handler that invokes FixIssueTool.fixIssue through the tracked run() wrapper.",
-   "tags": [
-    "mcp",
-    "schema",
-    "factory"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDeepCodeReviewTool",
-   "type": "function",
-   "name": "buildDeepCodeReviewTool",
-   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    213,
-    241
-   ],
-   "summary": "Builds the deep_code_review ToolDefinition schema and a handler that invokes DeepCodeReviewTool.deepCodeReview through the tracked run() wrapper.",
-   "tags": [
-    "mcp",
-    "schema",
-    "factory"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildCreateAppTool",
-   "type": "function",
-   "name": "buildCreateAppTool",
-   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    243,
-    285
-   ],
-   "summary": "Builds the create_app ToolDefinition schema (description, component types, repo name) and a handler that invokes CreateAppTool.createApp through the tracked run() wrapper.",
-   "tags": [
-    "mcp",
-    "schema",
-    "factory"
-   ],
-   "complexity": "moderate"
-  },
-  {
-   "id": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildGenerateWithPlanTool",
-   "type": "function",
-   "name": "buildGenerateWithPlanTool",
-   "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "lineRange": [
-    287,
-    321
-   ],
-   "summary": "Builds the generate_with_plan ToolDefinition schema and a handler that invokes GenerateWithPlanTool.generateWithPlan through the tracked run() wrapper.",
-   "tags": [
-    "mcp",
-    "schema",
-    "factory"
-   ],
-   "complexity": "moderate"
+    97,
+    103
+   ]
   },
   {
    "id": "file:src/main/java/com/lantz/gitagent/status/StatusController.java",
@@ -3866,102 +3685,102 @@
    "type": "class",
    "name": "StatusController",
    "filePath": "src/main/java/com/lantz/gitagent/status/StatusController.java",
-   "lineRange": [
-    30,
-    166
-   ],
    "summary": "Spring @RestController assembling status JSON from GitAgentProperties, OllamaHealthIndicator, GitAgentMcpTools and ToolRunTracker, with Ollama role endpoints precomputed at construction.",
    "tags": [
     "api-handler",
     "controller",
     "monitoring"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    30,
+    166
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:StatusController",
    "type": "function",
    "name": "StatusController",
    "filePath": "src/main/java/com/lantz/gitagent/status/StatusController.java",
-   "lineRange": [
-    58,
-    86
-   ],
    "summary": "Constructor injecting dependencies and Ollama @Value settings, resolving the critic URL (blank falls back to base URL) and precomputing the planner/coder/critic role map and process start time.",
    "tags": [
     "constructor",
     "configuration",
     "dependency-injection"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    58,
+    86
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:status",
    "type": "function",
    "name": "status",
    "filePath": "src/main/java/com/lantz/gitagent/status/StatusController.java",
-   "lineRange": [
-    93,
-    139
-   ],
    "summary": "GET /api/status handler returning service metadata, git/verify/limits/ollama config, registered tool names, and in-flight and recent tool runs.",
    "tags": [
     "api-handler",
     "monitoring",
     "serialization"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    93,
+    139
+   ]
   },
   {
    "id": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:ollama",
    "type": "function",
    "name": "ollama",
    "filePath": "src/main/java/com/lantz/gitagent/status/StatusController.java",
-   "lineRange": [
-    146,
-    153
-   ],
    "summary": "GET /api/status/ollama handler running the Ollama health check and returning its UP/DOWN status and per-endpoint details.",
    "tags": [
     "api-handler",
     "health-check",
     "monitoring"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    146,
+    153
+   ]
   },
   {
    "id": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status",
    "type": "endpoint",
    "name": "GET /api/status",
    "filePath": "src/main/java/com/lantz/gitagent/status/StatusController.java",
-   "lineRange": [
-    92,
-    139
-   ],
    "summary": "Status snapshot endpoint (service, config, tools, runs) polled every few seconds by the status page.",
    "tags": [
     "rest-endpoint",
     "monitoring",
     "status-page"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    92,
+    139
+   ]
   },
   {
    "id": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status/ollama",
    "type": "endpoint",
    "name": "GET /api/status/ollama",
    "filePath": "src/main/java/com/lantz/gitagent/status/StatusController.java",
-   "lineRange": [
-    145,
-    153
-   ],
    "summary": "Ollama health endpoint performing one /api/tags check per configured endpoint; polled less often.",
    "tags": [
     "rest-endpoint",
     "monitoring",
     "status-page"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    145,
+    153
+   ]
   },
   {
    "id": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
@@ -3982,51 +3801,34 @@
    "type": "class",
    "name": "GitAgentApplicationTest",
    "filePath": "src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
-   "lineRange": [
-    22,
-    68
-   ],
    "summary": "@SpringBootTest with MockMvc and a dynamic workspace property covering context load and status page/API wiring.",
    "tags": [
     "test",
     "spring-boot",
     "integration"
    ],
-   "complexity": "simple"
-  },
-  {
-   "id": "function:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:contextLoads",
-   "type": "function",
-   "name": "contextLoads",
-   "filePath": "src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
+   "complexity": "simple",
    "lineRange": [
-    44,
-    48
-   ],
-   "summary": "Asserts the context starts, seven MCP tool definitions are registered and the repos workspace directory is created.",
-   "tags": [
-    "test",
-    "spring-boot",
-    "smoke-test"
-   ],
-   "complexity": "simple"
+    22,
+    68
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:statusPageAndApi",
    "type": "function",
    "name": "statusPageAndApi",
    "filePath": "src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
-   "lineRange": [
-    50,
-    67
-   ],
    "summary": "MockMvc checks that / forwards to the static status page and that /api/status and /api/status/ollama return expected JSON (service name, critic URL, 7 tools, DOWN Ollama).",
    "tags": [
     "test",
     "integration",
     "api"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    50,
+    67
+   ]
   },
   {
    "id": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
@@ -4047,92 +3849,75 @@
    "type": "class",
    "name": "StatusControllerTest",
    "filePath": "src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "lineRange": [
-    18,
-    111
-   ],
    "summary": "Test class constructing StatusController directly with mocked collaborators and asserting on the returned maps.",
    "tags": [
     "test",
     "unit-test",
     "mockito"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    18,
+    111
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:setUp",
    "type": "function",
    "name": "setUp",
    "filePath": "src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "lineRange": [
-    26,
-    35
-   ],
    "summary": "Creates GitAgentProperties, mocked tools/health beans and a ToolRunTracker fixture.",
    "tags": [
     "test",
     "fixture",
     "setup"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    26,
+    35
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:status_reportsServiceConfigToolsAndRuns",
    "type": "function",
    "name": "status_reportsServiceConfigToolsAndRuns",
    "filePath": "src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "lineRange": [
-    47,
-    90
-   ],
    "summary": "Verifies the status map contains service metadata, git/verify/limits/ollama config with trimmed URLs, tool names and tracked runs.",
    "tags": [
     "test",
     "unit-test",
     "status"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    47,
+    90
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:status_blankOrNullCriticUrl_usesBaseUrl",
    "type": "function",
    "name": "status_blankOrNullCriticUrl_usesBaseUrl",
    "filePath": "src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "lineRange": [
-    92,
-    101
-   ],
    "summary": "Verifies a blank or null critic URL falls back to the planner/coder base URL.",
    "tags": [
     "test",
     "unit-test",
     "configuration"
    ],
-   "complexity": "simple"
-  },
-  {
-   "id": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:ollama_reportsHealthStatusAndEndpoints",
-   "type": "function",
-   "name": "ollama_reportsHealthStatusAndEndpoints",
-   "filePath": "src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "complexity": "simple",
    "lineRange": [
-    103,
-    110
-   ],
-   "summary": "Verifies the ollama endpoint maps the health status code and per-endpoint details.",
-   "tags": [
-    "test",
-    "unit-test",
-    "health-check"
-   ],
-   "complexity": "simple"
+    92,
+    101
+   ]
   },
   {
    "id": "document:CLAUDE.md",
    "type": "document",
    "name": "CLAUDE.md",
    "filePath": "CLAUDE.md",
-   "summary": "Detailed developer guide for git-agent covering build/run commands, annotated source layout (including the status package and static status page), the seven MCP tools and their model pipelines, configuration properties, quality gates, architectural decisions such as in-memory run tracking, ai-router integration, and a recipe for adding new tools.",
+   "summary": "Detailed developer guide for git-agent covering building through the cluster-build composite, run/deploy/restart via launchd, annotated source layout (including the status package and page), the seven MCP tools and their model pipelines, configuration (including shared cluster.properties), quality gates from build-logic, architectural decisions, ai-router integration, and a recipe for adding new tools.",
    "tags": [
     "documentation",
     "architecture",
@@ -4147,22 +3932,95 @@
    "type": "document",
    "name": "README.md",
    "filePath": "README.md",
-   "summary": "User-facing project overview describing what git-agent does, its seven tools, requirements, build and run steps, the browser status page and its /api/status JSON endpoints, core and Ollama configuration, repo registration, ai-router integration, and tool usage examples.",
+   "summary": "User-facing project overview describing what git-agent does, its seven tools, requirements, build, launchd deploy and run steps, the browser status page and its /api/status JSON endpoints, core and Ollama configuration, repo registration, ai-router integration, and tool usage examples.",
    "tags": [
     "documentation",
     "entry-point",
     "overview",
     "usage-guide",
-    "monitoring"
+    "deployment"
    ],
-   "complexity": "moderate"
+   "complexity": "complex"
+  },
+  {
+   "id": "file:deploy.sh",
+   "type": "file",
+   "name": "deploy.sh",
+   "filePath": "deploy.sh",
+   "summary": "Deploy script that runs cluster-build's check-all.sh for git-agent (skippable with SKIP_CHECKS=1), rebuilds the boot JAR through the cluster-build composite, then restarts the service via restart.sh.",
+   "tags": [
+    "script",
+    "deployment",
+    "build-system",
+    "ops"
+   ],
+   "complexity": "simple"
+  },
+  {
+   "id": "file:restart.sh",
+   "type": "file",
+   "name": "restart.sh",
+   "filePath": "restart.sh",
+   "summary": "Restart wrapper that delegates to cluster-build/ops/restart-service.sh to kickstart the com.lantz.git-agent launchd daemon and wait for its /actuator/health endpoint on port 8082.",
+   "tags": [
+    "script",
+    "deployment",
+    "ops",
+    "launchd",
+    "health-check"
+   ],
+   "complexity": "simple"
+  },
+  {
+   "id": "file:run.sh",
+   "type": "file",
+   "name": "run.sh",
+   "filePath": "run.sh",
+   "summary": "Launcher script (also what the launchd daemon runs) that execs the built git-agent fat JAR with plain java -jar, optionally enabling JDWP remote debugging via -d [port] and passing remaining arguments as Spring property overrides; uses bash-3.2-safe empty-array expansion under set -u.",
+   "tags": [
+    "script",
+    "entry-point",
+    "launcher",
+    "debugging"
+   ],
+   "complexity": "simple"
+  },
+  {
+   "id": "config:build.gradle",
+   "type": "config",
+   "name": "build.gradle",
+   "filePath": "build.gradle",
+   "summary": "Gradle build for the Spring Boot 3.5.16 / Java 21 service applying the shared lantz.app-conventions plugin (Spotless, PMD, JaCoCo 95% gate from ../build-logic), declaring web, actuator, langchain4j-ollama and com.lantz:mcpserver 2.1.0 dependencies with a Logback version pin and a coverage exclusion for the main class.",
+   "tags": [
+    "build-system",
+    "configuration",
+    "gradle",
+    "dependencies",
+    "quality-gates"
+   ],
+   "complexity": "simple",
+   "languageNotes": "Coverage excludes are applied by rewriting classDirectories with fileTree excludes in both the report and verification tasks; pmdMain is ordered after test and pmdTest is disabled."
+  },
+  {
+   "id": "config:settings.gradle",
+   "type": "config",
+   "name": "settings.gradle",
+   "filePath": "settings.gradle",
+   "summary": "Gradle settings that include the sibling ../build-logic composite build (providing the lantz.app-conventions plugin) and set the root project name to git-agent, which determines the built JAR name.",
+   "tags": [
+    "configuration",
+    "build-system",
+    "gradle",
+    "composite-build"
+   ],
+   "complexity": "simple"
   },
   {
    "id": "document:documentation/Git_Agent_MCP_Design.md",
    "type": "document",
    "name": "Git_Agent_MCP_Design.md",
    "filePath": "documentation/Git_Agent_MCP_Design.md",
-   "summary": "Comprehensive design document for the git-agent MCP service covering infrastructure (host, SSH git access, workspace layout, proposal-branch model), Ai-Router integration, the seven MCP tool definitions, the build/verify loop, configuration, observability via the status page and /api/status endpoints, and the Spring Boot project structure.",
+   "summary": "Comprehensive design document for the git-agent MCP service covering placement and SSH git access, workspace layout and the proposal-branch model, Ai-Router HTTP MCP integration, the seven MCP tool definitions, build verification, configuration (application.properties and router mcp.properties), observability via the status page, project structure, and implementation history.",
    "tags": [
     "documentation",
     "architecture",
@@ -4173,139 +4031,105 @@
    "complexity": "complex"
   },
   {
-   "id": "file:src/main/resources/static/index.html",
+   "id": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
    "type": "file",
-   "name": "index.html",
-   "filePath": "src/main/resources/static/index.html",
-   "summary": "Self-contained status page served at / that polls GET /api/status every 5s and GET /api/status/ollama every 30s to render Ollama backend health cards, in-flight and recent MCP tool runs, effective configuration, and the tool list.",
+   "name": "OllamaConfig.java",
+   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "summary": "Spring @Configuration that builds the LangChain4j OllamaChatModel beans for the planner, coder and two critic roles from ollama.* properties (sourced from the shared cluster config), with the critic endpoint falling back to the base URL.",
    "tags": [
-    "status-page",
-    "monitoring",
-    "frontend",
-    "polling",
-    "dashboard"
+    "config",
+    "factory",
+    "llm",
+    "ollama",
+    "langchain4j",
+    "tested"
    ],
-   "complexity": "complex",
-   "languageNotes": "Vanilla JavaScript with template-literal rendering, setInterval polling, and client/server clock-skew correction for elapsed times; no framework or build step."
+   "complexity": "moderate"
   },
   {
-   "id": "function:src/main/resources/static/index.html:renderOllama",
-   "type": "function",
-   "name": "renderOllama",
-   "filePath": "src/main/resources/static/index.html",
-   "lineRange": [
-    144,
-    164
-   ],
-   "summary": "Renders Ollama role cards (planner/coder/critic) with model, endpoint, context size and live up/down state.",
+   "id": "class:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:OllamaConfig",
+   "type": "class",
+   "name": "OllamaConfig",
+   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "summary": "Configuration class exposing planner, coder, critic1 and critic2 OllamaChatModel beans with per-role model name, context size and timeout.",
    "tags": [
-    "rendering",
-    "monitoring",
-    "ui"
+    "config",
+    "factory",
+    "llm"
    ],
-   "complexity": "simple"
+   "complexity": "moderate",
+   "lineRange": [
+    16,
+    136
+   ]
   },
   {
-   "id": "function:src/main/resources/static/index.html:renderInflight",
+   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:plannerChatModel",
    "type": "function",
-   "name": "renderInflight",
-   "filePath": "src/main/resources/static/index.html",
-   "lineRange": [
-    168,
-    182
-   ],
-   "summary": "Renders the table of currently running tool calls with skew-corrected elapsed time.",
+   "name": "plannerChatModel",
+   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "summary": "Builds the planner chat model used for plan generation, sanity checks and acceptance verdicts.",
    "tags": [
-    "rendering",
-    "ui",
-    "tool-runs"
+    "factory",
+    "llm",
+    "spring-bean"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    68,
+    77
+   ]
   },
   {
-   "id": "function:src/main/resources/static/index.html:renderRecent",
+   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:coderChatModel",
    "type": "function",
-   "name": "renderRecent",
-   "filePath": "src/main/resources/static/index.html",
-   "lineRange": [
-    184,
-    201
-   ],
-   "summary": "Renders recently finished tool runs with outcome, duration, headline/error and proposal branch.",
+   "name": "coderChatModel",
+   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "summary": "Builds the coder chat model used to generate and revise code.",
    "tags": [
-    "rendering",
-    "ui",
-    "tool-runs"
+    "factory",
+    "llm",
+    "spring-bean"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    87,
+    97
+   ]
   },
   {
-   "id": "function:src/main/resources/static/index.html:renderConfig",
+   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic1ChatModel",
    "type": "function",
-   "name": "renderConfig",
-   "filePath": "src/main/resources/static/index.html",
-   "lineRange": [
-    203,
-    225
-   ],
-   "summary": "Renders the effective service configuration and registered tool list.",
+   "name": "critic1ChatModel",
+   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "summary": "Builds the first critic chat model pointed at the effective critic endpoint.",
    "tags": [
-    "rendering",
-    "ui",
-    "configuration"
+    "factory",
+    "llm",
+    "spring-bean"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    105,
+    114
+   ]
   },
   {
-   "id": "function:src/main/resources/static/index.html:renderHeader",
+   "id": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic2ChatModel",
    "type": "function",
-   "name": "renderHeader",
-   "filePath": "src/main/resources/static/index.html",
-   "lineRange": [
-    227,
-    238
-   ],
-   "summary": "Renders the page header with last-update time and a stale 'not responding' warning.",
+   "name": "critic2ChatModel",
+   "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "summary": "Builds the second critic chat model pointed at the effective critic endpoint.",
    "tags": [
-    "rendering",
-    "ui",
-    "health"
+    "factory",
+    "llm",
+    "spring-bean"
    ],
-   "complexity": "simple"
-  },
-  {
-   "id": "function:src/main/resources/static/index.html:loadStatus",
-   "type": "function",
-   "name": "loadStatus",
-   "filePath": "src/main/resources/static/index.html",
+   "complexity": "simple",
    "lineRange": [
-    240,
-    255
-   ],
-   "summary": "Fetches api/status, records fetch time and clock skew, and re-renders run and config sections; shows errors on failure.",
-   "tags": [
-    "data-fetching",
-    "polling",
-    "api-client"
-   ],
-   "complexity": "simple"
-  },
-  {
-   "id": "function:src/main/resources/static/index.html:loadOllama",
-   "type": "function",
-   "name": "loadOllama",
-   "filePath": "src/main/resources/static/index.html",
-   "lineRange": [
-    257,
-    267
-   ],
-   "summary": "Fetches api/status/ollama and re-renders the Ollama backend cards.",
-   "tags": [
-    "data-fetching",
-    "polling",
-    "api-client"
-   ],
-   "complexity": "simple"
+    122,
+    131
+   ]
   },
   {
    "id": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
@@ -4328,117 +4152,281 @@
    "type": "class",
    "name": "ToolRunTrackerTest",
    "filePath": "src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "lineRange": [
-    19,
-    223
-   ],
    "summary": "Test class exercising ToolRunTracker with a deterministic StepClock fixture and an args() JSON helper.",
    "tags": [
     "test",
     "status",
     "junit"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    19,
+    223
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_success_recordsRunWithHeadlineAndBranch",
    "type": "function",
    "name": "track_success_recordsRunWithHeadlineAndBranch",
    "filePath": "src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "lineRange": [
-    56,
-    81
-   ],
    "summary": "Verifies a successful tracked call returns its result and records tool, args, duration, headline and proposal branch.",
    "tags": [
     "test",
     "success-path"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    56,
+    81
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_failure_recordsErrorAndRethrows",
    "type": "function",
    "name": "track_failure_recordsErrorAndRethrows",
    "filePath": "src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "lineRange": [
-    83,
-    100
-   ],
    "summary": "Verifies a failing call is rethrown and recorded as an error with exception detail.",
    "tags": [
     "test",
     "error-handling"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    83,
+    100
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_failureWithoutMessage_classNameOnly",
    "type": "function",
    "name": "track_failureWithoutMessage_classNameOnly",
    "filePath": "src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "lineRange": [
-    102,
-    124
-   ],
    "summary": "Verifies an exception without a message is recorded by class name only.",
    "tags": [
     "test",
     "error-handling"
    ],
-   "complexity": "simple"
+   "complexity": "simple",
+   "lineRange": [
+    102,
+    124
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:inFlight_showsRunningCallsOldestFirstWithElapsed",
    "type": "function",
    "name": "inFlight_showsRunningCallsOldestFirstWithElapsed",
    "filePath": "src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "lineRange": [
-    126,
-    175
-   ],
    "summary": "Runs concurrent tracked calls on an executor and verifies in-flight listing is oldest-first with correct elapsed times.",
    "tags": [
     "test",
     "concurrency",
     "in-flight"
    ],
-   "complexity": "moderate"
+   "complexity": "moderate",
+   "lineRange": [
+    126,
+    175
+   ]
   },
   {
    "id": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:recent_newestFirst_cappedAtHistory",
    "type": "function",
    "name": "recent_newestFirst_cappedAtHistory",
    "filePath": "src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "lineRange": [
-    177,
-    186
-   ],
    "summary": "Verifies recent runs are listed newest-first and capped at the history limit.",
    "tags": [
     "test",
     "history",
     "bounded-buffer"
    ],
+   "complexity": "simple",
+   "lineRange": [
+    177,
+    186
+   ]
+  },
+  {
+   "id": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:summarise_nonTextValuesAndLongValuesCut",
+   "type": "function",
+   "name": "summarise_nonTextValuesAndLongValuesCut",
+   "filePath": "src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "summary": "Verifies summarise renders non-text JSON values, truncates long values to MAX_TEXT with an ellipsis, and returns an empty string for null arguments.",
+   "tags": [
+    "test",
+    "formatting",
+    "truncation"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    188,
+    197
+   ]
+  },
+  {
+   "id": "config:deploy/com.lantz.git-agent.plist",
+   "type": "config",
+   "name": "com.lantz.git-agent.plist",
+   "filePath": "deploy/com.lantz.git-agent.plist",
+   "summary": "launchd system-daemon definition (com.lantz.git-agent) that runs run.sh from this checkout as user brian with a pinned JAVA_HOME/PATH, RunAtLoad, restart-on-abnormal-exit KeepAlive, and stdout/stderr to logs/git-agent.log; header comments document install, restart and uninstall.",
+   "tags": [
+    "configuration",
+    "deployment",
+    "launchd",
+    "infrastructure",
+    "macos"
+   ],
    "complexity": "simple"
   },
   {
-   "id": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:recent",
-   "type": "function",
-   "name": "recent",
-   "filePath": "src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "lineRange": [
-    105,
-    109
-   ],
-   "summary": "Returns a snapshot of the finished tool runs, newest first, capped at the HISTORY limit; synchronized on the bounded history deque.",
+   "id": "config:src/main/resources/application.properties",
+   "type": "config",
+   "name": "application.properties",
+   "filePath": "src/main/resources/application.properties",
+   "summary": "Main Spring Boot configuration: port 8082, HTTP MCP server identity with session recovery, actuator health details, an optional import of the shared cluster.properties supplying Ollama hosts/models/num_ctx with standalone fallbacks for planner, coder and critic roles, plus git-agent.* workspace, SSH key, commit identity, repo URL mapping, report limits and build-verify settings.",
    "tags": [
-    "accessor",
-    "snapshot",
-    "thread-safe",
-    "status"
+    "configuration",
+    "spring-boot",
+    "ollama",
+    "mcp",
+    "git"
    ],
-   "complexity": "simple"
+   "complexity": "moderate"
+  },
+  {
+   "id": "file:src/main/resources/static/index.html",
+   "type": "file",
+   "name": "index.html",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Self-contained status page served at / that polls GET /api/status every 5s and GET /api/status/ollama every 30s to render Ollama backend health cards, in-flight and recent MCP tool runs, effective configuration, and the tool list.",
+   "tags": [
+    "status-page",
+    "monitoring",
+    "frontend",
+    "polling",
+    "dashboard"
+   ],
+   "complexity": "complex",
+   "languageNotes": "Vanilla JavaScript with template-literal rendering, setInterval polling, and client/server clock-skew correction for elapsed times; no framework or build step."
+  },
+  {
+   "id": "function:src/main/resources/static/index.html:renderOllama",
+   "type": "function",
+   "name": "renderOllama",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Renders Ollama role cards (planner/coder/critic) with model, endpoint, context size and live up/down state.",
+   "tags": [
+    "rendering",
+    "monitoring",
+    "ui"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    144,
+    164
+   ]
+  },
+  {
+   "id": "function:src/main/resources/static/index.html:renderInflight",
+   "type": "function",
+   "name": "renderInflight",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Renders the table of currently running tool calls with skew-corrected elapsed time.",
+   "tags": [
+    "rendering",
+    "ui",
+    "tool-runs"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    168,
+    182
+   ]
+  },
+  {
+   "id": "function:src/main/resources/static/index.html:renderRecent",
+   "type": "function",
+   "name": "renderRecent",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Renders recently finished tool runs with outcome, duration, headline/error and proposal branch.",
+   "tags": [
+    "rendering",
+    "ui",
+    "tool-runs"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    184,
+    201
+   ]
+  },
+  {
+   "id": "function:src/main/resources/static/index.html:renderConfig",
+   "type": "function",
+   "name": "renderConfig",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Renders the effective service configuration and registered tool list.",
+   "tags": [
+    "rendering",
+    "ui",
+    "configuration"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    203,
+    225
+   ]
+  },
+  {
+   "id": "function:src/main/resources/static/index.html:renderHeader",
+   "type": "function",
+   "name": "renderHeader",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Renders the page header with last-update time and a stale 'not responding' warning.",
+   "tags": [
+    "rendering",
+    "ui",
+    "health"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    227,
+    238
+   ]
+  },
+  {
+   "id": "function:src/main/resources/static/index.html:loadStatus",
+   "type": "function",
+   "name": "loadStatus",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Fetches api/status, records fetch time and clock skew, and re-renders run and config sections; shows errors on failure.",
+   "tags": [
+    "data-fetching",
+    "polling",
+    "api-client"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    240,
+    255
+   ]
+  },
+  {
+   "id": "function:src/main/resources/static/index.html:loadOllama",
+   "type": "function",
+   "name": "loadOllama",
+   "filePath": "src/main/resources/static/index.html",
+   "summary": "Fetches api/status/ollama and re-renders the Ollama backend cards.",
+   "tags": [
+    "data-fetching",
+    "polling",
+    "api-client"
+   ],
+   "complexity": "simple",
+   "lineRange": [
+    257,
+    267
+   ]
   }
  ],
  "edges": [
@@ -6592,76 +6580,6 @@
    "weight": 0.8
   },
   {
-   "source": "config:build.gradle",
-   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:build.gradle",
-   "target": "config:pmd-ruleset.xml",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:pmd-ruleset.xml",
-   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:settings.gradle",
-   "target": "config:build.gradle",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "file:run.sh",
-   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "file:run.sh",
-   "target": "config:build.gradle",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:gradle/wrapper/gradle-wrapper.properties",
-   "target": "file:gradlew",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:gradle/wrapper/gradle-wrapper.properties",
-   "target": "file:gradle/wrapper/gradle-wrapper.jar",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "file:gradlew",
-   "target": "file:gradle/wrapper/gradle-wrapper.jar",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "file:gradlew",
-   "target": "config:gradle/wrapper/gradle-wrapper.properties",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
    "source": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
    "target": "class:src/main/java/com/lantz/gitagent/GitAgentApplication.java:GitAgentApplication",
    "type": "contains",
@@ -6671,76 +6589,6 @@
   {
    "source": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
    "target": "class:src/main/java/com/lantz/gitagent/GitAgentApplication.java:GitAgentApplication",
-   "type": "exports",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "class:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:OllamaConfig",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "class:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:OllamaConfig",
-   "type": "exports",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:plannerChatModel",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:plannerChatModel",
-   "type": "exports",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:coderChatModel",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:coderChatModel",
-   "type": "exports",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic1ChatModel",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic1ChatModel",
-   "type": "exports",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic2ChatModel",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic2ChatModel",
    "type": "exports",
    "direction": "forward",
    "weight": 0.8
@@ -6809,48 +6657,6 @@
    "weight": 1.0
   },
   {
-   "source": "config:src/main/resources/application.properties",
-   "target": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:src/main/resources/application.properties",
-   "target": "file:src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:src/main/resources/application.properties",
-   "target": "file:src/main/java/com/lantz/gitagent/config/GitAgentProperties.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:src/main/resources/application.properties",
-   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:src/main/resources/application.properties",
-   "target": "file:src/main/java/com/lantz/gitagent/git/GitWorkspace.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "config:src/main/resources/application.properties",
-   "target": "file:src/main/java/com/lantz/gitagent/tools/BuildVerifier.java",
-   "type": "configures",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
    "source": "file:src/test/java/com/lantz/gitagent/config/GitAgentPropertiesTest.java",
    "target": "class:src/test/java/com/lantz/gitagent/config/GitAgentPropertiesTest.java:GitAgentPropertiesTest",
    "type": "contains",
@@ -6912,13 +6718,6 @@
    "type": "contains",
    "direction": "forward",
    "weight": 1.0
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-   "target": "file:src/test/java/com/lantz/gitagent/config/OllamaConfigTest.java",
-   "type": "tested_by",
-   "direction": "forward",
-   "weight": 0.5
   },
   {
    "source": "file:src/test/java/com/lantz/gitagent/config/OllamaHealthIndicatorTest.java",
@@ -7209,6 +7008,20 @@
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:recent",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:recent",
+   "type": "exports",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
    "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:finish",
    "type": "contains",
    "direction": "forward",
@@ -7227,48 +7040,6 @@
    "type": "contains",
    "direction": "forward",
    "weight": 1.0
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
-   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:finish",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
-   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:summarise",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
-   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:headline",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:inFlight",
-   "target": "class:src/main/java/com/lantz/gitagent/status/ToolRun.java:ToolRun",
-   "type": "related",
-   "direction": "forward",
-   "weight": 0.5
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "target": "class:src/main/java/com/lantz/gitagent/status/ToolRun.java:ToolRun",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "target": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
   },
   {
    "source": "file:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
@@ -7397,11 +7168,39 @@
    "weight": 0.7
   },
   {
-   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "target": "file:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-   "type": "tested_by",
+   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:finish",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:summarise",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:headline",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:inFlight",
+   "target": "class:src/main/java/com/lantz/gitagent/status/ToolRun.java:ToolRun",
+   "type": "related",
    "direction": "forward",
    "weight": 0.5
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
+   "target": "class:src/main/java/com/lantz/gitagent/status/ToolRun.java:ToolRun",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
@@ -7467,6 +7266,20 @@
    "weight": 0.8
   },
   {
+   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
+   "target": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "type": "tested_by",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRun.java",
+   "target": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "type": "tested_by",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
    "target": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
    "type": "contains",
@@ -7535,13 +7348,6 @@
    "type": "exports",
    "direction": "forward",
    "weight": 0.8
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
@@ -7551,53 +7357,11 @@
    "weight": 1.0
   },
   {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildAddUnitTestsTool",
-   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildAddUnitTestsTool",
-   "target": "function:src/main/java/com/lantz/gitagent/tools/AddUnitTestsTool.java:addUnitTests",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/tools/AddUnitTestsTool.java:AddUnitTestsTool",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
    "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDocumentFileTool",
    "type": "contains",
    "direction": "forward",
    "weight": 1.0
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDocumentFileTool",
-   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDocumentFileTool",
-   "target": "function:src/main/java/com/lantz/gitagent/tools/DocumentFileTool.java:documentFile",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/tools/DocumentFileTool.java:DocumentFileTool",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
@@ -7607,53 +7371,11 @@
    "weight": 1.0
   },
   {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildReviewFileTool",
-   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildReviewFileTool",
-   "target": "function:src/main/java/com/lantz/gitagent/tools/ReviewFileTool.java:reviewFile",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/tools/ReviewFileTool.java:ReviewFileTool",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
    "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildFixIssueTool",
    "type": "contains",
    "direction": "forward",
    "weight": 1.0
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildFixIssueTool",
-   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildFixIssueTool",
-   "target": "function:src/main/java/com/lantz/gitagent/tools/FixIssueTool.java:fixIssue",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/tools/FixIssueTool.java:FixIssueTool",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
@@ -7663,53 +7385,11 @@
    "weight": 1.0
   },
   {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDeepCodeReviewTool",
-   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDeepCodeReviewTool",
-   "target": "function:src/main/java/com/lantz/gitagent/tools/DeepCodeReviewTool.java:deepCodeReview",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/tools/DeepCodeReviewTool.java:DeepCodeReviewTool",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
    "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildCreateAppTool",
    "type": "contains",
    "direction": "forward",
    "weight": 1.0
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildCreateAppTool",
-   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildCreateAppTool",
-   "target": "function:src/main/java/com/lantz/gitagent/tools/CreateAppTool.java:createApp",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/tools/CreateAppTool.java:CreateAppTool",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
@@ -7719,39 +7399,11 @@
    "weight": 1.0
   },
   {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildGenerateWithPlanTool",
+   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
    "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "type": "calls",
+   "type": "contains",
    "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildGenerateWithPlanTool",
-   "target": "function:src/main/java/com/lantz/gitagent/tools/GenerateWithPlanTool.java:generateWithPlan",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/tools/GenerateWithPlanTool.java:GenerateWithPlanTool",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
-   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
-   "target": "class:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:ToolRunTracker",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
+   "weight": 1.0
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
@@ -7808,41 +7460,6 @@
    "type": "imports",
    "direction": "forward",
    "weight": 0.7
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "target": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
-   "type": "tested_by",
-   "direction": "forward",
-   "weight": 0.5
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "target": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "type": "tested_by",
-   "direction": "forward",
-   "weight": 0.5
-  },
-  {
-   "source": "document:CLAUDE.md",
-   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "type": "documents",
-   "direction": "forward",
-   "weight": 0.5
-  },
-  {
-   "source": "document:README.md",
-   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "type": "documents",
-   "direction": "forward",
-   "weight": 0.5
-  },
-  {
-   "source": "document:documentation/Git_Agent_MCP_Design.md",
-   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "type": "documents",
-   "direction": "forward",
-   "weight": 0.5
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/status/StatusController.java",
@@ -7908,25 +7525,11 @@
    "weight": 1.0
   },
   {
-   "source": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status",
-   "target": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:status",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
-  },
-  {
    "source": "file:src/main/java/com/lantz/gitagent/status/StatusController.java",
    "target": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status/ollama",
    "type": "contains",
    "direction": "forward",
    "weight": 1.0
-  },
-  {
-   "source": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status/ollama",
-   "target": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:ollama",
-   "type": "depends_on",
-   "direction": "forward",
-   "weight": 0.6
   },
   {
    "source": "file:src/main/java/com/lantz/gitagent/status/StatusController.java",
@@ -7948,6 +7551,279 @@
    "type": "imports",
    "direction": "forward",
    "weight": 0.7
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
+   "target": "class:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:GitAgentApplicationTest",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:statusPageAndApi",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
+   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "type": "imports",
+   "direction": "forward",
+   "weight": 0.7
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "target": "class:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:StatusControllerTest",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:setUp",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:status_reportsServiceConfigToolsAndRuns",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:status_blankOrNullCriticUrl_usesBaseUrl",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "target": "file:src/main/java/com/lantz/gitagent/config/GitAgentProperties.java",
+   "type": "imports",
+   "direction": "forward",
+   "weight": 0.7
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "target": "file:src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java",
+   "type": "imports",
+   "direction": "forward",
+   "weight": 0.7
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "type": "imports",
+   "direction": "forward",
+   "weight": 0.7
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "target": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "target": "file:src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
+   "type": "tested_by",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildAddUnitTestsTool",
+   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildAddUnitTestsTool",
+   "target": "function:src/main/java/com/lantz/gitagent/tools/AddUnitTestsTool.java:addUnitTests",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/tools/AddUnitTestsTool.java:AddUnitTestsTool",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDocumentFileTool",
+   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDocumentFileTool",
+   "target": "function:src/main/java/com/lantz/gitagent/tools/DocumentFileTool.java:documentFile",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/tools/DocumentFileTool.java:DocumentFileTool",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildReviewFileTool",
+   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildReviewFileTool",
+   "target": "function:src/main/java/com/lantz/gitagent/tools/ReviewFileTool.java:reviewFile",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/tools/ReviewFileTool.java:ReviewFileTool",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildFixIssueTool",
+   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildFixIssueTool",
+   "target": "function:src/main/java/com/lantz/gitagent/tools/FixIssueTool.java:fixIssue",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/tools/FixIssueTool.java:FixIssueTool",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDeepCodeReviewTool",
+   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildDeepCodeReviewTool",
+   "target": "function:src/main/java/com/lantz/gitagent/tools/DeepCodeReviewTool.java:deepCodeReview",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/tools/DeepCodeReviewTool.java:DeepCodeReviewTool",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildCreateAppTool",
+   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildCreateAppTool",
+   "target": "function:src/main/java/com/lantz/gitagent/tools/CreateAppTool.java:createApp",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/tools/CreateAppTool.java:CreateAppTool",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildGenerateWithPlanTool",
+   "target": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:buildGenerateWithPlanTool",
+   "target": "function:src/main/java/com/lantz/gitagent/tools/GenerateWithPlanTool.java:generateWithPlan",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/tools/GenerateWithPlanTool.java:GenerateWithPlanTool",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:run",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "class:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java:GitAgentMcpTools",
+   "target": "class:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:ToolRunTracker",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "target": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
+   "type": "tested_by",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "target": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
+   "type": "tested_by",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status",
+   "target": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:status",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status/ollama",
+   "target": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:ollama",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
   },
   {
    "source": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:status",
@@ -8027,34 +7903,6 @@
    "weight": 0.5
   },
   {
-   "source": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
-   "target": "class:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:GitAgentApplicationTest",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:contextLoads",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:statusPageAndApi",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java",
-   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "type": "imports",
-   "direction": "forward",
-   "weight": 0.7
-  },
-  {
    "source": "function:src/test/java/com/lantz/gitagent/GitAgentApplicationTest.java:statusPageAndApi",
    "target": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status",
    "type": "depends_on",
@@ -8074,62 +7922,6 @@
    "type": "depends_on",
    "direction": "forward",
    "weight": 0.6
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "class:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:StatusControllerTest",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:setUp",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:status_reportsServiceConfigToolsAndRuns",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:status_blankOrNullCriticUrl_usesBaseUrl",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:ollama_reportsHealthStatusAndEndpoints",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "file:src/main/java/com/lantz/gitagent/config/GitAgentProperties.java",
-   "type": "imports",
-   "direction": "forward",
-   "weight": 0.7
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "file:src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java",
-   "type": "imports",
-   "direction": "forward",
-   "weight": 0.7
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-   "type": "imports",
-   "direction": "forward",
-   "weight": 0.7
   },
   {
    "source": "file:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
@@ -8160,18 +7952,67 @@
    "weight": 0.8
   },
   {
-   "source": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:ollama_reportsHealthStatusAndEndpoints",
-   "target": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:ollama",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
    "source": "function:src/test/java/com/lantz/gitagent/status/StatusControllerTest.java:status_reportsServiceConfigToolsAndRuns",
    "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:track",
    "type": "calls",
    "direction": "forward",
    "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:status",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:recent",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:ollama",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java:health",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "config:build.gradle",
+   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "config:settings.gradle",
+   "target": "config:build.gradle",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "file:run.sh",
+   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "file:run.sh",
+   "target": "config:build.gradle",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "document:CLAUDE.md",
+   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:README.md",
+   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
   },
   {
    "source": "document:CLAUDE.md",
@@ -8329,13 +8170,6 @@
   },
   {
    "source": "document:CLAUDE.md",
-   "target": "config:pmd-ruleset.xml",
-   "type": "documents",
-   "direction": "forward",
-   "weight": 0.5
-  },
-  {
-   "source": "document:CLAUDE.md",
    "target": "file:run.sh",
    "type": "documents",
    "direction": "forward",
@@ -8442,6 +8276,300 @@
   {
    "source": "document:README.md",
    "target": "file:src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "file:deploy.sh",
+   "target": "file:restart.sh",
+   "type": "calls",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "file:deploy.sh",
+   "target": "config:build.gradle",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "file:restart.sh",
+   "target": "config:deploy/com.lantz.git-agent.plist",
+   "type": "depends_on",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "document:CLAUDE.md",
+   "target": "file:deploy.sh",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:CLAUDE.md",
+   "target": "file:restart.sh",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:CLAUDE.md",
+   "target": "config:deploy/com.lantz.git-agent.plist",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:README.md",
+   "target": "file:deploy.sh",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:README.md",
+   "target": "file:restart.sh",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:README.md",
+   "target": "config:deploy/com.lantz.git-agent.plist",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:CLAUDE.md",
+   "target": "file:gradlew",
+   "type": "documents",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "class:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:OllamaConfig",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "class:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:OllamaConfig",
+   "type": "exports",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:plannerChatModel",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:plannerChatModel",
+   "type": "exports",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:coderChatModel",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:coderChatModel",
+   "type": "exports",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic1ChatModel",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic1ChatModel",
+   "type": "exports",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic2ChatModel",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaConfig.java:critic2ChatModel",
+   "type": "exports",
+   "direction": "forward",
+   "weight": 0.8
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "class:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:ToolRunTrackerTest",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_success_recordsRunWithHeadlineAndBranch",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_failure_recordsErrorAndRethrows",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_failureWithoutMessage_classNameOnly",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:inFlight_showsRunningCallsOldestFirstWithElapsed",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:recent_newestFirst_cappedAtHistory",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:summarise_nonTextValuesAndLongValuesCut",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/resources/static/index.html",
+   "target": "function:src/main/resources/static/index.html:renderOllama",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/resources/static/index.html",
+   "target": "function:src/main/resources/static/index.html:renderInflight",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/resources/static/index.html",
+   "target": "function:src/main/resources/static/index.html:renderRecent",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/resources/static/index.html",
+   "target": "function:src/main/resources/static/index.html:renderConfig",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/resources/static/index.html",
+   "target": "function:src/main/resources/static/index.html:renderHeader",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/resources/static/index.html",
+   "target": "function:src/main/resources/static/index.html:loadStatus",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "file:src/main/resources/static/index.html",
+   "target": "function:src/main/resources/static/index.html:loadOllama",
+   "type": "contains",
+   "direction": "forward",
+   "weight": 1.0
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/config/GitAgentProperties.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/git/GitWorkspace.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/tools/BuildVerifier.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "file:src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
+   "target": "file:src/test/java/com/lantz/gitagent/config/OllamaConfigTest.java",
+   "type": "tested_by",
+   "direction": "forward",
+   "weight": 0.5
+  },
+  {
+   "source": "document:documentation/Git_Agent_MCP_Design.md",
+   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
    "type": "documents",
    "direction": "forward",
    "weight": 0.5
@@ -8643,55 +8771,6 @@
    "weight": 0.5
   },
   {
-   "source": "file:src/main/resources/static/index.html",
-   "target": "function:src/main/resources/static/index.html:renderOllama",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/resources/static/index.html",
-   "target": "function:src/main/resources/static/index.html:renderInflight",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/resources/static/index.html",
-   "target": "function:src/main/resources/static/index.html:renderRecent",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/resources/static/index.html",
-   "target": "function:src/main/resources/static/index.html:renderConfig",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/resources/static/index.html",
-   "target": "function:src/main/resources/static/index.html:renderHeader",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/resources/static/index.html",
-   "target": "function:src/main/resources/static/index.html:loadStatus",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/resources/static/index.html",
-   "target": "function:src/main/resources/static/index.html:loadOllama",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
    "source": "function:src/main/resources/static/index.html:loadStatus",
    "target": "endpoint:src/main/java/com/lantz/gitagent/status/StatusController.java:GET /api/status",
    "type": "calls",
@@ -8725,55 +8804,6 @@
    "type": "depends_on",
    "direction": "forward",
    "weight": 0.6
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "target": "class:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:ToolRunTrackerTest",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_success_recordsRunWithHeadlineAndBranch",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_failure_recordsErrorAndRethrows",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:track_failureWithoutMessage_classNameOnly",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:inFlight_showsRunningCallsOldestFirstWithElapsed",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "target": "function:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java:recent_newestFirst_cappedAtHistory",
-   "type": "contains",
-   "direction": "forward",
-   "weight": 1.0
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "target": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "type": "tested_by",
-   "direction": "forward",
-   "weight": 0.5
   },
   {
    "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
@@ -8839,32 +8869,39 @@
    "weight": 0.8
   },
   {
-   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java",
-   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:recent",
-   "type": "contains",
+   "source": "config:deploy/com.lantz.git-agent.plist",
+   "target": "file:run.sh",
+   "type": "deploys",
    "direction": "forward",
-   "weight": 1.0
+   "weight": 0.7
   },
   {
-   "source": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:status",
-   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:recent",
+   "source": "config:deploy/com.lantz.git-agent.plist",
+   "target": "file:src/main/java/com/lantz/gitagent/GitAgentApplication.java",
+   "type": "deploys",
+   "direction": "forward",
+   "weight": 0.7
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/status/StatusController.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "config:src/main/resources/application.properties",
+   "target": "file:src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
+   "type": "configures",
+   "direction": "forward",
+   "weight": 0.6
+  },
+  {
+   "source": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
+   "target": "function:src/main/java/com/lantz/gitagent/status/ToolRunTracker.java:summarise",
    "type": "calls",
    "direction": "forward",
    "weight": 0.8
-  },
-  {
-   "source": "function:src/main/java/com/lantz/gitagent/status/StatusController.java:ollama",
-   "target": "function:src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java:health",
-   "type": "calls",
-   "direction": "forward",
-   "weight": 0.8
-  },
-  {
-   "source": "file:src/main/java/com/lantz/gitagent/status/ToolRun.java",
-   "target": "file:src/test/java/com/lantz/gitagent/status/ToolRunTrackerTest.java",
-   "type": "tested_by",
-   "direction": "forward",
-   "weight": 0.5
   }
  ],
  "layers": [
@@ -8974,15 +9011,15 @@
   {
    "id": "layer:build",
    "name": "Build & Tooling",
-   "description": "Gradle build and settings scripts, Gradle wrapper, PMD ruleset, and the run.sh launcher script.",
+   "description": "Gradle build and settings scripts (conventions from the shared build-logic composite), the gradlew wrapper script, the run.sh launcher, and the launchd deploy/restart scripts and daemon plist.",
    "nodeIds": [
     "config:build.gradle",
-    "config:pmd-ruleset.xml",
     "file:run.sh",
     "config:settings.gradle",
     "file:gradlew",
-    "file:gradle/wrapper/gradle-wrapper.jar",
-    "config:gradle/wrapper/gradle-wrapper.properties"
+    "file:deploy.sh",
+    "file:restart.sh",
+    "config:deploy/com.lantz.git-agent.plist"
    ]
   },
   {
@@ -9132,12 +9169,14 @@
   },
   {
    "order": 14,
-   "title": "Build, Quality and Launch",
-   "description": "build.gradle declares the Spring Boot 3.5.3 / Java 21 stack with web, actuator, langchain4j-ollama and the mcpserver library, and `./gradlew bootJar` runs Spotless, PMD and tests before packaging. pmd-ruleset.xml defines the static-analysis rules the build enforces, the gradlew wrapper pins the Gradle version, and run.sh launches the fat JAR with optional JDWP debugging. This is where the code from the whole tour becomes a runnable service.",
+   "title": "Build, Deploy and Launch",
+   "description": "build.gradle applies the shared lantz.app-conventions plugin (Spotless, PMD, 95% JaCoCo gate) via the ../build-logic composite included in settings.gradle. deploy.sh checks and rebuilds through cluster-build and calls restart.sh, which kickstarts the launchd daemon defined in deploy/com.lantz.git-agent.plist; that daemon runs run.sh, a thin java -jar launcher.",
    "nodeIds": [
     "config:build.gradle",
-    "config:pmd-ruleset.xml",
-    "file:gradlew",
+    "config:settings.gradle",
+    "file:deploy.sh",
+    "file:restart.sh",
+    "config:deploy/com.lantz.git-agent.plist",
     "file:run.sh"
    ],
    "languageLesson": "The Gradle wrapper (gradlew plus gradle-wrapper.properties) pins an exact Gradle distribution, so every developer and CI run builds with the same version without a global install."

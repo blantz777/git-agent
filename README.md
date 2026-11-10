@@ -38,23 +38,30 @@ and the build output in the report.
 - Ollama on the plan/code node (planner + coder models) and the critic node (can be the same host)
 - SSH access with push rights to the configured git repositories (a dedicated key, or the default
   SSH identity if the dedicated key file is absent)
-- A writable workspace directory (default `~/git-agent-workspace`, created on startup)
+- A writable workspace directory (default `~/ai-env/git-agent-workspace`, created on startup)
 - For the build check on the cluster repos: the `com.lantz:*` libraries published to `~/.m2`
+  (`cd ~/git/ai/cluster-build && ./gradlew publishLibraries`)
 
 ## Build
 
-```bash
-./gradlew bootJar
-```
-
-This produces `build/libs/git-agent-0.0.1-SNAPSHOT.jar`. The build runs Spotless (auto-formats
-source), PMD (static analysis), and tests.
-
-To build without running quality gates:
+Build through the cluster's composite build, which uses the `com.lantz:*` libraries from source:
 
 ```bash
-./gradlew bootJar -x check
+cd ~/git/ai/cluster-build
+./check-all.sh git-agent          # Spotless, PMD, tests, coverage
+./gradlew :git-agent:bootJar
 ```
+
+This produces `build/libs/git-agent-0.0.1-SNAPSHOT.jar`. A standalone `./gradlew bootJar` in this
+directory also works when the libraries are in `~/.m2`; `./gradlew bootJar -x check` skips the
+quality gates.
+
+## Deploy
+
+git-agent runs on defiant as the launchd system daemon `com.lantz.git-agent`
+(`deploy/com.lantz.git-agent.plist`, which runs `run.sh` from this checkout). `./deploy.sh` checks
+and rebuilds through cluster-build, then calls `./restart.sh`, which kickstarts the daemon and waits
+for `/actuator/health`.
 
 ## Run
 
@@ -94,14 +101,16 @@ curl -s localhost:8082/api/status/ollama   # {"status":"UP"|"DOWN","endpoints":{
 ## Configuration
 
 All settings live in `src/main/resources/application.properties`. Override any property at runtime
-by passing it as a `--key=value` argument to `run.sh`.
+by passing it as a `--key=value` argument to `run.sh`. Ollama hosts, models and context sizes are
+read from the shared cluster file (`~/ai-env/cluster/cluster.properties`, canonical copy in
+`~/git/ai/cluster-build/config/cluster.properties`) when present.
 
 ### Core properties
 
 | Property | Default | Description |
 |----------|---------|-------------|
 | `server.port` | `8082` | HTTP listen port |
-| `git-agent.workspace` | `~/git-agent-workspace` | Root for the bare clone cache, per-run clones, and `create_app` output |
+| `git-agent.workspace` | `~/ai-env/git-agent-workspace` | Root for the bare clone cache, per-run clones, and `create_app` output |
 | `git-agent.ssh-key` | `~/.ssh/id_git_agent` | SSH private key for git; used only if the file exists |
 | `git-agent.commit-name` | `git-agent` | Git author/committer name for proposal commits |
 | `git-agent.commit-email` | `git-agent@local` | Git author/committer email for proposal commits |
@@ -124,17 +133,19 @@ The key (`Ai-router`, `ingest-watcher`) is the short name used in tool refs.
 
 ### Ollama models
 
-| Property | Default | Description |
+| Property | Source (`cluster.properties` key) | Description |
 |----------|---------|-------------|
-| `ollama.base-url` | `http://10.0.1.246:11434` | Planner and coder Ollama endpoint |
-| `ollama.planner-model` | `qwen3.6:35b-mlx` | Planner, sanity-check, and acceptance judge |
-| `ollama.planner-num-ctx` | `32768` | Planner context window |
-| `ollama.coder-model` | `qwen3.8:27b-mlx` | Code generation, docs, tests, fixes |
-| `ollama.coder-num-ctx` | `32768` | Coder context window |
-| `ollama.critic-base-url` | `http://10.0.1.247:11434` | Critic Ollama endpoint; defaults to `base-url` if blank |
-| `ollama.critic-model` | `qwen3.6:35b-mlx` | Critic 1 (correctness) and Critic 2 (design) |
-| `ollama.critic-num-ctx` | `32768` | Critic context window (holds the whole file plus the diff) |
+| `ollama.base-url` | `cluster.ollama.ultra64.url` | Planner and coder Ollama endpoint |
+| `ollama.planner-model` | `cluster.model.plan` | Planner, sanity-check, and acceptance judge |
+| `ollama.planner-num-ctx` | `cluster.num-ctx.plan` | Planner context window |
+| `ollama.coder-model` | `cluster.model.code` | Code generation, docs, tests, fixes |
+| `ollama.coder-num-ctx` | `cluster.num-ctx.code` | Coder context window |
+| `ollama.critic-base-url` | `cluster.ollama.m2max.url` | Critic Ollama endpoint; defaults to `base-url` if blank |
+| `ollama.critic-model` | `cluster.model.critic` | Critic 1 (correctness) and Critic 2 (design) |
+| `ollama.critic-num-ctx` | `cluster.num-ctx.critic` | Critic context window (holds the whole file plus the diff) |
 | `ollama.timeout` | `PT10M` | Ollama HTTP timeout (ISO-8601 duration) |
+
+Each has a fallback default in `application.properties` for a run without the cluster file.
 
 `GET /actuator/health` includes an `ollama` component that checks each endpoint is reachable and
 has these models pulled; the same check is logged at startup and shown on the
@@ -142,14 +153,16 @@ has these models pulled; the same check is logged at startup and shown on the
 
 ## Integration with ai-router
 
-git-agent is designed to be called as an MCP server by the ai-router at `~/git/Ai-router`, which
+git-agent is designed to be called as an MCP server by the ai-router at `~/git/ai/Ai-router`, which
 registers it in `src/main/resources/mcp.properties`:
 
 ```properties
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://defiant.blantz.net:8082
+mcp.http.servers[0].url=${cluster.git-agent.url}
 mcp.http.servers[0].timeout-seconds=3600
 ```
+
+(The router's entry currently also has `enabled=false`; remove it to route through the router.)
 
 The router's default per-call timeout is 90 seconds, far too short for these tools. To call
 git-agent directly from Claude Code instead, add it to `~/.claude.json`:
@@ -235,11 +248,11 @@ Example output:
 
 ## todo-app-web (React (Vite + TypeScript))
 
-**Local path:** `/Users/brian/git-agent-workspace/new/todo-app-web`
+**Local path:** `/Users/brian/ai-env/git-agent-workspace/new/todo-app-web`
 **Files written:** 14
 
 Push to a new remote:
-cd /Users/brian/git-agent-workspace/new/todo-app-web
+cd /Users/brian/ai-env/git-agent-workspace/new/todo-app-web
 git remote add origin ssh://brian@synology.blantz.net:29418/todo-app-web.git
 git push -u origin main
 

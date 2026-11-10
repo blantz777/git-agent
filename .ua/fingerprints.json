@@ -1,67 +1,67 @@
 {
   "version": "1.0.0",
-  "gitCommitHash": "5bd7a5dfa2bd401197c2bbce53615474fc7640d5",
-  "generatedAt": "2026-10-28T18:19:37.462Z",
+  "gitCommitHash": "48620c232413847ac383827d47be249aa24fd0ac",
+  "generatedAt": "2026-11-09T21:00:33.791Z",
   "files": {
     "CLAUDE.md": {
       "filePath": "CLAUDE.md",
-      "contentHash": "da18cd63f18bab012c4682f67da7e469e0f95112d4f70608fbc846d78f931d82",
+      "contentHash": "935f16035b426e98e75e56f38f346ce6a7a5faff6c73ac9d3de11325a396ced0",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 386,
+      "totalLines": 412,
       "hasStructuralAnalysis": true
     },
     "README.md": {
       "filePath": "README.md",
-      "contentHash": "3e079dcf1cec2ce192945d78e305e7c9b10bd2c2578fe329ebc53b7868d42256",
+      "contentHash": "d18daf5362a821402f0dcba580eb294b81375661365ecf81eb38a391484dab70",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 249,
+      "totalLines": 275,
       "hasStructuralAnalysis": true
     },
     "build.gradle": {
       "filePath": "build.gradle",
-      "contentHash": "918291677ffeb338a8bb082d8efd096c7e54251409c30169992400e1ab0ef522",
+      "contentHash": "0afffe9a92df2846aeee0fc7f044ddfac7fca811e8cec6344340d8c18eda8927",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 104,
+      "totalLines": 44,
+      "hasStructuralAnalysis": false
+    },
+    "deploy.sh": {
+      "filePath": "deploy.sh",
+      "contentHash": "e175474fe7fb5dfe49eafd7f49d257944970a51f93a12003cf59030796c2352d",
+      "functions": [],
+      "classes": [],
+      "imports": [],
+      "exports": [],
+      "totalLines": 10,
+      "hasStructuralAnalysis": true
+    },
+    "deploy/com.lantz.git-agent.plist": {
+      "filePath": "deploy/com.lantz.git-agent.plist",
+      "contentHash": "497201038449ffce648b9ab4aedbc628d05f6ee279a9ef2670b912d86aadcf62",
+      "functions": [],
+      "classes": [],
+      "imports": [],
+      "exports": [],
+      "totalLines": 70,
       "hasStructuralAnalysis": false
     },
     "documentation/Git_Agent_MCP_Design.md": {
       "filePath": "documentation/Git_Agent_MCP_Design.md",
-      "contentHash": "67810b865600ff7a4403840e693eac3270744711215d1f9afbd63b5f3f11acb5",
+      "contentHash": "509c91baa3cc5e2ee69b0fddc70fc2efd01941b202bce4816767e3b771c38cf2",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 719,
+      "totalLines": 728,
       "hasStructuralAnalysis": true
-    },
-    "gradle/wrapper/gradle-wrapper.jar": {
-      "filePath": "gradle/wrapper/gradle-wrapper.jar",
-      "contentHash": "23397ebec7143ce2ef8966e5fd817afc0f7e465d4ff9c9686608d2f72e19427c",
-      "functions": [],
-      "classes": [],
-      "imports": [],
-      "exports": [],
-      "totalLines": 163,
-      "hasStructuralAnalysis": false
-    },
-    "gradle/wrapper/gradle-wrapper.properties": {
-      "filePath": "gradle/wrapper/gradle-wrapper.properties",
-      "contentHash": "9efd7948359a68d9c80aa8d5df1717af1415c440b59d493040d3cfbd13885383",
-      "functions": [],
-      "classes": [],
-      "imports": [],
-      "exports": [],
-      "totalLines": 8,
-      "hasStructuralAnalysis": false
     },
     "gradlew": {
       "filePath": "gradlew",
@@ -73,34 +73,34 @@
       "totalLines": 249,
       "hasStructuralAnalysis": false
     },
-    "pmd-ruleset.xml": {
-      "filePath": "pmd-ruleset.xml",
-      "contentHash": "2e059a9bc3491115e3f4414d29c9e585bb754d1df176634944aa370f46ab9498",
+    "restart.sh": {
+      "filePath": "restart.sh",
+      "contentHash": "634d8b2a634a27b26295566aec88b01d95c9675cc8a6d84e3b16d803502c5a42",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 94,
-      "hasStructuralAnalysis": false
+      "totalLines": 5,
+      "hasStructuralAnalysis": true
     },
     "run.sh": {
       "filePath": "run.sh",
-      "contentHash": "a2bbc000ed6d598abfb8e1440620719efb761605cad5eb6f06c0378d7c16474e",
+      "contentHash": "563c85ec90e1f021264cc7fca8029519a229390c4b0845de42f84a5766ee08ea",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 29,
+      "totalLines": 31,
       "hasStructuralAnalysis": true
     },
     "settings.gradle": {
       "filePath": "settings.gradle",
-      "contentHash": "2d05bb436a649129170350a9aa5a4c55c1e07c20bedf17cea49c1506c7885043",
+      "contentHash": "69610682b6cfaf45169c51f704b50e79be66790264a58507440f9aef00094a16",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 2,
+      "totalLines": 6,
       "hasStructuralAnalysis": false
     },
     "src/main/java/com/lantz/gitagent/GitAgentApplication.java": {
@@ -437,7 +437,7 @@
     },
     "src/main/java/com/lantz/gitagent/config/OllamaConfig.java": {
       "filePath": "src/main/java/com/lantz/gitagent/config/OllamaConfig.java",
-      "contentHash": "3af10c9d8c0dc3e7085162637a2dd083db36c82bb873daad381c1cf8db4bf2b9",
+      "contentHash": "60d5fa61b17b15cce8de9c20fb67905aa3dc97b09c57fd0a7e0e0cde88584439",
       "functions": [
         {
           "name": "OllamaConfig",
@@ -504,7 +504,7 @@
             "timeout"
           ],
           "exported": true,
-          "lineCount": 117
+          "lineCount": 121
         }
       ],
       "imports": [
@@ -547,7 +547,7 @@
         "critic2ChatModel",
         "OllamaConfig"
       ],
-      "totalLines": 133,
+      "totalLines": 137,
       "hasStructuralAnalysis": true
     },
     "src/main/java/com/lantz/gitagent/config/OllamaHealthIndicator.java": {
@@ -1289,7 +1289,7 @@
     },
     "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java": {
       "filePath": "src/main/java/com/lantz/gitagent/mcp/GitAgentMcpTools.java",
-      "contentHash": "d95d59e7b1eb449b684d2e337897a3a47f06243891b816a9f99fc55a8ac0de11",
+      "contentHash": "71048f3791ab3c29dc5a4ea8dc82f19f09f89c77e22e200c4ce2e6a6a37f184b",
       "functions": [
         {
           "name": "GitAgentMcpTools",
@@ -1488,21 +1488,21 @@
           ]
         },
         {
-          "source": "com.lantz.mcpserver.config.McpToolProvider",
-          "specifiers": [
-            "McpToolProvider"
-          ]
-        },
-        {
-          "source": "com.lantz.mcpserver.pojo.ToolDefinition",
+          "source": "com.lantz.mcp.api.ToolDefinition",
           "specifiers": [
             "ToolDefinition"
           ]
         },
         {
-          "source": "com.lantz.mcpserver.pojo.ToolParameter",
+          "source": "com.lantz.mcp.api.ToolParameter",
           "specifiers": [
             "ToolParameter"
+          ]
+        },
+        {
+          "source": "com.lantz.mcpserver.config.McpToolProvider",
+          "specifiers": [
+            "McpToolProvider"
           ]
         },
         {
@@ -1536,7 +1536,7 @@
     },
     "src/main/java/com/lantz/gitagent/status/StatusController.java": {
       "filePath": "src/main/java/com/lantz/gitagent/status/StatusController.java",
-      "contentHash": "331572c7387944b0a2301f3f6bc0615ebaa978acb06aa9dac4bb4da1cbdf392e",
+      "contentHash": "78175197c5e318fb18a54882c07dadff49911f1a48f0cf73a454a5b99dc70207",
       "functions": [
         {
           "name": "StatusController",
@@ -1635,7 +1635,7 @@
           ]
         },
         {
-          "source": "com.lantz.mcpserver.pojo.ToolDefinition",
+          "source": "com.lantz.mcp.api.ToolDefinition",
           "specifiers": [
             "ToolDefinition"
           ]
@@ -4062,12 +4062,12 @@
     },
     "src/main/resources/application.properties": {
       "filePath": "src/main/resources/application.properties",
-      "contentHash": "89bb728ec3cab9ca94d18632eb644d43aecb3d889cbf92a4e856867cf140ab9f",
+      "contentHash": "ef5d5284bf2c09ab334b13f9b9680f3a6a3aac1a6e47e3588d1c2e6f095203be",
       "functions": [],
       "classes": [],
       "imports": [],
       "exports": [],
-      "totalLines": 57,
+      "totalLines": 66,
       "hasStructuralAnalysis": false
     },
     "src/main/resources/static/index.html": {
@@ -5740,7 +5740,7 @@
     },
     "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java": {
       "filePath": "src/test/java/com/lantz/gitagent/mcp/GitAgentMcpToolsTest.java",
-      "contentHash": "43e199fd44a7ddafd73754ee4fafc8c4cbe23bcd131c90657a343b8f0908de46",
+      "contentHash": "0c604353f1ff9b815ce5fb67bacb85cf2fe3d07808eda2ed6077a6dd65f0812e",
       "functions": [
         {
           "name": "setUp",
@@ -6000,13 +6000,13 @@
           ]
         },
         {
-          "source": "com.lantz.mcpserver.pojo.ToolDefinition",
+          "source": "com.lantz.mcp.api.ToolDefinition",
           "specifiers": [
             "ToolDefinition"
           ]
         },
         {
-          "source": "com.lantz.mcpserver.pojo.ToolParameter",
+          "source": "com.lantz.mcp.api.ToolParameter",
           "specifiers": [
             "ToolParameter"
           ]
@@ -6048,7 +6048,7 @@
     },
     "src/test/java/com/lantz/gitagent/status/StatusControllerTest.java": {
       "filePath": "src/test/java/com/lantz/gitagent/status/StatusControllerTest.java",
-      "contentHash": "02784c02ab017ac44c865dd5bb1600b75c84e46240a12c09b01604a8326275cd",
+      "contentHash": "53a68ba791e9eb9d9276ad6841ca9cf741afe803a02265a073ee2ebfcae44181",
       "functions": [
         {
           "name": "setUp",
@@ -6157,7 +6157,7 @@
           ]
         },
         {
-          "source": "com.lantz.mcpserver.pojo.ToolDefinition",
+          "source": "com.lantz.mcp.api.ToolDefinition",
           "specifiers": [
             "ToolDefinition"
           ]

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd daemon for git-agent (port 8082) on the router host (defiant). Same pattern as
+  Ai-router's deploy/com.lantz.ai-router.plist: a system daemon running as brian, so macOS Local
+  Network privacy doesn't drop its LAN connections (to the Ollama nodes) once the SSH or terminal
+  session that started it ends.
+
+  run.sh runs the jar in build/libs of this checkout, so a deploy is a build plus a restart:
+    ~/git/ai/git-agent/deploy.sh      (checks, builds, restarts via restart.sh)
+
+  Install (once):
+    sudo cp ~/git/ai/git-agent/deploy/com.lantz.git-agent.plist /Library/LaunchDaemons/
+    sudo chown root:wheel /Library/LaunchDaemons/com.lantz.git-agent.plist
+    sudo chmod 644 /Library/LaunchDaemons/com.lantz.git-agent.plist
+    (stop any git-agent started by hand first)
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.lantz.git-agent.plist
+  Restart: ~/git/ai/git-agent/restart.sh
+  Stop / uninstall:
+    sudo launchctl bootout system/com.lantz.git-agent
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.lantz.git-agent</string>
+
+  <key>UserName</key>
+  <string>brian</string>
+  <key>GroupName</key>
+  <string>staff</string>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/brian/git/ai/git-agent</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/brian/git/ai/git-agent/run.sh</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/Users/brian</string>
+    <key>JAVA_HOME</key>
+    <string>/Users/brian/.sdkman/candidates/java/current</string>
+    <key>PATH</key>
+    <string>/Users/brian/.sdkman/candidates/java/current/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- Restart if the JVM exits abnormally, but not after a clean shutdown. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+
+  <!-- run.sh execs the JVM, so this is git-agent's own log. -->
+  <key>StandardOutPath</key>
+  <string>/Users/brian/git/ai/git-agent/logs/git-agent.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/brian/git/ai/git-agent/logs/git-agent.log</string>
+</dict>
+</plist>
