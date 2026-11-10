@@ -172,7 +172,7 @@ All properties in `src/main/resources/application.properties`.
 | Property | Default | Notes |
 |---|---|---|
 | `git-agent.workspace` | `${user.home}/ai-env/git-agent-workspace` | Root dir; `repos/`, `work/` (and `new/`) created automatically; startup fails if not writable |
-| `git-agent.ssh-key` | `${user.home}/.ssh/id_git_agent` | Passed as `ssh -i` only if the file exists; otherwise the default SSH identity / `~/.ssh/config` is used (warning logged) |
+| `git-agent.ssh-key` | blank | Blank (chosen 2026-11-10): the default SSH identity / `~/.ssh/config`. A path is passed as `ssh -i` only if the file exists (otherwise a warning is logged and the default is used) |
 | `git-agent.git-timeout` | `PT10M` | Per git command; the process is killed after this |
 | `git-agent.commit-name` | `git-agent` | Git author/committer name on all proposal commits |
 | `git-agent.commit-email` | `git-agent@local` | Git author/committer email |

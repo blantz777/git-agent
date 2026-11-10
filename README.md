@@ -111,7 +111,7 @@ read from the shared cluster file (`~/ai-env/cluster/cluster.properties`, canoni
 |----------|---------|-------------|
 | `server.port` | `8082` | HTTP listen port |
 | `git-agent.workspace` | `~/ai-env/git-agent-workspace` | Root for the bare clone cache, per-run clones, and `create_app` output |
-| `git-agent.ssh-key` | `~/.ssh/id_git_agent` | SSH private key for git; used only if the file exists |
+| `git-agent.ssh-key` | blank | SSH private key for git; blank = your default SSH identity and `~/.ssh/config`; a path is used only if the file exists |
 | `git-agent.commit-name` | `git-agent` | Git author/committer name for proposal commits |
 | `git-agent.commit-email` | `git-agent@local` | Git author/committer email for proposal commits |
 | `git-agent.deep-review-max-files` | `25` | Files reviewed per `deep_code_review` call; the rest are listed |
