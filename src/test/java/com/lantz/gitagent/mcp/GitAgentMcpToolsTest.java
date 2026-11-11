@@ -10,14 +10,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.gitagent.git.GitWorkspace;
 import com.lantz.gitagent.status.ToolRun;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
+import com.lantz.gitagent.tools.ApplyChangeTool;
 import com.lantz.gitagent.tools.CreateAppTool;
 import com.lantz.gitagent.tools.DeepCodeReviewTool;
 import com.lantz.gitagent.tools.DocumentFileTool;
 import com.lantz.gitagent.tools.FixIssueTool;
 import com.lantz.gitagent.tools.GenerateWithPlanTool;
+import com.lantz.gitagent.tools.RepoReadTools;
 import com.lantz.gitagent.tools.ReviewFileTool;
 import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcp.api.ToolParameter;
@@ -36,13 +39,25 @@ class GitAgentMcpToolsTest {
   DeepCodeReviewTool deep = mock(DeepCodeReviewTool.class);
   GenerateWithPlanTool generate = mock(GenerateWithPlanTool.class);
   CreateAppTool create = mock(CreateAppTool.class);
+  ApplyChangeTool apply = mock(ApplyChangeTool.class);
   ToolRunTracker tracker = new ToolRunTracker();
   GitAgentMcpTools tools;
   Map<String, ToolDefinition> byName;
 
   @BeforeEach
   void setUp() {
-    tools = new GitAgentMcpTools(review, document, addTests, fix, deep, generate, create, tracker);
+    tools =
+        new GitAgentMcpTools(
+            review,
+            document,
+            addTests,
+            fix,
+            deep,
+            generate,
+            create,
+            tracker,
+            new RepoReadTools(mock(GitWorkspace.class)),
+            apply);
     byName =
         tools.toolDefinitions().stream()
             .collect(Collectors.toMap(ToolDefinition::name, Function.identity()));
@@ -74,6 +89,37 @@ class GitAgentMcpToolsTest {
   }
 
   @Test
+  void applyFiles_delegatesAndTracksOnlyRefAndPaths() throws Exception {
+    when(apply.apply("spock:master", "[{\"path\":\"a.txt\",\"content\":\"secret\"}]", "msg"))
+        .thenReturn("{\"branch\":\"git-agent/apply/master/1\"}");
+    var args =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .createObjectNode()
+            .put("ref", "spock:master")
+            .put("files", "[{\"path\":\"a.txt\",\"content\":\"secret\"}]")
+            .put("message", "msg");
+    var out = byName.get("git_apply_files").executeTool(args, "k");
+    assertThat(out.get(0).path("text").asText()).contains("git-agent/apply/master/1");
+    assertThat(tracker.recent().toString()).contains("a.txt").doesNotContain("secret");
+    var bad = args.deepCopy().put("files", "nope");
+    when(apply.apply("spock:master", "nope", "msg")).thenReturn("{\"error\":\"x\"}");
+    byName.get("git_apply_files").executeTool(bad, "k");
+    assertThat(byName.get("git_apply_files").hasTool("apply this change")).isFalse();
+  }
+
+  @Test
+  void pushDelete_delegatesToDiscard() throws Exception {
+    when(apply.discard("spock:git-agent/apply/master/1")).thenReturn("{\"deleted\":true}");
+    var args =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .createObjectNode()
+            .put("ref", "spock:git-agent/apply/master/1");
+    assertThat(byName.get("git_push_delete").executeTool(args, "k").get(0).path("text").asText())
+        .contains("deleted");
+    assertThat(byName.get("git_push_delete").hasTool("delete the git branch")).isFalse();
+  }
+
+  @Test
   void toolDefinitions_sizeAndNames() {
     assertThat(tools.toolDefinitions())
         .extracting(ToolDefinition::name)
@@ -84,7 +130,11 @@ class GitAgentMcpToolsTest {
             "fix_issue",
             "deep_code_review",
             "generate_with_plan",
-            "create_app");
+            "create_app",
+            "git_ls_tree",
+            "git_cat_file",
+            "git_apply_files",
+            "git_push_delete");
     assertThat(tools.toolDefinitions()).allSatisfy(d -> assertThat(d.description()).isNotBlank());
     assertThat(byName.get("fix_issue").parameters())
         .extracting(ToolParameter::name)

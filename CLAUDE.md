@@ -1,7 +1,9 @@
 # git-agent — Autonomous AI Coding Agent
 
-Spring Boot 3.5.16 service (port **8082**) that exposes seven AI-powered tools over the MCP protocol
-(HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
+Spring Boot 3.5.16 service (port **8082**) that exposes seven AI-powered tools, plus three
+model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_apply_files`,
+`git_push_delete`), over the MCP
+protocol (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
 working directory (a `git clone --local` of a bare cache), run one or more LLM pipelines, and
 return a markdown result. Write-back tools commit to
 a `git-agent/<tool>/<source-branch>/<timestamp>` proposal branch and push to origin — the source
@@ -80,7 +82,7 @@ src/main/java/com/lantz/gitagent/
 │                                  the server; startProposalBranch(); pushProposalBranch(); remove();
 │                                  newRunId() = timestamp + random suffix
 ├── mcp/
-│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all seven tools;
+│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all eleven tools;
 │                                  mcpServerName() = "git-agent"; every handler goes through
 │                                  run(), which records the call in ToolRunTracker
 ├── status/
@@ -97,8 +99,12 @@ src/main/java/com/lantz/gitagent/
 │   │                              critics, read/write, accept/discard + diff report fragments
 │   ├── ReviewPipeline.java        Coder rewrite → git diff → restore original → Critic1 ∥ Critic2
 │   │                              (critics skipped when the Coder changes nothing)
-│   ├── BuildVerifier.java         Runs git-agent.verify.command (sh -c) in the clone; PASSED /
+│   ├── BuildVerifier.java         Links included sibling builds (../build-logic) next to the clone,
+│   │                              then runs git-agent.verify.command (sh -c) in it; PASSED /
 │   │                              FAILED / SKIPPED (disabled, or ./gradlew missing); output tail
+│   ├── RepoReadTools.java         git_ls_tree / git_cat_file: JSON reads of the bare cache (Spock)
+│   ├── ApplyChangeTool.java       git_apply_files: reviewed whole files → base-blob check → build
+│   │                              check → commit + push git-agent/apply/<branch>/<run> (Spock)
 │   ├── ReviewFileTool.java        Read-only: ReviewPipeline on one file
 │   ├── DeepCodeReviewTool.java    Read-only: ReviewPipeline per .java file (FileWalker), capped at
 │   │                              deep-review-max-files; per-file failures reported, run continues
@@ -137,6 +143,20 @@ src/main/java/com/lantz/gitagent/
 | `fix_issue` | `FixIssueTool` | Write-back | Coder (minimal fix) → build → retry once → commit + push |
 | `generate_with_plan` | `GenerateWithPlanTool` | Write-back | Plan → Sanity → Coder → Build → Critics → Acceptance (loop) |
 | `create_app` | `CreateAppTool` | Scaffold | Plan (file tree) → Coder (per file) → write → git init + commit |
+| `git_ls_tree` | `RepoReadTools` | Read-only | None. `ref` `repo:branch[:dir]` → JSON `{files[], truncated}` (≤ 5000); no ref → `{repos[]}` |
+| `git_cat_file` | `RepoReadTools` | Read-only | None. `ref` `repo:branch:path` → JSON `{path, blob, content}` (≤ 1 MB, text only) |
+| `git_push_delete` | `ApplyChangeTool` | Write-back | None. `ref` `repo:git-agent/…` → deletes that branch from the server → JSON `{branch, deleted}`; any other branch is refused (Spock's "Discard branch") |
+| `git_apply_files` | `ApplyChangeTool` | Write-back | None. `files` (JSON string `[{path, content, base}]`) → base-blob check → write → build check → commit + push `git-agent/apply/<branch>/<run>` → JSON `{branch, commit, build, buildOutput?, files[]}` or `{error[, conflicts[]]}` |
+
+**Spock's repo tools** (2026-11-10). Spock reaches them through the router's `/mcp`. They are named
+after git plumbing so the router's keyword matching (`keyword-match=all`) never picks them for a
+chat prompt. Reads use the bare cache directly (`GitWorkspace.listFiles` / `readFile`: `git
+ls-tree`, `git cat-file`), no working clone, and reuse a fetch younger than 15 s so a file picker
+doesn't fetch per file; write tools still fetch every time. Reads aren't recorded on the status
+page; `git_apply_files` is (ref and paths only, never content). `git_apply_files` writes exactly
+what the user reviewed (no model, no repair): a file whose blob on the branch isn't its `base`
+(or that exists when no `base` was given) is a conflict and nothing is pushed; a failed build is
+still committed, tagged `[does-not-compile]`.
 
 Commit-message tags on write-back commits: `[git-agent]` always; `[max-retries]` when
 `generate_with_plan` ran out of attempts without an ACCEPT; `[does-not-compile]` when the build
@@ -186,8 +206,10 @@ All properties in `src/main/resources/application.properties`.
 | `git-agent.deep-review-max-files` | `25` | Files reviewed per `deep_code_review` call; the rest are listed |
 | `git-agent.report-max-diff-lines` | `300` | Diff / generated-code lines per report section; full change is on the branch |
 | `git-agent.verify.enabled` | `true` | Build check before write-back commits |
-| `git-agent.verify.command` | `./gradlew compileJava compileTestJava --console=plain -q` | Run via `sh -c` in the clone root; skipped if it starts with `./` and that file is absent |
+| `git-agent.verify.command` | `./gradlew compileJava compileTestJava -PskipFrontend --console=plain -q` | Run via `sh -c` in the clone root; skipped if it starts with `./` and that file is absent |
 | `git-agent.verify.timeout` | `PT15M` | Build is killed and counted as failed after this |
+| `git-agent.prune.enabled` / `.cron` | `true` / `0 30 3 * * *` | `ProposalBranchPruner`: daily, deletes every repo's `git-agent/<tool>/<source>/<run>` branches already merged into `<source>` (`git merge-base --is-ancestor`; squash merges aren't detected). Unmerged branches are never deleted. Scheduling enabled in `GitAgentApplication` |
+| `git-agent.verify.included-branch` | `master` | Branch of a sibling build a repo includes (`includeBuild '../build-logic'`). Before the check, `BuildVerifier` links `work/<repo>/<tool>/<name>` to a shared clone `{workspace}/included/<name>` (`GitWorkspace.includedBuild`: from the server, reset at most every 60 s). Without it every app repo's check failed with "Included build … does not exist" (found 2026-11-11) |
 
 The build check runs in the per-run clone with the service's own JDK and `~/.gradle`. A clone is
 a standalone build (not the composite), so for the cluster repos the `com.lantz:*` libraries must be

@@ -8,9 +8,13 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,9 +50,44 @@ public class GitWorkspace {
 
   private final File reposDir;
   private final File workDir;
+  private final File includedDir;
+  private final Map<String, Long> includedRefreshNanos = new ConcurrentHashMap<>();
+  private final Map<String, String> includedBranches = new ConcurrentHashMap<>();
+
+  /** An included build's shared clone is reset to its branch at most this often. */
+  static final long INCLUDED_FRESH_NANOS = TimeUnit.SECONDS.toNanos(60);
+
   private final GitAgentProperties props;
   private final GitRunner git;
   private final Map<String, Object> repoLocks = new ConcurrentHashMap<>();
+  private final Map<String, Long> lastFetchNanos = new ConcurrentHashMap<>();
+  private LongSupplier nanoClock = System::nanoTime;
+
+  /** Reads reuse a fetch this recent instead of fetching again (the picker reads many files). */
+  static final long READ_FRESH_NANOS = TimeUnit.SECONDS.toNanos(15);
+
+  /** Largest file {@link #readFile} returns. */
+  static final long MAX_READ_BYTES = 1_000_000;
+
+  /** Most paths {@link #listFiles} returns. */
+  static final int MAX_LIST = 5_000;
+
+  /**
+   * A file read from a branch.
+   *
+   * @param path the file's path in the repo
+   * @param blob the blob id ({@code git hash-object}), the base an apply checks against
+   * @param content the file's text
+   */
+  public record FileAt(String path, String blob, String content) {}
+
+  /**
+   * Paths under a directory of a branch.
+   *
+   * @param paths the file paths, sorted (at most {@link #MAX_LIST})
+   * @param truncated whether more paths exist than were returned
+   */
+  public record Listing(List<String> paths, boolean truncated) {}
 
   /**
    * Creates the workspace manager, creating the {@code repos/} and {@code work/} subdirectories
@@ -66,8 +105,10 @@ public class GitWorkspace {
     }
     this.reposDir = new File(props.getWorkspace(), "repos");
     this.workDir = new File(props.getWorkspace(), "work");
+    this.includedDir = new File(props.getWorkspace(), "included");
     ensureWritableDir(reposDir);
     ensureWritableDir(workDir);
+    ensureWritableDir(includedDir);
   }
 
   /**
@@ -156,6 +197,223 @@ public class GitWorkspace {
     deleteTree(treeDir.toPath());
   }
 
+  /**
+   * Lists the files of a branch (from the bare cache, no working clone), optionally under a
+   * directory. Fetches first unless the cache was fetched in the last {@link #READ_FRESH_NANOS}.
+   *
+   * @param ref repo, branch and an optional directory path
+   * @return the paths, sorted, at most {@link #MAX_LIST}
+   * @throws IllegalArgumentException if the repo or branch is unknown, or the path is unsafe
+   */
+  public Listing listFiles(GitRef ref) {
+    String dir = safeRepoPath(ref.path());
+    File bareDir = freshCacheForRead(ref);
+    String out =
+        dir.isEmpty()
+            ? git.run(bareDir, "ls-tree", "-r", "--name-only", "refs/heads/" + ref.branch())
+            : git.run(
+                bareDir, "ls-tree", "-r", "--name-only", "refs/heads/" + ref.branch(), "--", dir);
+    List<String> all = out.lines().filter(l -> !l.isBlank()).sorted().toList();
+    return new Listing(
+        all.size() > MAX_LIST ? all.subList(0, MAX_LIST) : all, all.size() > MAX_LIST);
+  }
+
+  /**
+   * Reads one file of a branch (from the bare cache, no working clone). Fetches first unless the
+   * cache was fetched in the last {@link #READ_FRESH_NANOS}.
+   *
+   * @param ref repo, branch and file path
+   * @return the file's path, blob id and text
+   * @throws IllegalArgumentException if the repo, branch or file is unknown, the path is unsafe, or
+   *     the file is too large or binary
+   */
+  public FileAt readFile(GitRef ref) {
+    String path = safeRepoPath(ref.path());
+    if (path.isEmpty()) throw new IllegalArgumentException("A file path is required");
+    File bareDir = freshCacheForRead(ref);
+    String spec = "refs/heads/" + ref.branch() + ":" + path;
+    if (!git.test(bareDir, "cat-file", "-e", spec)) {
+      throw new IllegalArgumentException(
+          "No file " + path + " on " + ref.repo() + ":" + ref.branch());
+    }
+    if (!"blob".equals(git.run(bareDir, "cat-file", "-t", spec).strip())) {
+      throw new IllegalArgumentException(path + " is a directory, not a file");
+    }
+    long size = Long.parseLong(git.run(bareDir, "cat-file", "-s", spec).strip());
+    if (size > MAX_READ_BYTES) {
+      throw new IllegalArgumentException(
+          path + " is too large to read (" + size + " bytes; the limit is " + MAX_READ_BYTES + ")");
+    }
+    String content = git.run(bareDir, "cat-file", "blob", spec);
+    if (content.indexOf('\0') >= 0) {
+      throw new IllegalArgumentException(path + " is a binary file");
+    }
+    String blob = git.run(bareDir, "rev-parse", spec).strip();
+    return new FileAt(path, blob, content);
+  }
+
+  /**
+   * The configured repo names, sorted.
+   *
+   * @return the keys of {@code git-agent.repos}
+   */
+  public List<String> repoNames() {
+    return props.getRepos().keySet().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+  }
+
+  /**
+   * A working clone of a repo that other repos include as a Gradle build ({@code includeBuild
+   * '../build-logic'}), shared by every build check under {@code included/<name>} and reset to
+   * {@code branch} on the server at most every {@link #INCLUDED_FRESH_NANOS}.
+   *
+   * @param name the registered repo name
+   * @param branch the branch to check out
+   * @return the clone's root
+   * @throws IllegalArgumentException if the repo or branch is unknown
+   */
+  public File includedBuild(String name, String branch) {
+    String url = remoteUrl(name);
+    File dir = GitRef.resolveInside(includedDir, name);
+    synchronized (lockFor(name)) {
+      Long last = includedRefreshNanos.get(name);
+      long now = nanoClock.getAsLong();
+      if (last != null
+          && now - last <= INCLUDED_FRESH_NANOS
+          && branch.equals(includedBranches.get(name))
+          && dir.isDirectory()) {
+        return dir;
+      }
+      File bareDir = refreshCache(name, url);
+      if (!git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)) {
+        throw new IllegalArgumentException("Unknown branch '" + branch + "' in repo " + name);
+      }
+      if (dir.isDirectory()) {
+        git.run(dir, "fetch", "--quiet", "origin");
+        // --force: tracked files are always the server's; untracked build output is kept.
+        git.run(dir, "checkout", "--quiet", "--force", "-B", branch, "origin/" + branch);
+      } else {
+        log.info("GitWorkspace: cloning included build {} → {}", name, dir);
+        git.run(
+            includedDir,
+            "clone",
+            "--local",
+            "--quiet",
+            "--branch=" + branch,
+            bareDir.getAbsolutePath(),
+            dir.getAbsolutePath());
+      }
+      includedRefreshNanos.put(name, nanoClock.getAsLong());
+      includedBranches.put(name, branch);
+      return dir;
+    }
+  }
+
+  /** Every branch git-agent pushes starts with this; only these can be deleted. */
+  public static final String PROPOSAL_PREFIX = "git-agent/";
+
+  /**
+   * Deletes a proposal branch ({@code git-agent/…}) from the git server and the cache.
+   *
+   * @param repoName the registered repo
+   * @param branch the branch, which must start with {@link #PROPOSAL_PREFIX}
+   * @return {@code true} if it existed and was deleted, {@code false} if it was already gone
+   * @throws IllegalArgumentException for an unknown repo, an invalid name, or a branch that isn't a
+   *     proposal branch
+   */
+  public boolean deleteProposalBranch(String repoName, String branch) {
+    GitRef.parse(repoName + ":" + branch); // validates both names
+    if (!branch.startsWith(PROPOSAL_PREFIX) || branch.length() == PROPOSAL_PREFIX.length()) {
+      throw new IllegalArgumentException(
+          "Only git-agent's own branches (" + PROPOSAL_PREFIX + "…) can be deleted: " + branch);
+    }
+    String url = remoteUrl(repoName);
+    synchronized (lockFor(repoName)) {
+      File bareDir = refreshCache(repoName, url);
+      if (!git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)) {
+        return false;
+      }
+      log.info("GitWorkspace: deleting {} from {}", branch, repoName);
+      git.run(bareDir, "push", "--quiet", "origin", "--delete", "refs/heads/" + branch);
+      git.run(bareDir, "update-ref", "-d", "refs/heads/" + branch);
+      return true;
+    }
+  }
+
+  /**
+   * The proposal branches of a repo already merged into the branch they were made from. The source
+   * branch is read from the name, {@code git-agent/<tool>/<source>/<run>}; a branch whose source no
+   * longer exists, or whose name has another shape, is left out.
+   *
+   * @param repoName the registered repo
+   * @return the merged proposal branches, sorted
+   * @throws IllegalArgumentException for an unknown repo
+   */
+  public List<String> mergedProposalBranches(String repoName) {
+    String url = remoteUrl(repoName);
+    synchronized (lockFor(repoName)) {
+      File bareDir = refreshCache(repoName, url);
+      String refs =
+          git.run(
+              bareDir,
+              "for-each-ref",
+              "--format=%(refname:short)",
+              "refs/heads/" + PROPOSAL_PREFIX);
+      return refs.lines()
+          .map(String::strip)
+          .filter(b -> !b.isEmpty())
+          .filter(b -> isMerged(bareDir, b))
+          .sorted()
+          .toList();
+    }
+  }
+
+  private boolean isMerged(File bareDir, String branch) {
+    String source = sourceOf(branch);
+    return source != null
+        && git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + source)
+        && git.test(
+            bareDir, "merge-base", "--is-ancestor", "refs/heads/" + branch, "refs/heads/" + source);
+  }
+
+  /** {@code git-agent/<tool>/<source>/<run>} → {@code <source>} (which may contain slashes). */
+  static String sourceOf(String branch) {
+    String[] parts = branch.split("/");
+    if (parts.length < 4 || !PROPOSAL_PREFIX.equals(parts[0] + "/")) return null;
+    return String.join("/", Arrays.copyOfRange(parts, 2, parts.length - 1));
+  }
+
+  /** Replaces the clock {@link #listFiles}/{@link #readFile} use to judge freshness (tests). */
+  void useNanoClock(LongSupplier clock) {
+    this.nanoClock = clock;
+  }
+
+  /** The repo's bare cache, fetched unless fresh enough for a read; the branch must exist. */
+  private File freshCacheForRead(GitRef ref) {
+    String url = remoteUrl(ref.repo());
+    synchronized (lockFor(ref.repo())) {
+      Long last = lastFetchNanos.get(ref.repo());
+      long now = nanoClock.getAsLong();
+      File bareDir = new File(reposDir, ref.repo() + ".git");
+      if (last == null || now - last > READ_FRESH_NANOS || !bareDir.exists()) {
+        bareDir = refreshCache(ref.repo(), url);
+      }
+      if (!git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + ref.branch())) {
+        throw new IllegalArgumentException(
+            "Unknown branch '" + ref.branch() + "' in repo " + ref.repo());
+      }
+      return bareDir;
+    }
+  }
+
+  /** A repo-relative path for git: no absolute path, no {@code ..} segment, no leading dash. */
+  private static String safeRepoPath(String path) {
+    String p = path == null ? "" : path.replaceAll("/+$", "");
+    if (p.startsWith("/") || p.startsWith("-") || ("/" + p + "/").contains("/../")) {
+      throw new IllegalArgumentException("Invalid path: " + path);
+    }
+    return p;
+  }
+
   private String remoteUrl(String repoName) {
     String url = props.getRepos().get(repoName);
     if (url == null) {
@@ -182,6 +440,7 @@ public class GitWorkspace {
     git.run(bareDir, "config", "remote.origin.fetch", FETCH_REFSPEC);
     log.debug("GitWorkspace: fetching {}", repoName);
     git.run(bareDir, "fetch", "--prune", "--quiet", "origin");
+    lastFetchNanos.put(repoName, nanoClock.getAsLong());
     return bareDir;
   }
 

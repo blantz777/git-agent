@@ -1,14 +1,23 @@
 package com.lantz.gitagent.tools;
 
 import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitWorkspace;
 import com.lantz.gitagent.util.LlmText;
 import com.lantz.gitagent.util.ProcessRunner;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,14 +37,32 @@ public class BuildVerifier {
   static final int OUTPUT_TAIL_LINES = 80;
 
   private final GitAgentProperties props;
+  private final GitWorkspace workspace;
+
+  /** {@code includeBuild '../name'} / {@code includeBuild("../name")} in a settings file. */
+  private static final Pattern INCLUDE_SIBLING =
+      Pattern.compile("includeBuild\\s*\\(?\\s*['\"]\\.\\./([A-Za-z0-9._-]+)['\"]");
+
+  /**
+   * Creates the verifier without included-build support (tests).
+   *
+   * @param props git-agent configuration providing the verify settings
+   */
+  public BuildVerifier(GitAgentProperties props) {
+    this(props, null);
+  }
 
   /**
    * Creates the verifier.
    *
-   * @param props git-agent configuration providing {@code git-agent.verify.*}
+   * @param props git-agent configuration providing the verify settings
+   * @param workspace provides the shared clones of included builds (e.g. {@code build-logic}); may
+   *     be {@code null}, in which case none are provided
    */
-  public BuildVerifier(GitAgentProperties props) {
+  @Autowired
+  public BuildVerifier(GitAgentProperties props, GitWorkspace workspace) {
     this.props = props;
+    this.workspace = workspace;
   }
 
   /** Verification outcome. */
@@ -97,6 +124,7 @@ public class BuildVerifier {
         return new Result(Status.SKIPPED, exe + " not found in repo");
       }
     }
+    linkIncludedBuilds(treeDir);
     log.info("BuildVerifier: running '{}' in {}", command, treeDir);
     try {
       ProcessRunner.Result r =
@@ -113,6 +141,48 @@ public class BuildVerifier {
       Thread.currentThread().interrupt();
       return new Result(Status.FAILED, "Build interrupted");
     }
+  }
+
+  /**
+   * Makes the sibling builds a working clone's settings file includes ({@code includeBuild
+   * '../build-logic'}) exist next to it: a symlink to the shared clone of that repo. A clone lives
+   * alone under {@code work/}, so without this Gradle fails before compiling anything. Names that
+   * aren't registered repos, or that can't be provided, are left for the build to report.
+   */
+  void linkIncludedBuilds(File treeDir) {
+    if (workspace == null) return;
+    for (String name : includedSiblings(treeDir)) {
+      if (!workspace.repoNames().contains(name)) continue;
+      Path link = treeDir.getAbsoluteFile().getParentFile().toPath().resolve(name);
+      try {
+        File target = workspace.includedBuild(name, props.getVerify().getIncludedBranch());
+        if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
+          Files.createSymbolicLink(link, target.toPath());
+        }
+      } catch (FileAlreadyExistsException e) {
+        // Another run linked it first: same target.
+      } catch (IOException | RuntimeException e) {
+        log.warn("BuildVerifier: could not provide included build {} — {}", name, e.getMessage());
+      }
+    }
+  }
+
+  /** The {@code ../name} builds a clone's settings.gradle(.kts) includes. */
+  static List<String> includedSiblings(File treeDir) {
+    List<String> names = new ArrayList<>();
+    for (String file : List.of("settings.gradle", "settings.gradle.kts")) {
+      Path settings = treeDir.toPath().resolve(file);
+      if (!Files.isRegularFile(settings)) continue;
+      try {
+        Matcher m = INCLUDE_SIBLING.matcher(Files.readString(settings));
+        while (m.find()) {
+          if (!names.contains(m.group(1))) names.add(m.group(1));
+        }
+      } catch (IOException e) {
+        log.warn("BuildVerifier: could not read {} — {}", settings, e.getMessage());
+      }
+    }
+    return names;
   }
 
   /**

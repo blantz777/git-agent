@@ -117,7 +117,7 @@ read from the shared cluster file (`~/ai-env/cluster/cluster.properties`, canoni
 | `git-agent.deep-review-max-files` | `25` | Files reviewed per `deep_code_review` call; the rest are listed |
 | `git-agent.report-max-diff-lines` | `300` | Lines of diff / generated code per report section |
 | `git-agent.verify.enabled` | `true` | Compile generated code before committing |
-| `git-agent.verify.command` | `./gradlew compileJava compileTestJava --console=plain -q` | Build check command (skipped if the repo has no `./gradlew`) |
+| `git-agent.verify.command` | `./gradlew compileJava compileTestJava -PskipFrontend --console=plain -q` | Build check command (skipped if the repo has no `./gradlew`) |
 | `git-agent.new-repo-url-template` | `ssh://brian@synology.blantz.net:29418/{name}.git` | Remote shown in `create_app` push instructions |
 
 ### Repo registration
@@ -129,7 +129,9 @@ git-agent.repos.Ai-router=ssh://brian@synology.blantz.net:29418/Ai-router.git
 git-agent.repos.ingest-watcher=ssh://brian@synology.blantz.net:29418/ingest-watcher.git
 ```
 
-The key (`Ai-router`, `ingest-watcher`) is the short name used in tool refs.
+The key (`Ai-router`, `ingest-watcher`) is the short name used in tool refs. Since 2026-11-10 all
+fifteen `~/git/ai` repos are registered, so each can be a Spock project; `git_ls_tree` with no ref
+lists them.
 
 ### Ollama models
 

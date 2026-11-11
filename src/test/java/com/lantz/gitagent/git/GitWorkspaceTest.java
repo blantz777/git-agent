@@ -285,4 +285,140 @@ class GitWorkspaceTest {
         .hasMessageContaining("set-url boom");
     assertThat(new File(fx.workRoot(), "x/1")).doesNotExist();
   }
+
+  // ── reads (git_ls_tree / git_cat_file) ──────────────────────────────────────
+
+  @Test
+  void repoNames_sortedIgnoringCase() {
+    GitFixture fx = GitFixture.create(tmp);
+    fx.props.getRepos().put("Zeta", "x");
+    fx.props.getRepos().put("alpha", "y");
+    assertThat(fx.workspace.repoNames()).containsExactly("alpha", "demo", "Zeta");
+  }
+
+  @Test
+  void listFiles_wholeBranchAndDirectory() {
+    GitFixture fx = GitFixture.create(tmp);
+    GitWorkspace.Listing all = fx.workspace.listFiles(GitRef.parse("demo:main"));
+    assertThat(all.paths()).contains(GitFixture.FOO_PATH, GitFixture.BAR_PATH);
+    assertThat(all.truncated()).isFalse();
+    GitWorkspace.Listing tests = fx.workspace.listFiles(GitRef.parse("demo:main:src/test/"));
+    assertThat(tests.paths()).containsExactly(GitFixture.BAR_TEST_PATH);
+  }
+
+  @Test
+  void readFile_returnsContentAndBlob() {
+    GitFixture fx = GitFixture.create(tmp);
+    GitWorkspace.FileAt file =
+        fx.workspace.readFile(GitRef.parse("demo:main:" + GitFixture.FOO_PATH));
+    assertThat(file.content()).isEqualTo(GitFixture.FOO);
+    assertThat(file.path()).isEqualTo(GitFixture.FOO_PATH);
+    assertThat(file.blob())
+        .isEqualTo(fx.serverGit("rev-parse", "main:" + GitFixture.FOO_PATH).strip());
+  }
+
+  @Test
+  void readFile_rejectsMissingDirectoryUnsafeLargeAndBinary() throws Exception {
+    GitFixture fx = GitFixture.create(tmp);
+    fx.pushCommit("main", "bin.dat", "a\u0000b", "binary");
+    fx.pushCommit("main", "big.txt", "x".repeat((int) GitWorkspace.MAX_READ_BYTES + 1), "big");
+    GitWorkspace ws = fx.workspace;
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main:nope.txt")))
+        .hasMessageContaining("No file nope.txt");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main:src")))
+        .hasMessageContaining("is a directory");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main")))
+        .hasMessageContaining("A file path is required");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main:src/../../etc/passwd")))
+        .hasMessageContaining("Invalid path");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main:-x")))
+        .hasMessageContaining("Invalid path");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main:/abs")))
+        .hasMessageContaining("Invalid path");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main:big.txt")))
+        .hasMessageContaining("too large");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:main:bin.dat")))
+        .hasMessageContaining("binary");
+    assertThatThrownBy(() -> ws.readFile(GitRef.parse("demo:nobranch:a.txt")))
+        .hasMessageContaining("Unknown branch 'nobranch'");
+    assertThatThrownBy(() -> ws.listFiles(GitRef.parse("other:main")))
+        .hasMessageContaining("Unknown repo");
+  }
+
+  @Test
+  void reads_reuseARecentFetch_thenFetchAgainWhenStale() {
+    GitFixture fx = GitFixture.create(tmp);
+    long[] now = {0};
+    fx.workspace.useNanoClock(() -> now[0]);
+    fx.workspace.listFiles(GitRef.parse("demo:main"));
+
+    fx.pushCommit("main", "LATER.txt", "later\n", "later");
+    now[0] = GitWorkspace.READ_FRESH_NANOS - 1;
+    assertThat(fx.workspace.listFiles(GitRef.parse("demo:main")).paths())
+        .doesNotContain("LATER.txt");
+
+    now[0] = GitWorkspace.READ_FRESH_NANOS * 2 + 1;
+    assertThat(fx.workspace.listFiles(GitRef.parse("demo:main")).paths()).contains("LATER.txt");
+  }
+
+  @Test
+  void listFiles_truncatesLongListings() {
+    GitFixture fx = GitFixture.create(tmp);
+    File clone = fx.newClone();
+    for (int i = 0; i <= GitWorkspace.MAX_LIST; i++) {
+      GitFixture.write(clone, "many/f" + i + ".txt", "x");
+    }
+    fx.git.run(clone, "add", "-A");
+    fx.git.run(clone, "commit", "--quiet", "-m", "many");
+    fx.git.run(clone, "push", "--quiet", "origin", "main");
+    GitWorkspace.Listing listing = fx.workspace.listFiles(GitRef.parse("demo:main:many"));
+    assertThat(listing.paths()).hasSize(GitWorkspace.MAX_LIST);
+    assertThat(listing.truncated()).isTrue();
+  }
+
+  // ── proposal branch cleanup ──────────────────────────────────────────────────
+
+  /** Merges {@code branch} into main on the server (fast-forward). */
+  private static void mergeIntoMain(GitFixture fx, String branch) {
+    File clone = fx.newClone();
+    fx.git.run(clone, "checkout", "--quiet", "main");
+    fx.git.run(clone, "merge", "--quiet", "--ff-only", "origin/" + branch);
+    fx.git.run(clone, "push", "--quiet", "origin", "main");
+  }
+
+  @Test
+  void sourceOf_readsTheBranchName() {
+    assertThat(GitWorkspace.sourceOf("git-agent/apply/main/20261111-1")).isEqualTo("main");
+    assertThat(GitWorkspace.sourceOf("git-agent/fix-issue/feature/x/r1")).isEqualTo("feature/x");
+    assertThat(GitWorkspace.sourceOf("git-agent/odd")).isNull();
+    assertThat(GitWorkspace.sourceOf("other/apply/main/r1")).isNull();
+  }
+
+  @Test
+  void mergedProposalBranches_onlyMergedOnesWithAnExistingSource() {
+    GitFixture fx = GitFixture.create(tmp);
+    fx.pushCommit("git-agent/apply/main/r1", "a.txt", "a\n", "merged one");
+    mergeIntoMain(fx, "git-agent/apply/main/r1");
+    fx.pushCommit("git-agent/apply/main/r2", "b.txt", "b\n", "unmerged");
+    fx.pushCommit("git-agent/odd", "c.txt", "c\n", "odd shape");
+    fx.pushCommit("git-agent/apply/gone/r3", "d.txt", "d\n", "source missing");
+    fx.pushCommit("feature/mine", "e.txt", "e\n", "not git-agent's");
+    assertThat(fx.workspace.mergedProposalBranches("demo"))
+        .containsExactly("git-agent/apply/main/r1");
+  }
+
+  @Test
+  void deleteProposalBranch_deletesOnlyGitAgentBranches() {
+    GitFixture fx = GitFixture.create(tmp);
+    fx.pushCommit("git-agent/apply/main/r1", "a.txt", "a\n", "proposal");
+    assertThat(fx.workspace.deleteProposalBranch("demo", "git-agent/apply/main/r1")).isTrue();
+    assertThat(fx.serverBranches()).doesNotContain("git-agent/apply/main/r1");
+    assertThat(fx.workspace.deleteProposalBranch("demo", "git-agent/apply/main/r1")).isFalse();
+    assertThatThrownBy(() -> fx.workspace.deleteProposalBranch("demo", "main"))
+        .hasMessageContaining("Only git-agent's own branches");
+    assertThatThrownBy(() -> fx.workspace.deleteProposalBranch("demo", "git-agent/"))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> fx.workspace.deleteProposalBranch("nope", "git-agent/x/main/r"))
+        .hasMessageContaining("Unknown repo");
+  }
 }

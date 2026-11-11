@@ -3,6 +3,7 @@ package com.lantz.gitagent;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.ComponentScan;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Spring Boot entry point for the git-agent service.
@@ -12,6 +13,7 @@ import org.springframework.context.annotation.ComponentScan;
  * library's {@code McpController} and related beans).
  */
 @SpringBootApplication
+@EnableScheduling
 @ComponentScan({"com.lantz.gitagent", "com.lantz.mcp"})
 @SuppressWarnings("PMD.UseUtilityClass")
 public class GitAgentApplication {

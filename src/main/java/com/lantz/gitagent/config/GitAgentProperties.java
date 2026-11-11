@@ -224,8 +224,10 @@ public class GitAgentProperties {
     public Verify() {}
 
     private boolean enabled = true;
-    private String command = "./gradlew compileJava compileTestJava --console=plain -q";
+    private String command =
+        "./gradlew compileJava compileTestJava -PskipFrontend --console=plain -q";
     private Duration timeout = Duration.ofMinutes(15);
+    private String includedBranch = "master";
 
     /**
      * Returns whether build verification runs at all.
@@ -280,6 +282,24 @@ public class GitAgentProperties {
      */
     public void setTimeout(Duration timeout) {
       this.timeout = timeout;
+    }
+
+    /**
+     * Returns the branch checked out for an included build (e.g. {@code ../build-logic}).
+     *
+     * @return the branch name
+     */
+    public String getIncludedBranch() {
+      return includedBranch;
+    }
+
+    /**
+     * Sets the branch checked out for an included build.
+     *
+     * @param includedBranch the branch name
+     */
+    public void setIncludedBranch(String includedBranch) {
+      this.includedBranch = includedBranch;
     }
   }
 }

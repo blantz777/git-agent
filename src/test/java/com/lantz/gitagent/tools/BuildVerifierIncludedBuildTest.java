@@ -1,0 +1,102 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.lantz.gitagent.GitFixture;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Included builds ({@code includeBuild '../build-logic'}) provided next to a working clone. */
+class BuildVerifierIncludedBuildTest {
+
+  @TempDir Path tmp;
+  GitFixture fx;
+  File logicServer;
+
+  @BeforeEach
+  void setUp() {
+    fx = GitFixture.create(tmp.resolve("fx"));
+    logicServer = tmp.resolve("build-logic.git").toFile();
+    fx.git.run(tmp.toFile(), "init", "--bare", "--quiet", logicServer.getAbsolutePath());
+    fx.git.run(logicServer, "symbolic-ref", "HEAD", "refs/heads/main");
+    pushLogic("plugin v1\n");
+    fx.props.getRepos().put("build-logic", logicServer.getAbsolutePath());
+    fx.props.getVerify().setIncludedBranch("main");
+  }
+
+  private int pushes;
+
+  private void pushLogic(String content) {
+    File clone = tmp.resolve("logic-clone-" + pushes++).toFile();
+    fx.git.run(
+        tmp.toFile(), "clone", "--quiet", logicServer.getAbsolutePath(), clone.getAbsolutePath());
+    if (!fx.git.test(clone, "rev-parse", "--verify", "--quiet", "HEAD")) {
+      fx.git.run(clone, "checkout", "--quiet", "-b", "main");
+    }
+    GitFixture.write(clone, "PLUGIN.txt", content);
+    fx.git.run(clone, "add", ".");
+    fx.git.run(clone, "commit", "--quiet", "-m", content.strip());
+    fx.git.run(clone, "push", "--quiet", "origin", "main");
+  }
+
+  private File treeWithSettings(String label, String file, String settings) throws Exception {
+    File tree = fx.workspace.checkout("demo", "main", label);
+    Files.writeString(tree.toPath().resolve(file), settings);
+    return tree;
+  }
+
+  @Test
+  void includedSiblings_parsesGroovyAndKotlinForms() throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("s"));
+    Files.writeString(
+        dir.resolve("settings.gradle"),
+        "includeBuild '../build-logic'\nincludeBuild \"../other\"\nincludeBuild 'nested/x'\n");
+    Files.writeString(
+        dir.resolve("settings.gradle.kts"),
+        "includeBuild(\"../build-logic\")\nincludeBuild( '../kts' )\n");
+    assertThat(BuildVerifier.includedSiblings(dir.toFile()))
+        .containsExactly("build-logic", "other", "kts");
+    assertThat(BuildVerifier.includedSiblings(tmp.resolve("none").toFile())).isEmpty();
+  }
+
+  @Test
+  void verify_linksTheSharedCloneNextToTheTree_soTheBuildSeesIt() throws Exception {
+    File tree = treeWithSettings("t/1", "settings.gradle", "includeBuild '../build-logic'\n");
+    Files.writeString(tree.toPath().resolve("check.sh"), "cat ../build-logic/PLUGIN.txt\n");
+    BuildVerifier verifier = new BuildVerifier(fx.props, fx.workspace);
+    fx.props.getVerify().setCommand("sh check.sh");
+    fx.props.getVerify().setTimeout(Duration.ofSeconds(30));
+
+    BuildVerifier.Result result = verifier.verify(tree);
+
+    assertThat(result.status()).isEqualTo(BuildVerifier.Status.PASSED);
+    assertThat(result.output()).contains("plugin v1");
+    Path link = tree.toPath().getParent().resolve("build-logic");
+    assertThat(Files.isSymbolicLink(link)).isTrue();
+    // A second tree beside it reuses the existing link.
+    File second = treeWithSettings("t/2", "settings.gradle", "includeBuild '../build-logic'\n");
+    verifier.linkIncludedBuilds(second);
+    assertThat(Files.readString(link.resolve("PLUGIN.txt"))).isEqualTo("plugin v1\n");
+  }
+
+  @Test
+  void unregisteredOrUnavailableSiblingsAreLeftForTheBuildToReport() throws Exception {
+    File tree = treeWithSettings("t/3", "settings.gradle.kts", "includeBuild(\"../not-a-repo\")\n");
+    new BuildVerifier(fx.props, fx.workspace).linkIncludedBuilds(tree);
+    assertThat(tree.toPath().getParent().resolve("not-a-repo")).doesNotExist();
+
+    fx.props.getVerify().setIncludedBranch("no-such-branch");
+    File other = treeWithSettings("t/4", "settings.gradle", "includeBuild '../build-logic'\n");
+    new BuildVerifier(fx.props, fx.workspace).linkIncludedBuilds(other);
+    assertThat(other.toPath().getParent().resolve("build-logic")).doesNotExist();
+
+    // Without a workspace nothing is linked.
+    new BuildVerifier(fx.props).linkIncludedBuilds(other);
+    assertThat(other.toPath().getParent().resolve("build-logic")).doesNotExist();
+  }
+}

@@ -5,15 +5,18 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
+import com.lantz.gitagent.tools.ApplyChangeTool;
 import com.lantz.gitagent.tools.CreateAppTool;
 import com.lantz.gitagent.tools.DeepCodeReviewTool;
 import com.lantz.gitagent.tools.DocumentFileTool;
 import com.lantz.gitagent.tools.FixIssueTool;
 import com.lantz.gitagent.tools.GenerateWithPlanTool;
+import com.lantz.gitagent.tools.RepoReadTools;
 import com.lantz.gitagent.tools.ReviewFileTool;
 import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcp.api.ToolParameter;
 import com.lantz.mcpserver.config.McpToolProvider;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import org.springframework.stereotype.Component;
@@ -49,6 +52,9 @@ public class GitAgentMcpTools implements McpToolProvider {
    * @param generateWithPlanTool backs the {@code generate_with_plan} tool
    * @param createAppTool backs the {@code create_app} tool
    * @param tracker records each tool call for the status page
+   * @param repoReadTools backs the read-only {@code git_ls_tree} and {@code git_cat_file} tools
+   *     (not tracked: Spock's file picker calls them often)
+   * @param applyChangeTool backs {@code git_apply_files}
    */
   public GitAgentMcpTools(
       ReviewFileTool reviewFileTool,
@@ -58,7 +64,9 @@ public class GitAgentMcpTools implements McpToolProvider {
       DeepCodeReviewTool deepCodeReviewTool,
       GenerateWithPlanTool generateWithPlanTool,
       CreateAppTool createAppTool,
-      ToolRunTracker tracker) {
+      ToolRunTracker tracker,
+      RepoReadTools repoReadTools,
+      ApplyChangeTool applyChangeTool) {
     this.reviewFileTool = reviewFileTool;
     this.documentFileTool = documentFileTool;
     this.addUnitTestsTool = addUnitTestsTool;
@@ -67,15 +75,20 @@ public class GitAgentMcpTools implements McpToolProvider {
     this.generateWithPlanTool = generateWithPlanTool;
     this.createAppTool = createAppTool;
     this.tracker = tracker;
-    this.tools =
-        List.of(
-            buildReviewFileTool(),
-            buildDocumentFileTool(),
-            buildAddUnitTestsTool(),
-            buildFixIssueTool(),
-            buildDeepCodeReviewTool(),
-            buildGenerateWithPlanTool(),
-            buildCreateAppTool());
+    List<ToolDefinition> all =
+        new ArrayList<>(
+            List.of(
+                buildReviewFileTool(),
+                buildDocumentFileTool(),
+                buildAddUnitTestsTool(),
+                buildFixIssueTool(),
+                buildDeepCodeReviewTool(),
+                buildGenerateWithPlanTool(),
+                buildCreateAppTool()));
+    all.addAll(repoReadTools.definitions());
+    all.add(buildApplyChangeTool(applyChangeTool));
+    all.add(buildDiscardTool(applyChangeTool));
+    this.tools = List.copyOf(all);
   }
 
   @Override
@@ -100,6 +113,61 @@ public class GitAgentMcpTools implements McpToolProvider {
     ArrayNode content = f.arrayNode();
     content.add(f.objectNode().put("type", "text").put("text", result));
     return content;
+  }
+
+  private ToolDefinition buildApplyChangeTool(ApplyChangeTool applyChangeTool) {
+    return ToolDefinition.of(
+        "git_apply_files",
+        "Commits whole-file changes the user already reviewed to a new proposal branch "
+            + "git-agent/apply/<branch>/<run>, after checking each file is unchanged since it was "
+            + "read (its blob id), then runs the build check. No model edits the files. Answers "
+            + "JSON {branch, commit, build, files[]} or {error[, conflicts[]]}. The source branch "
+            + "is never modified.",
+        List.of(
+            new ToolParameter("ref", "repo:branch to start from, e.g. spock:master"),
+            new ToolParameter(
+                "files",
+                "JSON array of {path, content, base}: the whole new content of each file and the"
+                    + " blob id it was based on (omit base for a new file)"),
+            new ToolParameter("message", "Commit message", true)),
+        prompt -> prompt.toLowerCase().contains("git_apply_files"),
+        (args, memoryKey) ->
+            run(
+                "git_apply_files",
+                summaryArgs(args),
+                () ->
+                    applyChangeTool.apply(
+                        args.path("ref").asText(),
+                        args.path("files").asText(),
+                        args.path("message").asText(""))));
+  }
+
+  private ToolDefinition buildDiscardTool(ApplyChangeTool applyChangeTool) {
+    return ToolDefinition.of(
+        "git_push_delete",
+        "Deletes one of git-agent's own proposal branches (git-agent/…) from the git server, e.g. "
+            + "after the user discards an applied change. Answers JSON {branch, deleted} or "
+            + "{error}. Other branches are refused.",
+        List.of(
+            new ToolParameter("ref", "repo:branch, e.g. spock:git-agent/apply/master/20261111-1")),
+        prompt -> prompt.toLowerCase().contains("git_push_delete"),
+        (args, memoryKey) ->
+            run("git_push_delete", args, () -> applyChangeTool.discard(args.path("ref").asText())));
+  }
+
+  /** The arguments shown on the status page: the ref and paths, not the files' content. */
+  private static JsonNode summaryArgs(JsonNode args) {
+    com.fasterxml.jackson.databind.node.ObjectNode out =
+        JsonNodeFactory.instance.objectNode().put("ref", args.path("ref").asText());
+    try {
+      JsonNode files =
+          new com.fasterxml.jackson.databind.ObjectMapper().readTree(args.path("files").asText(""));
+      ArrayNode paths = out.putArray("files");
+      if (files != null && files.isArray()) files.forEach(f -> paths.add(f.path("path").asText()));
+    } catch (java.io.IOException e) {
+      out.put("files", "(not JSON)");
+    }
+    return out;
   }
 
   private ToolDefinition buildAddUnitTestsTool() {

@@ -1,0 +1,70 @@
+package com.lantz.gitagent.git;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.lantz.gitagent.GitFixture;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** {@link GitWorkspace#includedBuild}: the shared clone of an included build. */
+class GitWorkspaceIncludedBuildTest {
+
+  @TempDir Path tmp;
+  GitFixture fx;
+  File logicServer;
+
+  @BeforeEach
+  void setUp() {
+    fx = GitFixture.create(tmp.resolve("fx"));
+    logicServer = tmp.resolve("build-logic.git").toFile();
+    fx.git.run(tmp.toFile(), "init", "--bare", "--quiet", logicServer.getAbsolutePath());
+    fx.git.run(logicServer, "symbolic-ref", "HEAD", "refs/heads/main");
+    pushLogic("plugin v1\n");
+    fx.props.getRepos().put("build-logic", logicServer.getAbsolutePath());
+    fx.props.getVerify().setIncludedBranch("main");
+  }
+
+  private int pushes;
+
+  private void pushLogic(String content) {
+    File clone = tmp.resolve("logic-clone-" + pushes++).toFile();
+    fx.git.run(
+        tmp.toFile(), "clone", "--quiet", logicServer.getAbsolutePath(), clone.getAbsolutePath());
+    if (!fx.git.test(clone, "rev-parse", "--verify", "--quiet", "HEAD")) {
+      fx.git.run(clone, "checkout", "--quiet", "-b", "main");
+    }
+    GitFixture.write(clone, "PLUGIN.txt", content);
+    fx.git.run(clone, "add", ".");
+    fx.git.run(clone, "commit", "--quiet", "-m", content.strip());
+    fx.git.run(clone, "push", "--quiet", "origin", "main");
+  }
+
+  @Test
+  void includedBuild_reusedWhileFresh_resetToTheServerWhenStale() throws Exception {
+    long[] now = {0};
+    fx.workspace.useNanoClock(() -> now[0]);
+    File dir = fx.workspace.includedBuild("build-logic", "main");
+    assertThat(Files.readString(dir.toPath().resolve("PLUGIN.txt"))).isEqualTo("plugin v1\n");
+
+    pushLogic("plugin v2\n");
+    Files.writeString(dir.toPath().resolve("PLUGIN.txt"), "local edit\n");
+    now[0] = 1;
+    assertThat(fx.workspace.includedBuild("build-logic", "main")).isEqualTo(dir);
+    assertThat(Files.readString(dir.toPath().resolve("PLUGIN.txt"))).isEqualTo("local edit\n");
+
+    now[0] = Duration.ofMinutes(2).toNanos();
+    fx.workspace.includedBuild("build-logic", "main");
+    assertThat(Files.readString(dir.toPath().resolve("PLUGIN.txt"))).isEqualTo("plugin v2\n");
+
+    assertThatThrownBy(() -> fx.workspace.includedBuild("build-logic", "nope"))
+        .hasMessageContaining("Unknown branch 'nope'");
+    assertThatThrownBy(() -> fx.workspace.includedBuild("unknown", "main"))
+        .hasMessageContaining("Unknown repo");
+  }
+}
