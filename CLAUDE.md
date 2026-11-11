@@ -1,6 +1,6 @@
 # git-agent — Autonomous AI Coding Agent
 
-Spring Boot 3.5.16 service (port **8082**) that exposes seven AI-powered tools, plus three
+Spring Boot 3.5.16 service (port **8082**) that exposes seven AI-powered tools, plus four
 model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_apply_files`,
 `git_push_delete`), over the MCP
 protocol (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
@@ -33,7 +33,7 @@ A standalone `./gradlew bootJar` in this directory also works, but resolves the 
 Deployed as the launchd system daemon `com.lantz.git-agent` on defiant (plist in `deploy/`, runs
 `run.sh` from this checkout). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and calls
 `./restart.sh` (`cluster-build/ops/restart-service.sh`: `launchctl kickstart` + wait for
-`/actuator/health`). Claude does not run either — deploying and restarting is left to the user.
+`/actuator/health`). Claude runs `deploy.sh` only after the user approves each deploy.
 
 Unlike ai-router, git-agent has no ONNX/gRPC native libraries. `./run.sh` is a plain
 `java -jar` with no extra JVM flags.
@@ -372,11 +372,12 @@ entry is in `Ai-router/src/main/resources/mcp.properties`:
 mcp.http.servers[0].name=git-agent
 mcp.http.servers[0].url=${cluster.git-agent.url}
 mcp.http.servers[0].timeout-seconds=3600
-mcp.http.servers[0].enabled=false
+mcp.http.servers[0].enabled=true
+mcp.http.servers[0].keyword-match=all
 ```
 
-The entry is currently disabled (`enabled=false`) in the router; re-enable it there to expose the
-tools through the router again.
+`keyword-match=all` makes a chat message trigger a tool only when it contains every word of the
+tool's name. How to call and test every tool: [`docs/TESTING.md`](docs/TESTING.md).
 
 `timeout-seconds` matters: the router's default per-call timeout is 90 s, and these tools run for
 many minutes. To use git-agent directly from Claude Code instead, the `~/.claude.json` entry is:

@@ -1,5 +1,8 @@
 # git-agent
 
+
+Every tool, with sample calls and how to check the results: [`docs/TESTING.md`](docs/TESTING.md).
+
 An autonomous AI coding agent that exposes seven AI-powered tools over the MCP protocol. It checks
 out code from configured git repositories, runs it through an LLM pipeline (plan, code, build
 check, review, accept), and either returns a read-only report, commits and pushes a proposal branch for human
