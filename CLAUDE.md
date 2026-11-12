@@ -256,7 +256,7 @@ calls also have markdown fences unwrapped — models add them despite the "no fe
 ## Key dependency notes
 
 - **Spring Boot 3.5.16** — starter-web + starter-actuator. No Spring Data, no JPA.
-- **LangChain4j BOM `1.21.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
+- **LangChain4j BOM `1.23.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `com.lantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
   All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
 - **`com.lantz:mcpserver:2.1.0`** — the MCP server library (built on the official MCP Java SDK);
