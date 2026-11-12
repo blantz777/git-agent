@@ -641,7 +641,7 @@ git-agent/
 │     Spring Boot 3.5.16 (starter-web, starter-actuator)
 │     com.lantz:mcpserver:2.1.0     ← MCP server library on the official MCP SDK (same as the router)
 │     langchain4j-ollama (BOM 1.23.0)
-│     lantz.app-conventions (build-logic): Java 21, Spotless, PMD 7.3.0,
+│     lantz.app-conventions (build-logic): Java 27, Spotless, PMD 7.29.0,
 │       JaCoCo (LINE and BRANCH ≥ 0.95) in ./gradlew check
 │
 ├── src/main/resources/

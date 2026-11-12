@@ -268,7 +268,7 @@ calls also have markdown fences unwrapped — models add them despite the "no fe
   after a restart instead of answering 404.
 - **Logback 1.5.34** — force-pinned via `resolutionStrategy` to prevent transitive downgrades
   that cause `AbstractMethodError` with Spring Boot 3.5.x.
-- **Java 21**, Spotless, PMD and JaCoCo all come from the `lantz.app-conventions` plugin
+- **Java 27**, Spotless, PMD and JaCoCo all come from the `lantz.app-conventions` plugin
   (`~/git/ai/build-logic`).
 - **No Lombok** — manual getters/setters in `GitAgentProperties`; no annotation processors.
 - **No ONNX, no gRPC, no native libs** — no JVM flags required.
@@ -278,7 +278,7 @@ calls also have markdown fences unwrapped — models add them despite the "no fe
 `./gradlew check` runs:
 - **Spotless** (google-java-format) — `compileJava` depends on `spotlessApply`; sources are
   auto-formatted on every build.
-- **PMD 7.3.0** (shared `lantz-pmd-ruleset.xml` from build-logic) — `pmdMain` runs after `test`;
+- **PMD 7.29.0** (shared `lantz-pmd-ruleset.xml` from build-logic) — `pmdMain` runs after `test`;
   `pmdTest` is disabled.
 - **JUnit 5 tests** — unit tests per class; the git layer and tools are tested end-to-end against
   throwaway local repos (a bare "server" repo on disk used as the configured remote URL) with

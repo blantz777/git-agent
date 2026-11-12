@@ -36,8 +36,8 @@ and the build output in the report.
 
 ## Requirements
 
-- Java 21
-- Gradle 9.2.1 (wrapper included)
+- Java 27
+- Gradle 9.9.1 (wrapper included)
 - Ollama on the plan/code node (planner + coder models) and the critic node (can be the same host)
 - SSH access with push rights to the configured git repositories (a dedicated key, or the default
   SSH identity if the dedicated key file is absent)
