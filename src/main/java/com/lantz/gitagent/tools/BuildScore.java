@@ -97,7 +97,31 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
    * @return {@code true} if the round made it worse
    */
   boolean worseThan(BuildScore before) {
+    if (stage == before.stage && before.syntaxOnly() && !syntaxOnly()) {
+      // javac stops at syntax errors: fixing them shows the errors they hid (run 9: one stray
+      // "</thinking>" line, then ten real errors in another test). That's progress, not worse.
+      return false;
+    }
     return stage < before.stage || (stage == before.stage && errors > before.errors);
+  }
+
+  // javac's parse errors, after which it reports nothing else.
+  private static final Pattern SYNTAX_ERROR =
+      Pattern.compile(
+          "error: (class, interface, enum, or record expected|'[^']+' expected|<identifier>"
+              + " expected|illegal start of|reached end of file while parsing|unclosed |not a"
+              + " statement)");
+
+  /**
+   * Whether every error shown is a syntax error (javac reports those alone).
+   *
+   * @return {@code true} if there are errors and all are syntax errors
+   */
+  boolean syntaxOnly() {
+    return (stage == CODE || stage == TESTS)
+        && !firstErrors.isEmpty()
+        && errors <= firstErrors.size()
+        && firstErrors.stream().allMatch(e -> SYNTAX_ERROR.matcher(e).find());
   }
 
   /**

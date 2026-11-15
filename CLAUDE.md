@@ -272,7 +272,12 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   cut there (`singleFile`); and when a Gradle app's tests ran and failed, the failed tests (file,
   test, first message line, first app stack frame) are read from `build/test-results` and added to
   the build output the planner and coder see, and the score counts failed tests
-  (`BuildRepairs.withTestFailures`). A build still failing is committed tagged `[does-not-compile]`, with the
+  (`BuildRepairs.withTestFailures`). Run 9 added: blank lines around a stray tag no longer keep it
+  (a test ended `}`, `</thinking>`, blank); a missing `@testing-library/dom` (the peer of React
+  Testing Library 16, which `--legacy-peer-deps` doesn't install) is added to `package.json` when tsc
+  says `@testing-library/react` doesn't export `screen`/`waitFor` (`BuildRepairs.testingLibraryDom`),
+  and the React notes name it; and a round that clears javac syntax errors isn't undone for the
+  errors they were hiding (`BuildScore.syntaxOnly`). A build still failing is committed tagged `[does-not-compile]`, with the
   output in the report. npm runs with `--ignore-scripts`, since the packages are the model's
   choice; the build itself still runs generated code (Gradle scripts, Vite config), as every
   git-agent build check does.

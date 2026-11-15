@@ -112,6 +112,56 @@ final class BuildRepairs {
     return obj.toPrettyString() + "\n";
   }
 
+  // tsc: "error TS2305: Module '\"@testing-library/react\"' has no exported member 'screen'."
+  private static final Pattern RTL_MISSING_DOM =
+      Pattern.compile(
+          "error TS2305: Module '\"@testing-library/react\"' has no exported member '"
+              + "(screen|waitFor|within|fireEvent|waitForElementToBeRemoved|getByRole|prettyDOM)'");
+
+  /** The {@code @testing-library/dom} version added when it's missing. */
+  static final String TESTING_LIBRARY_DOM_VERSION = "^10.4.0";
+
+  /**
+   * Adds {@code @testing-library/dom} to {@code package.json}'s devDependencies when tsc says
+   * {@code @testing-library/react} doesn't export {@code screen}, {@code waitFor} and the like:
+   * React Testing Library 16 re-exports them from its peer {@code @testing-library/dom}, which npm
+   * doesn't install with {@code --legacy-peer-deps}. In run 9 three test-only rounds juggled the
+   * test's imports and left one error each time.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; {@code package.json} is updated here
+   * @return the changed {@code package.json} and a note, or nothing
+   */
+  static ImportFixer.Fixes testingLibraryDom(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    String pkg = files.get("package.json");
+    if (buildOutput == null || pkg == null || !RTL_MISSING_DOM.matcher(buildOutput).find()) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    try {
+      JsonNode root = JSONC.readTree(pkg);
+      if (root instanceof ObjectNode obj
+          && !obj.path("dependencies").has("@testing-library/dom")
+          && !obj.path("devDependencies").has("@testing-library/dom")) {
+        ObjectNode dev =
+            obj.get("devDependencies") instanceof ObjectNode d
+                ? d
+                : obj.putObject("devDependencies");
+        dev.put("@testing-library/dom", TESTING_LIBRARY_DOM_VERSION);
+        changed.put("package.json", obj.toPrettyString() + "\n");
+        notes.add(
+            "package.json: added @testing-library/dom "
+                + TESTING_LIBRARY_DOM_VERSION
+                + " (the peer of @testing-library/react)");
+      }
+    } catch (JsonProcessingException e) {
+      log.debug("BuildRepairs: package.json isn't JSON: {}", e.getMessage());
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   /** Failed tests listed per build, at most. */
   static final int MAX_FAILURES = 30;
 

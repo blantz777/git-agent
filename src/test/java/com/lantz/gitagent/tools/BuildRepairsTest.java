@@ -126,4 +126,41 @@ class BuildRepairsTest {
     assertThat(lines).hasSize(BuildRepairs.MAX_FAILURES);
     assertThat(lines.get(0)).endsWith("…").doesNotContain("(at");
   }
+
+  private static final String RTL_OUT =
+      "src/__tests__/App.test.tsx(2,18): error TS2305: Module '\"@testing-library/react\"' has no"
+          + " exported member 'screen'.";
+
+  @Test
+  void testingLibraryDom_addedWhenMissing() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("package.json", "{\"name\": \"x\", \"devDependencies\": {\"vite\": \"^5\"}}");
+    ImportFixer.Fixes fixes = BuildRepairs.testingLibraryDom(RTL_OUT, files);
+    assertThat(fixes.changed()).containsOnlyKeys("package.json");
+    assertThat(files.get("package.json"))
+        .contains("\"@testing-library/dom\" : \"" + BuildRepairs.TESTING_LIBRARY_DOM_VERSION + "\"")
+        .contains("vite");
+    assertThat(fixes.notes()).singleElement().asString().contains("@testing-library/dom");
+    // now present: nothing more to do
+    assertThat(BuildRepairs.testingLibraryDom(RTL_OUT, files).changed()).isEmpty();
+  }
+
+  @Test
+  void testingLibraryDom_cases() {
+    Map<String, String> noDev = new LinkedHashMap<>(Map.of("package.json", "{\"name\": \"x\"}"));
+    assertThat(BuildRepairs.testingLibraryDom(RTL_OUT, noDev).changed())
+        .containsKey("package.json");
+    assertThat(noDev.get("package.json")).contains("devDependencies");
+    Map<String, String> inDeps =
+        new LinkedHashMap<>(
+            Map.of("package.json", "{\"dependencies\": {\"@testing-library/dom\": \"^10\"}}"));
+    assertThat(BuildRepairs.testingLibraryDom(RTL_OUT, inDeps).changed()).isEmpty();
+    Map<String, String> bad = new LinkedHashMap<>(Map.of("package.json", "{ nope"));
+    assertThat(BuildRepairs.testingLibraryDom(RTL_OUT, bad).changed()).isEmpty();
+    Map<String, String> array = new LinkedHashMap<>(Map.of("package.json", "[]"));
+    assertThat(BuildRepairs.testingLibraryDom(RTL_OUT, array).changed()).isEmpty();
+    assertThat(BuildRepairs.testingLibraryDom(RTL_OUT, new LinkedHashMap<>()).changed()).isEmpty();
+    assertThat(BuildRepairs.testingLibraryDom("other error", noDev).changed()).isEmpty();
+    assertThat(BuildRepairs.testingLibraryDom(null, noDev).changed()).isEmpty();
+  }
 }

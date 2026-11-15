@@ -83,6 +83,33 @@ class BuildScoreTest {
   }
 
   @Test
+  void syntaxErrorsHideOthers() {
+    BuildScore syntax =
+        new BuildScore(
+            BuildScore.TESTS,
+            1,
+            List.of(
+                "src/test/java/p/ATest.java:188: error: class, interface, enum, or record expected"));
+    BuildScore real =
+        new BuildScore(
+            BuildScore.TESTS,
+            10,
+            List.of("src/test/java/p/BTest.java:9: error: cannot find symbol"));
+    assertThat(syntax.syntaxOnly()).isTrue();
+    assertThat(real.syntaxOnly()).isFalse();
+    assertThat(real.worseThan(syntax)).isFalse();
+    assertThat(syntax.worseThan(real)).isFalse();
+    assertThat(new BuildScore(BuildScore.CODE, 10, real.firstErrors()).worseThan(syntax)).isTrue();
+    assertThat(new BuildScore(BuildScore.TESTS, 4, syntax.firstErrors()).syntaxOnly()).isFalse();
+    assertThat(new BuildScore(BuildScore.LATER, 1, syntax.firstErrors()).syntaxOnly()).isFalse();
+    assertThat(new BuildScore(BuildScore.TESTS, 0, List.of()).syntaxOnly()).isFalse();
+    assertThat(
+            new BuildScore(BuildScore.CODE, 1, List.of("A.java:1: error: ';' expected"))
+                .syntaxOnly())
+        .isTrue();
+  }
+
+  @Test
   void worseThan() {
     BuildScore code3 = new BuildScore(BuildScore.CODE, 3, List.of());
     assertThat(new BuildScore(BuildScore.SETUP, 1, List.of()).worseThan(code3)).isTrue();

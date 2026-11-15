@@ -344,7 +344,9 @@ public class AppGenerator {
               + " Name) and import them by name. Every package you import is in package.json,"
               + " and every local module you import is a file in the plan. Style with plain CSS"
               + " modules unless the description names a UI library. devDependencies hold only what"
-              + " the build and the tests need: no linters or formatters. The Vite dev server runs on"
+              + " the build and the tests need: no linters or formatters; with @testing-library/react"
+              + " 16 also list its peer @testing-library/dom (screen, waitFor and within come from"
+              + " it). The Vite dev server runs on"
               + " port 5173 and proxies /api to the backend at http://localhost:"
               + port
               + ".";
@@ -632,11 +634,16 @@ public class AppGenerator {
     List<String> kept = new ArrayList<>(lines.subList(0, cut));
     if (!MARKUP_EXTENSIONS.contains(extension(path))) {
       // A bare tag line at either end is the model's own markup leaking (</parameter>,
-      // </output>, a lone ">" in the 2026-11-13 run 3), never code in these languages.
-      while (!kept.isEmpty() && STRAY_TAG.matcher(kept.get(kept.size() - 1)).matches()) {
+      // </output>, a lone ">" in the 2026-11-13 run 3), never code in these languages. Blank
+      // lines around it go too: in run 9 a test ended "}", "</thinking>", "" and the blank last
+      // line kept the tag (javac: "class, interface, enum, or record expected").
+      while (!kept.isEmpty()
+          && (kept.get(kept.size() - 1).isBlank()
+              || STRAY_TAG.matcher(kept.get(kept.size() - 1)).matches())) {
         kept.remove(kept.size() - 1);
       }
-      while (!kept.isEmpty() && STRAY_TAG.matcher(kept.get(0)).matches()) {
+      while (!kept.isEmpty()
+          && (kept.get(0).isBlank() || STRAY_TAG.matcher(kept.get(0)).matches())) {
         kept.remove(0);
       }
     }
@@ -1308,6 +1315,9 @@ public class AppGenerator {
     ImportFixer.Fixes refs = BuildRepairs.tsconfigReferences(buildOutput, files);
     changed.putAll(refs.changed());
     notes.addAll(refs.notes());
+    ImportFixer.Fixes peers = BuildRepairs.testingLibraryDom(buildOutput, files);
+    changed.putAll(peers.changed());
+    notes.addAll(peers.notes());
     return new ImportFixer.Fixes(changed, notes);
   }
 

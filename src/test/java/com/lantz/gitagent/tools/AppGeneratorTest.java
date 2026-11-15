@@ -70,6 +70,14 @@ class AppGeneratorTest {
   class SingleFile {
 
     @Test
+    @DisplayName("stray tags are dropped even with blank lines around them")
+    void strayTagsAndBlanks() {
+      assertThat(AppGenerator.singleFile("A.java", "\n<output>\n\nclass A {}\n</thinking>\n\n"))
+          .isEqualTo("class A {}");
+      assertThat(AppGenerator.singleFile("a.html", "<p>x</p>\n</div>\n")).endsWith("</div>");
+    }
+
+    @Test
     @DisplayName("a TypeScript file sent twice is cut at its first import line, after code")
     void scriptSecondCopy() {
       String once =
