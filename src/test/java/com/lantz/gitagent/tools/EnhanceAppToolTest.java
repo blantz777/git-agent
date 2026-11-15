@@ -1,0 +1,268 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.lantz.gitagent.GitFixture;
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitRunner;
+import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+@DisplayName("EnhanceAppTool")
+class EnhanceAppToolTest {
+
+  private static final String CONTRACT = "openapi: 3.0.3\npaths:\n  /api/items: {}\n";
+
+  @TempDir Path tmp;
+  GitAgentProperties props;
+  GitRunner git;
+  final List<String> plannerPrompts = new CopyOnWriteArrayList<>();
+  final List<String> coderPrompts = new CopyOnWriteArrayList<>();
+
+  @BeforeEach
+  void setUp() {
+    props = new GitAgentProperties();
+    props.setWorkspace(tmp.resolve("ws").toString());
+    props.getCreateApp().setBuildEnabled(false);
+    git = new GitRunner(props);
+  }
+
+  private EnhanceAppTool tool(Function<String, String> planner, Function<String, String> coder) {
+    OllamaChatModel plannerModel =
+        GitFixture.model(
+            p -> {
+              plannerPrompts.add(p);
+              return planner.apply(p);
+            });
+    OllamaChatModel coderModel =
+        GitFixture.model(
+            p -> {
+              coderPrompts.add(p);
+              return coder.apply(p);
+            });
+    AppGenerator generator =
+        new AppGenerator(git, props, new BuildVerifier(props), plannerModel, coderModel);
+    return new EnhanceAppTool(git, props, generator, plannerModel);
+  }
+
+  /** A scaffolded repo under new/ with the given files, committed as create_app would. */
+  private File app(String name, Map<String, String> files, String subject) throws Exception {
+    File repo = tmp.resolve("ws/new").resolve(name).toFile();
+    assertThat(repo.mkdirs()).isTrue();
+    for (Map.Entry<String, String> f : files.entrySet()) {
+      Path p = repo.toPath().resolve(f.getKey());
+      Files.createDirectories(p.getParent());
+      Files.writeString(p, f.getValue());
+    }
+    git.run(repo, "init", "--quiet", "-b", "main");
+    git.run(repo, "add", ".");
+    git.run(repo, "commit", "--quiet", "-m", subject);
+    return repo;
+  }
+
+  private static String scaffold(String description) {
+    return "chore: initial scaffold — " + description + " [git-agent]";
+  }
+
+  @Test
+  @DisplayName("one repo: planned writes and deletes, committed on its branch, undo command given")
+  void oneRepo() throws Exception {
+    File repo =
+        app(
+            "shop-api",
+            Map.of(
+                "src/main/java/A.java", "public class A {}\n",
+                "old.txt", "old\n",
+                "src/main/resources/application.properties", "server.port=9100\n"),
+            scaffold("A shop"));
+    String head = git.run(repo, "rev-parse", "--short", "HEAD").strip();
+    EnhanceAppTool t =
+        tool(
+            p ->
+                "1. src/main/java/A.java — add a method\n2. src/main/java/B.java — new\n"
+                    + "3. DELETE old.txt — unused\n4. DELETE missing.txt — gone",
+            p ->
+                p.contains("of: src/main/java/A.java")
+                    ? "public class A { void m() {} }"
+                    : "class B {}");
+
+    String report = t.enhanceApp(" shop-api ", "add method m");
+
+    assertThat(Files.readString(repo.toPath().resolve("src/main/java/A.java")))
+        .isEqualTo("public class A { void m() {} }\n");
+    assertThat(new File(repo, "src/main/java/B.java")).isFile();
+    assertThat(new File(repo, "old.txt")).doesNotExist();
+    assertThat(git.run(repo, "log", "--format=%s", "-1"))
+        .isEqualTo("feat: add method m [git-agent]\n");
+    assertThat(git.run(repo, "status", "--porcelain")).isEmpty();
+    assertThat(plannerPrompts.get(0))
+        .contains("App description: A shop")
+        .contains("Change requested: add method m")
+        .contains("server.port=9100")
+        .contains("--- src/main/java/A.java");
+    assertThat(coderPrompts.get(0))
+        .contains("Current content of src/main/java/A.java")
+        .contains("Write the complete new content of: src/main/java/A.java");
+    assertThat(coderPrompts.get(1))
+        .contains("Write the complete content of the new file: src/main/java/B.java");
+    assertThat(report)
+        .startsWith("# App enhanced: shop-api")
+        .contains("## shop-api (Spring Boot")
+        .contains("**Written:** `src/main/java/A.java` `src/main/java/B.java` `DELETE old.txt`")
+        .contains("**Build check:** skipped")
+        .contains("git reset --hard " + head + "   # undo")
+        .doesNotContain("API contract");
+  }
+
+  @Test
+  @DisplayName("a base name changes every repo of the set; an updated contract goes to each")
+  void setWithContract() throws Exception {
+    File api =
+        app(
+            "shop-api",
+            Map.of("openapi.yaml", CONTRACT, "A.java", "class A {}"),
+            scaffold("A shop"));
+    File web =
+        app("shop-web", Map.of("openapi.yaml", CONTRACT, "a.ts", "export const a = 1;"), "init");
+    String updated = "openapi: 3.0.3\npaths:\n  /api/items: {}\n  /api/search: {}\n";
+    EnhanceAppTool t =
+        tool(
+            p -> {
+              if (p.startsWith("You maintain the OpenAPI contract")) {
+                return updated;
+              }
+              return p.contains("Repo name: shop-api") ? "1. A.java — search" : "1. a.ts — search";
+            },
+            p -> p.contains("of: A.java") ? "class A { void search() {} }" : "export const a = 2;");
+
+    String report = t.enhanceApp("shop", "add search");
+
+    for (File repo : List.of(api, web)) {
+      assertThat(Files.readString(repo.toPath().resolve("openapi.yaml"))).isEqualTo(updated);
+      assertThat(git.run(repo, "status", "--porcelain")).isEmpty();
+    }
+    assertThat(report)
+        .contains("**API contract:** updated in each repo")
+        .contains("## shop-api (Spring Boot")
+        .contains("## shop-web (React");
+    assertThat(report.indexOf("## shop-api")).isLessThan(report.indexOf("## shop-web"));
+    assertThat(coderPrompts).allSatisfy(p -> assertThat(p).contains("/api/search"));
+  }
+
+  @Test
+  @DisplayName("unchanged contract, nothing planned, nothing changed")
+  void nothingToDo() throws Exception {
+    app("shop-api", Map.of("openapi.yaml", CONTRACT, "A.java", "class A {}\n"), scaffold("A shop"));
+    String report =
+        tool(p -> p.startsWith("You maintain") ? "UNCHANGED" : "no list", p -> "")
+            .enhanceApp("shop", "x");
+    assertThat(report)
+        .contains("**API contract:** unchanged")
+        .contains("No changes planned for this repo.");
+
+    String same =
+        tool(
+                p -> p.startsWith("You maintain") ? "UNCHANGED" : "1. A.java — same",
+                p -> "class A {}")
+            .enhanceApp("shop-api", "x");
+    assertThat(same).contains("left every file as it was; nothing committed");
+  }
+
+  @Test
+  @DisplayName("a build that still fails is committed tagged [does-not-compile]")
+  void failedBuild() throws Exception {
+    props.getCreateApp().setBuildEnabled(true);
+    props.getCreateApp().setRepairRounds(0);
+    props.getCreateApp().setWebBuildCommand("echo nope; exit 1");
+    File repo =
+        app(
+            "ui",
+            Map.of("package.json", "{}", "vite.config.ts", "target: 'http://localhost:9200'"),
+            "first");
+    String report =
+        tool(p -> "1. src/a.ts — add", p -> "export const a = 1;").enhanceApp("ui", "add a");
+    assertThat(git.run(repo, "log", "--format=%s", "-1"))
+        .isEqualTo("feat: add a [git-agent] [does-not-compile]\n");
+    assertThat(report).contains("## ui (React").contains("### Build output").contains("nope");
+    assertThat(plannerPrompts.get(0))
+        .contains("App description: the application in repo ui")
+        .contains("http://localhost:9200");
+  }
+
+  @Test
+  @DisplayName("refusals: bad name, no description, unknown app, empty folder, dirty, not git")
+  void refusals() throws Exception {
+    EnhanceAppTool t = tool(p -> "", p -> "");
+    assertThatThrownBy(() -> t.enhanceApp("../x", "d")).hasMessageContaining("Invalid name");
+    assertThatThrownBy(() -> t.enhanceApp(null, "d")).hasMessageContaining("Invalid name");
+    assertThatThrownBy(() -> t.enhanceApp("a", " ")).hasMessage("description is required");
+    assertThatThrownBy(() -> t.enhanceApp("a", null)).hasMessage("description is required");
+    assertThatThrownBy(() -> t.enhanceApp("nope", "d")).hasMessageContaining("(it is empty)");
+
+    File dirty = app("dirty", Map.of("a.txt", "a"), "x");
+    Files.writeString(dirty.toPath().resolve("a.txt"), "changed");
+    assertThatThrownBy(() -> t.enhanceApp("dirty", "d"))
+        .hasMessageContaining("uncommitted changes");
+    assertThatThrownBy(() -> t.enhanceApp("nope", "d")).hasMessageContaining("there are: dirty");
+
+    assertThat(tmp.resolve("ws/new/plain").toFile().mkdirs()).isTrue();
+    assertThatThrownBy(() -> t.enhanceApp("plain", "d"))
+        .hasMessageContaining("is not a git repository");
+  }
+
+  @Test
+  @DisplayName("javaPackage from the application class, else from the repo name")
+  void javaPackage() {
+    assertThat(
+            EnhanceAppTool.javaPackage(
+                "shop-api",
+                Map.of("README.md", "", "src/main/java/org/acme/shop/ShopApplication.java", "")))
+        .isEqualTo("org.acme.shop");
+    assertThat(EnhanceAppTool.javaPackage("shop-api", Map.of("src/main/java/x/A.java", "")))
+        .isEqualTo("com.example.shop");
+  }
+
+  @Test
+  @DisplayName("type from the suffix, else the build files")
+  void type() {
+    File plain = new File("x");
+    assertThat(EnhanceAppTool.type(new File("a-mobile"), Map.of())).isEqualTo(AppType.REACT_NATIVE);
+    assertThat(EnhanceAppTool.type(plain, Map.of("build.gradle", ""))).isEqualTo(AppType.BACKEND);
+    assertThat(EnhanceAppTool.type(plain, Map.of("build.gradle.kts", "")))
+        .isEqualTo(AppType.BACKEND);
+    assertThat(EnhanceAppTool.type(plain, Map.of("package.json", "{\"expo\": \"1\"}")))
+        .isEqualTo(AppType.REACT_NATIVE);
+    assertThat(EnhanceAppTool.type(plain, Map.of("package.json", "{}"))).isEqualTo(AppType.REACT);
+    assertThat(EnhanceAppTool.type(plain, Map.of())).isEqualTo(AppType.REACT);
+  }
+
+  @Test
+  @DisplayName("port from the contract, else the default")
+  void portFromContractOrDefault() throws Exception {
+    app(
+        "p-api",
+        Map.of(
+            "openapi.yaml",
+            "openapi: 3\nservers:\n  - url: http://localhost:9300\npaths:\n  /a: {}\n"),
+        "x");
+    tool(p -> "UNCHANGED", p -> "").enhanceApp("p", "x");
+    assertThat(plannerPrompts.get(1)).contains("server.port=9300");
+
+    plannerPrompts.clear();
+    app("q", Map.of("README.md", "q"), "x");
+    tool(p -> "", p -> "").enhanceApp("q", "x");
+    assertThat(plannerPrompts.get(0)).contains("http://localhost:8180");
+  }
+}

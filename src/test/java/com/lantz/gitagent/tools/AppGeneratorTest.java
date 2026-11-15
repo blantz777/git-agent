@@ -1,0 +1,869 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.lantz.gitagent.GitFixture;
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitRunner;
+import com.lantz.gitagent.tools.AppGenerator.Action;
+import com.lantz.gitagent.tools.AppGenerator.BuildOutcome;
+import com.lantz.gitagent.tools.AppGenerator.Spec;
+import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+@DisplayName("AppGenerator")
+class AppGeneratorTest {
+
+  @TempDir Path tmp;
+  GitAgentProperties props;
+  GitRunner git;
+  final List<String> plannerPrompts = new CopyOnWriteArrayList<>();
+  final List<String> coderPrompts = new CopyOnWriteArrayList<>();
+
+  @BeforeEach
+  void setUp() {
+    props = new GitAgentProperties();
+    props.setWorkspace(tmp.resolve("ws").toString());
+    props.getCreateApp().setExtraPath("");
+    git = new GitRunner(props);
+  }
+
+  private AppGenerator generator(Function<String, String> planner, Function<String, String> coder) {
+    return new AppGenerator(
+        git,
+        props,
+        new BuildVerifier(props),
+        GitFixture.model(
+            p -> {
+              plannerPrompts.add(p);
+              return planner.apply(p);
+            }),
+        GitFixture.model(
+            p -> {
+              coderPrompts.add(p);
+              return coder.apply(p);
+            }));
+  }
+
+  private static Spec spec(AppType type, String contract) {
+    return new Spec("A shop", "shop-api", type, 8180, contract, "com.example.shop");
+  }
+
+  // ── Pure helpers ──────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("singleFile")
+  class SingleFile {
+
+    @Test
+    @DisplayName("plain content is kept")
+    void plain() {
+      assertThat(AppGenerator.singleFile("a.ts", "export const a = 1;\n"))
+          .isEqualTo("export const a = 1;");
+    }
+
+    @Test
+    @DisplayName("a leading FILE line is dropped and a later marker cuts the rest")
+    void markers() {
+      String answer = "=== FILE: a.ts ===\nconst a = 1;\n=== END ===\n=== FILE: b.ts ===\nb\n";
+      assertThat(AppGenerator.singleFile("a.ts", answer)).isEqualTo("const a = 1;");
+      assertThat(AppGenerator.singleFile("a.ts", "x\n  === FILE: b.ts ===\ny")).isEqualTo("x");
+    }
+
+    @Test
+    @DisplayName("a second copy of a Java class is cut at its package line")
+    void secondJavaCopy() {
+      String answer = "package a;\nclass A {}\npackage a;\nclass A { int x; }\n";
+      assertThat(AppGenerator.singleFile("A.java", answer)).isEqualTo("package a;\nclass A {}");
+      assertThat(AppGenerator.singleFile("A.txt", answer)).isEqualTo(answer.strip());
+    }
+
+    @Test
+    @DisplayName("bare tag lines at the ends are dropped, except in markup files")
+    void strayTags() {
+      String answer = "<answer>\npackage a;\nclass A {}\n</parameter>\n  </antThinking>\n";
+      assertThat(AppGenerator.singleFile("A.java", answer)).isEqualTo("package a;\nclass A {}");
+      assertThat(AppGenerator.singleFile("A.java", "</x>\n<y>\n")).isEmpty();
+      String html = "<html>\n<body></body>\n</html>\n";
+      assertThat(AppGenerator.singleFile("index.html", html)).isEqualTo(html.strip());
+      assertThat(AppGenerator.singleFile("App.tsx", ">\nimport x;\n</output>\n</invoke>"))
+          .isEqualTo("import x;");
+      assertThat(AppGenerator.singleFile("README.md", "> quote\n>\n")).isEqualTo("> quote\n>");
+    }
+
+    @Test
+    @DisplayName("empty answer stays empty")
+    void empty() {
+      assertThat(AppGenerator.singleFile("a.ts", "")).isEmpty();
+    }
+  }
+
+  @Nested
+  @DisplayName("outline and filesContext")
+  class Outline {
+
+    @Test
+    @DisplayName("Java: package, mapped or marking annotations, members")
+    void java() {
+      String src =
+          """
+          package com.x;
+          import java.util.List;
+          @RestController
+          @RequestMapping("/api/items")
+          public class ItemController {
+            private final ItemService service;
+            @Override
+            @GetMapping
+            public List<Item> list() {
+              return service.all();
+            }
+            protected void p() {}
+          }
+          record R(int a) {}
+          interface I {}
+          class C {}
+          enum E { A }
+          @Entity
+          @Autowired
+          """;
+      assertThat(AppGenerator.outline("src/ItemController.java", src).lines().toList())
+          .containsExactly(
+              "package com.x;",
+              "@RestController",
+              "@RequestMapping(\"/api/items\")",
+              "public class ItemController",
+              "private final ItemService service;",
+              "@GetMapping",
+              "public List<Item> list()",
+              "protected void p() {}",
+              "record R(int a) {}",
+              "interface I {}",
+              "class C {}",
+              "enum E { A }",
+              "@Entity");
+      assertThat(AppGenerator.outline("A.kt", "public fun x() {")).isEqualTo("public fun x()");
+    }
+
+    @Test
+    @DisplayName("TypeScript: exports only; other files: first lines; capped")
+    void otherKinds() {
+      String ts = "import x from 'y';\nexport function A() {\nexport const b =\nconst c = 1;\n";
+      assertThat(AppGenerator.outline("src/a.tsx", ts))
+          .isEqualTo("export function A()\nexport const b");
+      assertThat(AppGenerator.outline("Makefile", "all:\n\techo")).isEqualTo("all:\n\techo");
+      String many = "export const a = 1;\n".repeat(AppGenerator.OUTLINE_LINES + 5);
+      assertThat(AppGenerator.outline("x.js", many).lines()).hasSize(AppGenerator.OUTLINE_LINES);
+      assertThat(AppGenerator.outline("dir.d/file", "line")).isEqualTo("line");
+    }
+
+    @Test
+    @DisplayName("filesContext: none, declarations of all, hinted file first, budget respected")
+    void filesContext() {
+      assertThat(AppGenerator.filesContext(Map.of("a.ts", "x"), "a.ts", 1000, "")).isEmpty();
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("src/ItemService.java", "public class ItemService {}");
+      files.put("src/Other.java", "public class Other {}");
+      files.put("src/Big.java", "public class Big {}\n" + "x".repeat(5000));
+      String ctx = AppGenerator.filesContext(files, "src/Other.java", 2000, "uses ItemService");
+      assertThat(ctx)
+          .startsWith("Declarations of the other files:")
+          .contains("--- src/ItemService.java\npublic class ItemService {}")
+          .contains("--- src/Big.java")
+          .doesNotContain("--- src/Other.java")
+          .contains("Full text of related files:")
+          .contains("=== FILE: src/ItemService.java ===")
+          .doesNotContain("xxxxx");
+      String none = AppGenerator.filesContext(files, "", 60, null);
+      assertThat(none).doesNotContain("Full text").contains("(declarations cut for length)");
+      assertThat(AppGenerator.filesContext(Map.of("ab", "x", "c", "y"), "c", 1000, "ab"))
+          .contains("=== FILE: ab ===");
+    }
+  }
+
+  @Nested
+  @DisplayName("plans")
+  class Plans {
+
+    @Test
+    @DisplayName("parseActions: writes, deletes, provided and binary files left out, one per path")
+    void parseActions() {
+      String plan =
+          """
+          1. src/A.java — add a method
+          2. DELETE src/Old.java — unused
+          3. **DELETE** `src/Gone.ts`: remove
+          4. gradlew — wrapper
+          5. openapi.yaml — contract
+          6. public/logo.png — logo
+          7. src/A.java — again
+          Some prose without a number.
+          """;
+      assertThat(AppGenerator.parseActions(plan))
+          .containsExactly(
+              new Action("src/A.java", false),
+              new Action("src/Old.java", true),
+              new Action("src/Gone.ts", true));
+    }
+
+    @Test
+    @DisplayName(
+        "parseActions / parsePlanPaths for a repo: repo-name prefix dropped, other parts out")
+    void repoPaths() {
+      String plan =
+          """
+          1. hr-api/build.gradle.kts — build
+          2. ./hr-api/src/main/java/A.java — class
+          3. frontend/src/App.tsx — not this repo
+          4. DELETE hr-api/src/Old.java — unused
+          5. DELETE web/x.ts — not this repo
+          6. src/api/client.ts — nested api folder is fine
+          7. hr-api/ — the folder itself
+          """;
+      assertThat(AppGenerator.parseActions(plan, "hr-api"))
+          .containsExactly(
+              new Action("build.gradle.kts", false),
+              new Action("src/main/java/A.java", false),
+              new Action("src/Old.java", true),
+              new Action("src/api/client.ts", false));
+      assertThat(AppGenerator.parsePlanPaths(plan, "hr-api"))
+          .contains("build.gradle.kts")
+          .doesNotContain("frontend/src/App.tsx");
+      assertThat(AppGenerator.inRepo("frontend/a.ts", null)).isEqualTo("frontend/a.ts");
+      assertThat(AppGenerator.inRepo("hr-api/", "hr-api")).isNull();
+    }
+
+    @Test
+    @DisplayName("missingClassLines: one create line per class missing from the app's packages")
+    void missingClasses() {
+      String out =
+          "Handler.java:4: error: cannot find symbol\n"
+              + "  symbol:   class ConflictException\n"
+              + "  location: package com.example.shop.service\n"
+              + "Handler.java:9: error: cannot find symbol\n"
+              + "  symbol:   class ConflictException\n"
+              + "  location: package com.example.shop.service\n"
+              + "  symbol:   class Thing\n"
+              + "  location: package com.example.shop\n"
+              + "  symbol:   class Present\n"
+              + "  location: package com.example.shop\n"
+              + "  symbol:   class Lombok\n"
+              + "  location: package lombok\n";
+      Map<String, String> files = Map.of("src/main/java/com/example/shop/Present.java", "x");
+      String lines = AppGenerator.missingClassLines(out, "com.example.shop", files);
+      assertThat(AppGenerator.parseActions(lines, "shop-api"))
+          .containsExactly(
+              new Action("src/main/java/com/example/shop/service/ConflictException.java", false),
+              new Action("src/main/java/com/example/shop/Thing.java", false));
+      assertThat(lines)
+          .contains("create class ConflictException in package com.example.shop.service");
+      assertThat(AppGenerator.missingClassLines(out, null, files)).isEmpty();
+      assertThat(AppGenerator.missingClassLines(null, "com.example.shop", files)).isEmpty();
+      assertThat(AppGenerator.missingClassLines("ok", "com.example.shop", files)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("namedFileLines: a fix line per project file (with a folder) the build names")
+    void namedFiles() {
+      Map<String, String> files = new java.util.LinkedHashMap<>();
+      files.put("src/pages/A.tsx", "x");
+      files.put("src/pages/B.tsx", "x");
+      files.put("package.json", "x");
+      String out = "src/pages/A.tsx(209,8): error TS17008\nnpm warn package.json\n";
+      String lines = AppGenerator.namedFileLines(out, files);
+      assertThat(AppGenerator.parseActions(lines, "x-web"))
+          .containsExactly(new Action("src/pages/A.tsx", false));
+      assertThat(lines).contains("fix the errors the build output reports");
+      assertThat(AppGenerator.parseActions("1. src/pages/A.tsx — planner's" + lines, "x-web"))
+          .hasSize(1);
+      assertThat(AppGenerator.namedFileLines(null, files)).isEmpty();
+      assertThat(AppGenerator.namedFileLines("ok", files)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("errorFiles: files on error lines only, not warnings or Error-named files")
+    void errorFiles() {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("src/components/ErrorAlert.tsx", "x");
+      files.put("src/__tests__/a.test.ts", "x");
+      files.put("src/test/java/p/FooTest.java", "x");
+      files.put("package.json", "x");
+      String out =
+          "src/components/ErrorAlert.tsx(1,1): warning: unused\n"
+              + "src/__tests__/a.test.ts(35,41): error TS2345: bad\n"
+              + "/abs/src/test/java/p/FooTest.java:30: warning: [removal]\n"
+              + "package.json error\n";
+      assertThat(AppGenerator.errorFiles(out, files)).containsExactly("src/__tests__/a.test.ts");
+      assertThat(AppGenerator.errorFiles("/abs/src/test/java/p/FooTest.java:3: error: x", files))
+          .containsExactly("src/test/java/p/FooTest.java");
+      assertThat(AppGenerator.errorFiles(null, files)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("checkedJson: strict JSON, trailing commas removed, tsconfig lenient")
+    void checkedJson() {
+      assertThat(AppGenerator.checkedJson("a.ts", "{,")).isEqualTo("{,");
+      assertThat(AppGenerator.checkedJson("package.json", "")).isEmpty();
+      assertThat(AppGenerator.checkedJson("package.json", "{\"a\": 1}")).isEqualTo("{\"a\": 1}");
+      assertThat(AppGenerator.checkedJson("package.json", "{\"a\": [1,],\n \"b\": 2,\n}"))
+          .isEqualTo("{\"a\": [1],\n \"b\": 2\n}");
+      assertThat(AppGenerator.checkedJson("package.json", "{\"a\": ")).isEmpty();
+      String tsconfig = "{\n  // comment\n  \"compilerOptions\": {\"strict\": true,},\n}";
+      assertThat(AppGenerator.checkedJson("app/tsconfig.node.json", tsconfig)).isEqualTo(tsconfig);
+      assertThat(AppGenerator.checkedJson("tsconfig.json", "{ nope")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("restore: old content back, new files deleted")
+    void restore() throws Exception {
+      Path dir = Files.createDirectories(tmp.resolve("restore"));
+      Files.writeString(dir.resolve("a.txt"), "changed");
+      Files.writeString(dir.resolve("b.txt"), "new");
+      Map<String, String> files = new LinkedHashMap<>(Map.of("a.txt", "changed", "b.txt", "new"));
+      Map<String, String> before = new LinkedHashMap<>();
+      before.put("a.txt", "old");
+      before.put("b.txt", null);
+      AppGenerator.restore(before, files, dir.toFile());
+      assertThat(files).containsOnly(Map.entry("a.txt", "old"));
+      assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("old\n");
+      assertThat(dir.resolve("b.txt")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("isTestFile")
+    void isTestFile() {
+      assertThat(AppGenerator.isTestFile("src/test/java/p/FooTest.java")).isTrue();
+      assertThat(AppGenerator.isTestFile("app/src/test/A.java")).isTrue();
+      assertThat(AppGenerator.isTestFile("__tests__/a.ts")).isTrue();
+      assertThat(AppGenerator.isTestFile("src/__tests__/a.ts")).isTrue();
+      assertThat(AppGenerator.isTestFile("src/a.test.tsx")).isTrue();
+      assertThat(AppGenerator.isTestFile("src/a.spec.ts")).isTrue();
+      assertThat(AppGenerator.isTestFile("src/main/java/p/Foo.java")).isFalse();
+      assertThat(AppGenerator.isTestFile("src/types/models.ts")).isFalse();
+    }
+
+    @Test
+    @DisplayName("testRepairLines and codeUnderTest")
+    void testRepair() {
+      String lines = AppGenerator.testRepairLines(Set.of("src/__tests__/a.test.ts"));
+      assertThat(AppGenerator.parseActions(lines, "x-web"))
+          .containsExactly(new Action("src/__tests__/a.test.ts", false));
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("src/__tests__/a.test.ts", "import { ApiException } from '../types/models';");
+      files.put("src/types/models.ts", "export class ApiException { constructor(m: string) {} }");
+      files.put("src/types/other.ts", "unrelated");
+      files.put("src/__tests__/models.test.ts", "a test is never code under test");
+      files.put("src/x.ts", "a short stem is never matched");
+      String code = AppGenerator.codeUnderTest("src/__tests__/a.test.ts", files);
+      assertThat(code)
+          .contains("src/types/models.ts")
+          .contains("constructor(m: string)")
+          .doesNotContain("other.ts")
+          .doesNotContain("never");
+      files.put("src/types/big.ts", "y".repeat(AppGenerator.CODE_UNDER_TEST_CHARS));
+      files.put("src/__tests__/b.test.ts", "big");
+      assertThat(AppGenerator.codeUnderTest("src/__tests__/b.test.ts", files))
+          .startsWith("(no app file found by name");
+      assertThat(AppGenerator.codeUnderTest("missing.ts", files)).startsWith("(no app file");
+    }
+
+    @Test
+    @DisplayName("focus: at most MAX_REPAIR_FILES, new and named files first")
+    void focus() {
+      List<Action> few = List.of(new Action("a", false));
+      assertThat(AppGenerator.focus(few, "", Map.of())).isSameAs(few);
+      Map<String, String> files = new java.util.HashMap<>();
+      List<Action> many = new java.util.ArrayList<>();
+      for (int i = 0; i < 14; i++) {
+        files.put("src/F" + i + ".java", "x");
+        many.add(new Action("src/F" + i + ".java", false));
+      }
+      many.add(new Action("new.java", false));
+      List<Action> kept = AppGenerator.focus(many, "error in src/F12.java and src/F13.java", files);
+      assertThat(kept).hasSize(AppGenerator.MAX_REPAIR_FILES);
+      assertThat(kept.subList(0, 3))
+          .extracting(Action::path)
+          .containsExactly("src/F12.java", "src/F13.java", "new.java");
+      assertThat(AppGenerator.focus(many, null, files)).hasSize(AppGenerator.MAX_REPAIR_FILES);
+    }
+
+    @Test
+    @DisplayName("planLine finds the line naming a path, or falls back to the path")
+    void planLine() {
+      assertThat(AppGenerator.planLine("1. a.ts — fix it\n2. b.ts — more", "b.ts"))
+          .isEqualTo("2. b.ts — more");
+      assertThat(AppGenerator.planLine("1. a.ts", "c.ts")).isEqualTo("c.ts");
+    }
+
+    @Test
+    @DisplayName("slug")
+    void slug() {
+      assertThat(AppGenerator.slug("  Pet Store!! App ", 30)).isEqualTo("pet-store-app");
+      assertThat(AppGenerator.slug("abcdef-ghij", 7)).isEqualTo("abcdef");
+      assertThat(AppGenerator.slug("!!!", 10)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("gitignore: added to empty, merged into partial, unchanged when complete")
+    void gitignore() {
+      assertThat(AppGenerator.gitignore(""))
+          .startsWith("# added by git-agent")
+          .contains("build/\n")
+          .contains("node_modules/\n");
+      String partial = AppGenerator.gitignore("build/\n*.log\n");
+      assertThat(partial).startsWith("build/\n*.log\n\n# added by git-agent");
+      assertThat(partial.lines().filter("build/"::equals)).hasSize(1);
+      String full = String.join("\n", AppGenerator.IGNORED) + "\n";
+      assertThat(AppGenerator.gitignore(full)).isEqualTo(full);
+    }
+
+    @Test
+    @DisplayName("contractProblem")
+    void contractProblem() {
+      assertThat(AppGenerator.contractProblem("openapi: 3.0.3\npaths:\n  /a: {}\n")).isNull();
+      assertThat(AppGenerator.contractProblem("- a\n- b")).isEqualTo("not a YAML mapping");
+      assertThat(AppGenerator.contractProblem("paths:\n  /a: {}")).isEqualTo("no openapi version");
+      assertThat(AppGenerator.contractProblem("openapi: 3\npaths: {}")).isEqualTo("no paths");
+      assertThat(AppGenerator.contractProblem("openapi: 3\npaths: x")).isEqualTo("no paths");
+      assertThat(AppGenerator.contractProblem("a: [")).startsWith("invalid YAML");
+    }
+
+    @Test
+    @DisplayName("isBinary and the bundled Gradle version")
+    void misc() {
+      assertThat(AppGenerator.isBinary("x/y.PNG")).isTrue();
+      assertThat(AppGenerator.isBinary("Makefile")).isFalse();
+      assertThat(AppGenerator.gradleVersion()).matches("\\d+(\\.\\d+)+");
+    }
+  }
+
+  // ── Model-backed parts ────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("contract, name, stack")
+  class ModelBacked {
+
+    @Test
+    @DisplayName("contract: valid first time, valid on retry, or empty after two bad answers")
+    void contract() {
+      assertThat(
+              generator(p -> "openapi: 3.0.3\npaths:\n  /api/a: {}", p -> "").contract("d", 9000))
+          .isEqualTo("openapi: 3.0.3\npaths:\n  /api/a: {}\n");
+      assertThat(plannerPrompts.get(0)).contains("url http://localhost:9000");
+
+      plannerPrompts.clear();
+      String retried =
+          generator(
+                  p -> p.contains("not a valid contract") ? "openapi: 3\npaths:\n  /b: {}" : "nope",
+                  p -> "")
+              .contract("d", 9000);
+      assertThat(retried).isEqualTo("openapi: 3\npaths:\n  /b: {}\n");
+      assertThat(plannerPrompts.get(1)).contains("(not a YAML mapping)");
+
+      assertThat(generator(p -> "nope", p -> "").contract("d", 9000)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("updateContract: UNCHANGED, updated, or kept when the update is invalid")
+    void updateContract() {
+      String current = "openapi: 3\npaths:\n  /a: {}\n";
+      assertThat(generator(p -> "UNCHANGED", p -> "").updateContract("d", "c", current))
+          .isEqualTo(current);
+      assertThat(
+              generator(p -> "openapi: 3\npaths:\n  /b: {}", p -> "")
+                  .updateContract("d", "c", current))
+          .isEqualTo("openapi: 3\npaths:\n  /b: {}\n");
+      assertThat(generator(p -> "bad", p -> "").updateContract("d", "c", current))
+          .isEqualTo(current);
+    }
+
+    @Test
+    @DisplayName("suggestName: the planner's, else the description's words, else 'app'")
+    void suggestName() {
+      assertThat(generator(p -> "<think>hm</think>\n\nPet Store\nmore", p -> "").suggestName("x"))
+          .isEqualTo("pet-store");
+      assertThat(generator(p -> "", p -> "").suggestName("A to-do list for teams and more"))
+          .isEqualTo("a-to-do-list-for");
+      assertThat(generator(p -> "!!", p -> "").suggestName("??")).isEqualTo("app");
+    }
+
+    @Test
+    @DisplayName("javaPackage from the repo name; starter build files only for a backend")
+    void packageAndStarters() {
+      assertThat(AppGenerator.javaPackage("company-manager-api"))
+          .isEqualTo("com.example.companymanager");
+      assertThat(AppGenerator.javaPackage("Shop_2-web")).isEqualTo("com.example.shop2");
+      assertThat(AppGenerator.javaPackage("42-api")).isEqualTo("com.example.app42");
+      assertThat(AppGenerator.javaPackage("---")).isEqualTo("com.example.app");
+      AppGenerator g = generator(p -> "", p -> "");
+      Map<String, String> starters = g.starterFiles(AppType.BACKEND, "shop-api");
+      assertThat(starters.keySet()).containsExactly("build.gradle.kts", "settings.gradle.kts");
+      assertThat(starters.get("build.gradle.kts"))
+          .contains("id(\"org.springframework.boot\") version \"3.5.16\"")
+          .contains("JavaLanguageVersion.of(21)")
+          .contains("com.h2database:h2");
+      assertThat(starters.get("settings.gradle.kts"))
+          .isEqualTo("rootProject.name = \"shop-api\"\n");
+      assertThat(g.starterFiles(AppType.REACT, "shop-web")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("techNotes and buildCommand per type")
+    void stack() {
+      AppGenerator g = generator(p -> "", p -> "");
+      assertThat(g.techNotes(AppType.BACKEND, 9001, "com.example.shop"))
+          .contains("package com.example.shop")
+          .contains("src/main/java/com/example/shop/")
+          .contains("no Lombok")
+          .contains("Spring Boot 3.5.16")
+          .contains("Java 21")
+          .contains("io.spring.dependency-management 1.1.7")
+          .contains("server.port=9001")
+          .contains("Gradle " + AppGenerator.gradleVersion());
+      assertThat(g.techNotes(AppType.REACT, 9001, "p")).contains("http://localhost:9001");
+      assertThat(g.techNotes(AppType.REACT_NATIVE, 9001, "p"))
+          .contains("http://localhost:9001/api");
+      assertThat(g.buildCommand(AppType.BACKEND)).startsWith("./gradlew build");
+      assertThat(g.buildCommand(AppType.REACT)).contains("vite build");
+      assertThat(g.buildCommand(AppType.REACT_NATIVE)).contains("tsc").doesNotContain("vite");
+    }
+
+    @Test
+    @DisplayName("writeFile: contract, current content and context in the prompt; answer cleaned")
+    void writeFile() {
+      AppGenerator g = generator(p -> "", p -> "```java\npackage a;\nclass A {}\n```");
+      Map<String, String> files = new LinkedHashMap<>(Map.of("B.java", "public class B {}"));
+      String out =
+          g.writeFile(
+              spec(AppType.BACKEND, "openapi: 3\n"),
+              "1. A.java",
+              files,
+              "A.java",
+              "Fix A.java",
+              "old");
+      assertThat(out).isEqualTo("package a;\nclass A {}");
+      assertThat(coderPrompts.get(0))
+          .contains("API contract (openapi.yaml")
+          .contains("Current content of A.java:\nold")
+          .contains("--- B.java")
+          .contains("Fix A.java")
+          .contains("Output ONLY the complete content of A.java");
+    }
+  }
+
+  // ── Files and repos ───────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("files")
+  class FilesOnDisk {
+
+    @Test
+    @DisplayName("addProvidedFiles: wrapper for a backend, contract, .gitignore")
+    void provided() throws Exception {
+      File repo = tmp.resolve("r").toFile();
+      assertThat(repo.mkdirs()).isTrue();
+      Files.writeString(repo.toPath().resolve(".gitignore"), "*.log\n");
+      AppGenerator g = generator(p -> "", p -> "");
+      g.addProvidedFiles(repo, AppType.BACKEND, "openapi: 3\n");
+      assertThat(new File(repo, "gradlew").canExecute()).isTrue();
+      assertThat(
+              Files.readString(repo.toPath().resolve("gradle/wrapper/gradle-wrapper.properties")))
+          .contains("distributionUrl");
+      assertThat(Files.readString(repo.toPath().resolve("openapi.yaml"))).isEqualTo("openapi: 3\n");
+      assertThat(Files.readString(repo.toPath().resolve(".gitignore"))).startsWith("*.log\n");
+
+      File web = tmp.resolve("w").toFile();
+      assertThat(web.mkdirs()).isTrue();
+      g.addProvidedFiles(web, AppType.REACT, "");
+      assertThat(new File(web, "gradlew")).doesNotExist();
+      assertThat(new File(web, "openapi.yaml")).doesNotExist();
+      assertThat(new File(web, ".gitignore")).isFile();
+
+      File plain = Files.writeString(tmp.resolve("plain"), "x").toFile();
+      assertThatThrownBy(() -> g.addProvidedFiles(plain, AppType.REACT, ""))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("Cannot write provided files");
+    }
+
+    @Test
+    @DisplayName("readFiles: tracked UTF-8 text only")
+    void readFiles() throws Exception {
+      File repo = tmp.resolve("repo").toFile();
+      assertThat(repo.mkdirs()).isTrue();
+      Path r = repo.toPath();
+      Files.writeString(r.resolve("A.java"), "class A {}");
+      Files.writeString(r.resolve("package-lock.json"), "{}");
+      Files.writeString(r.resolve("openapi.yaml"), "openapi: 3");
+      Files.write(r.resolve("logo.png"), new byte[] {1, 2});
+      Files.write(r.resolve("latin1.txt"), new byte[] {(byte) 0xE9, (byte) 0xFF});
+      Files.writeString(r.resolve("big.txt"), "x".repeat(AppGenerator.MAX_FILE_CHARS + 1));
+      Files.writeString(r.resolve("untracked.txt"), "u");
+      git.run(repo, "init", "--quiet", "-b", "main");
+      git.run(
+          repo,
+          "add",
+          "A.java",
+          "package-lock.json",
+          "openapi.yaml",
+          "logo.png",
+          "latin1.txt",
+          "big.txt");
+      git.run(repo, "commit", "--quiet", "-m", "x");
+      Files.delete(r.resolve("A.java"));
+      Files.writeString(r.resolve("B.ts"), "b");
+      git.run(repo, "add", "B.ts");
+
+      Map<String, String> files = generator(p -> "", p -> "").readFiles(repo);
+      assertThat(files).containsOnlyKeys("B.ts");
+    }
+
+    @Test
+    @DisplayName("writeFiles and delete stay inside the repo")
+    void writeAndDelete() throws Exception {
+      File repo = tmp.resolve("wd").toFile();
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("a/b.txt", "x");
+      files.put("../escape.txt", "x");
+      assertThat(AppGenerator.writeFiles(files, repo)).isEqualTo(1);
+      assertThat(Files.readString(repo.toPath().resolve("a/b.txt"))).isEqualTo("x\n");
+      assertThat(AppGenerator.delete(repo, "a/b.txt")).isTrue();
+      assertThat(AppGenerator.delete(repo, "a/b.txt")).isFalse();
+      assertThat(AppGenerator.delete(repo, "../escape.txt")).isFalse();
+      assertThat(AppGenerator.delete(repo, "a")).isTrue();
+    }
+  }
+
+  // ── Build and repair ──────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("buildAndRepair")
+  class BuildAndRepair {
+
+    File repo;
+    Map<String, String> files;
+
+    @BeforeEach
+    void repo() throws Exception {
+      repo = tmp.resolve("app").toFile();
+      assertThat(repo.mkdirs()).isTrue();
+      Files.writeString(repo.toPath().resolve("bad.txt"), "bad");
+      files = new LinkedHashMap<>(Map.of("bad.txt", "bad"));
+    }
+
+    @Test
+    @DisplayName("disabled → skipped")
+    void disabled() {
+      props.getCreateApp().setBuildEnabled(false);
+      BuildOutcome out =
+          generator(p -> "", p -> "").buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.SKIPPED);
+      assertThat(out.report()).startsWith("**Build check:** skipped");
+    }
+
+    @Test
+    @DisplayName("passes first time → no repair")
+    void passes() {
+      props.getCreateApp().setBackendBuildCommand("true");
+      BuildOutcome out =
+          generator(p -> "", p -> "").buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(out.rounds()).isZero();
+      assertThat(out.report()).isEqualTo("**Build check:** passed  \n");
+      assertThat(plannerPrompts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("fails, then the planner's fixes (write and delete) make it pass")
+    void repaired() throws Exception {
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "test -f good.txt && test ! -f bad.txt || { echo missing good.txt; exit 1; }");
+      AppGenerator g =
+          generator(
+              p ->
+                  "1. good.txt — create it\n2. DELETE bad.txt — unused\n3. DELETE nothing.txt — gone",
+              p -> "good");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(out.rounds()).isEqualTo(1);
+      assertThat(out.touched()).containsExactly("good.txt", "bad.txt");
+      assertThat(files).containsOnlyKeys("good.txt");
+      assertThat(Files.readString(repo.toPath().resolve("good.txt"))).isEqualTo("good\n");
+      assertThat(plannerPrompts.get(0)).contains("missing good.txt").contains("bad.txt");
+      assertThat(coderPrompts.get(0))
+          .contains("The build failed")
+          .contains("Fix for this file: 1. good.txt — create it")
+          .contains("Write the complete corrected content of: good.txt");
+      assertThat(out.report())
+          .isEqualTo(
+              "**Build check:** passed after 1 repair round (`good.txt` `bad.txt`)  \n\n"
+                  + "Repair rounds:\n"
+                  + "- first build: compiles; a later step fails\n"
+                  + "- round 1 (3 files): passes\n");
+    }
+
+    @Test
+    @DisplayName("only tests fail → no planner; the test is fixed against the code it uses")
+    void testsOnly() throws Exception {
+      Path test = repo.toPath().resolve("src/test/java/p/FooTest.java");
+      Files.createDirectories(test.getParent());
+      Files.writeString(test, "bad");
+      files.put("src/test/java/p/FooTest.java", "class FooTest { FooService s; }");
+      files.put("src/main/java/p/FooService.java", "interface FooService { int listAll(); }");
+      props
+          .getCreateApp()
+          .setBackendBuildCommand(
+              "grep -q good src/test/java/p/FooTest.java"
+                  + " || { echo \"$PWD/src/test/java/p/FooTest.java:3: error: cannot find\"; exit 1; }");
+      AppGenerator g = generator(p -> "1. bad.txt — planner must not run", p -> "good");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.BACKEND, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(out.touched()).containsExactly("src/test/java/p/FooTest.java");
+      assertThat(plannerPrompts).isEmpty();
+      assertThat(coderPrompts.get(0))
+          .contains("every error is in a test")
+          .contains("interface FooService { int listAll(); }")
+          .contains("Write the complete corrected content of: src/test/java/p/FooTest.java");
+    }
+
+    @Test
+    @DisplayName("a round that makes the build worse is undone")
+    void worseRoundUndone() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "if grep -q worse src/a.ts; then echo 'npm error code ETARGET'; else"
+                  + " echo 'src/a.ts(1,1): error TS1: bad'; fi; exit 1");
+      AppGenerator g = generator(p -> "1. src/a.ts — fix\n2. src/new.ts — create", p -> "worse");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().output()).contains("error TS1");
+      assertThat(files).containsEntry("src/a.ts", "x").doesNotContainKey("src/new.ts");
+      assertThat(Files.readString(repo.toPath().resolve("src/a.ts"))).isEqualTo("x\n");
+      assertThat(repo.toPath().resolve("src/new.ts")).doesNotExist();
+      assertThat(out.touched()).isEmpty();
+      assertThat(out.notes())
+          .containsExactly(
+              "first build: the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error"
+                  + " TS1: bad`",
+              "round 1 (2 files): dependencies or build setup fail, 1 error line — `npm error code"
+                  + " ETARGET` — worse, so undone (back to: the app's code doesn't compile, 1 error"
+                  + " line)");
+    }
+
+    @Test
+    @DisplayName("a wrong import is corrected without a model, then the build passes")
+    void importCorrected() throws Exception {
+      String test = "src/test/java/com/example/shop/ThingTest.java";
+      Path testFile = repo.toPath().resolve(test);
+      Files.createDirectories(testFile.getParent());
+      Files.writeString(testFile, "import com.example.shop.Thing;\n");
+      files.put(test, "import com.example.shop.Thing;\n");
+      files.put(
+          "src/main/java/com/example/shop/model/Thing.java", "package com.example.shop.model;");
+      props
+          .getCreateApp()
+          .setBackendBuildCommand(
+              "grep -q 'import com.example.shop.model.Thing;' "
+                  + test
+                  + " || { printf '%s\\n' \"$PWD/"
+                  + test
+                  + ":1: error: cannot find symbol\" 'import com.example.shop.Thing;'; exit 1; }");
+      AppGenerator g = generator(p -> "1. bad.txt — planner must not run", p -> "");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.BACKEND, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(plannerPrompts).isEmpty();
+      assertThat(out.touched()).containsExactly(test);
+      assertThat(Files.readString(testFile)).contains("import com.example.shop.model.Thing;");
+      assertThat(out.notes().get(1))
+          .startsWith("round 1, imports corrected (" + test + ": com.example.shop.Thing →")
+          .endsWith("): passes");
+    }
+
+    @Test
+    @DisplayName("testClasspath: none without a wrapper; CP lines from the init-script task")
+    void testClasspath() throws Exception {
+      AppGenerator g = generator(p -> "", p -> "");
+      assertThat(g.testClasspath(repo)).isEmpty();
+      Path gradlew = repo.toPath().resolve("gradlew");
+      Files.writeString(
+          gradlew,
+          "#!/bin/sh\ntest -f \"$4\" && echo 'CP /x/a.jar' && echo noise && echo 'CP /x/b'\n");
+      assertThat(gradlew.toFile().setExecutable(true)).isTrue();
+      assertThat(g.testClasspath(repo))
+          .containsExactly(new java.io.File("/x/a.jar"), new java.io.File("/x/b"));
+    }
+
+    @Test
+    @DisplayName("no files named → stops after one round, still failing")
+    void nothingToFix() {
+      props.getCreateApp().setMobileBuildCommand("exit 1");
+      BuildOutcome out =
+          generator(p -> "I don't know", p -> "")
+              .buildAndRepair(spec(AppType.REACT_NATIVE, ""), "", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.FAILED);
+      assertThat(out.rounds()).isEqualTo(1);
+      assertThat(out.report())
+          .isEqualTo(
+              "**Build check:** FAILED — see build output below after 1 repair round  \n\n"
+                  + "Repair rounds:\n"
+                  + "- first build: compiles; a later step fails\n"
+                  + "- round 1: no file to change; stopped\n");
+    }
+
+    @Test
+    @DisplayName("rounds run out; blank coder answers touch nothing")
+    void roundsRunOut() {
+      props.getCreateApp().setBackendBuildCommand("exit 1");
+      props.getCreateApp().setRepairRounds(2);
+      BuildOutcome out =
+          generator(p -> "1. x.txt — fix", p -> "")
+              .buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
+      assertThat(out.rounds()).isEqualTo(2);
+      assertThat(out.touched()).isEmpty();
+      assertThat(out.report()).contains("after 2 repair rounds  \n");
+    }
+
+    @Test
+    @DisplayName("extra-path goes in front of PATH")
+    void extraPath() throws Exception {
+      Path bin = Files.createDirectories(tmp.resolve("bin"));
+      Path tool = Files.writeString(bin.resolve("only-here"), "#!/bin/sh\nexit 0\n");
+      assertThat(tool.toFile().setExecutable(true)).isTrue();
+      props.getCreateApp().setExtraPath(" " + bin + " ");
+      props.getCreateApp().setBackendBuildCommand("only-here");
+      assertThat(
+              generator(p -> "", p -> "")
+                  .buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files)
+                  .result()
+                  .status())
+          .isEqualTo(BuildVerifier.Status.PASSED);
+      props.getCreateApp().setExtraPath(null);
+      props.getCreateApp().setRepairRounds(0);
+      assertThat(
+              generator(p -> "", p -> "")
+                  .buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files)
+                  .result()
+                  .status())
+          .isEqualTo(BuildVerifier.Status.FAILED);
+    }
+  }
+}

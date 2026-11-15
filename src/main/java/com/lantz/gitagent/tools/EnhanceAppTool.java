@@ -1,0 +1,363 @@
+package com.lantz.gitagent.tools;
+
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitRef;
+import com.lantz.gitagent.git.GitRunner;
+import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
+
+/**
+ * MCP tool: {@code enhance_app}.
+ *
+ * <p>Changes an app {@code create_app} scaffolded under {@code {workspace}/new/}: adds what it
+ * missed or redoes what it got wrong, from a plain-English change request. {@code name} is one repo
+ * ({@code company-admin-api}) or the base name of a set ({@code company-admin}: every {@code -api},
+ * {@code -web} and {@code -mobile} repo of it).
+ *
+ * <p>Pipeline:
+ *
+ * <ol>
+ *   <li><b>Check</b> — each repo must be a git repo with no uncommitted changes (so a manual edit
+ *       is never mixed into the tool's commit).
+ *   <li><b>Contract</b> — if the repos share {@value AppGenerator#CONTRACT_FILE}, the planner
+ *       updates it first when the change needs the API to change, and every repo gets the new one.
+ *   <li><b>Plan</b> — per repo, the planner lists the files to change, create or delete, seeing
+ *       every file's declarations.
+ *   <li><b>Write</b> — the coder rewrites each planned file from its current content.
+ *   <li><b>Build and repair</b> — as in {@code create_app}.
+ *   <li><b>Commit</b> — one commit on the repo's current branch, tagged {@code [does-not-compile]}
+ *       if the build still fails; the report gives the command to undo it.
+ * </ol>
+ */
+@Component
+public class EnhanceAppTool {
+
+  private static final Logger log = LoggerFactory.getLogger(EnhanceAppTool.class);
+
+  private static final Pattern SCAFFOLD_SUBJECT =
+      Pattern.compile("^chore: initial scaffold — (.*?)(?: \\[git-agent\\].*)?$");
+
+  private static final Pattern PROPERTIES_PORT = Pattern.compile("server\\.port\\s*[=:]\\s*(\\d+)");
+
+  private static final Pattern LOCALHOST_PORT = Pattern.compile("localhost:(\\d{4,5})");
+
+  private static final String CHANGE_PLAN =
+      "/think You are a senior software engineer changing an existing application.\n\n"
+          + "App description: %s\n"
+          + "Repo name: %s\n"
+          + "Tech stack: %s\n\n"
+          + "%s"
+          + "Change requested: %s\n\n"
+          + "%s\n"
+          + "List the files to change, create or delete to make the change, and nothing else. "
+          + "Include every file the change touches: a new endpoint needs its controller, service, "
+          + "DTOs and tests; a new page needs its component, its route and its API calls. "
+          + "Paths are relative to the repo root: do not start them with the repo name. This repo holds only the part of the app named in the tech stack; a frontend or backend that the description also mentions is a separate repo, so do not add a folder for it. "
+          + "Output ONLY a numbered list, one file per line: \"N. path — what to change\", or "
+          + "\"N. DELETE path — why\" for a file to remove. Do not list gradlew, gradle/wrapper "
+          + "files or openapi.yaml.";
+
+  private static final Pattern APPLICATION_CLASS =
+      Pattern.compile("src/main/java/(.+)/\\w+Application\\.java");
+
+  private static final String CHANGE_TASK =
+      "Change requested: %s\n\nPlanned change for this file: %s\n\nWrite the complete %s: %s";
+
+  private final GitRunner git;
+  private final GitAgentProperties props;
+  private final AppGenerator generator;
+  private final OllamaChatModel plannerModel;
+
+  /**
+   * Creates the tool.
+   *
+   * @param git runs git in the app's repos
+   * @param props git-agent configuration: the workspace and {@code git-agent.create-app.*}
+   * @param generator writes files and runs the build check
+   * @param plannerModel plans the change
+   */
+  public EnhanceAppTool(
+      GitRunner git,
+      GitAgentProperties props,
+      AppGenerator generator,
+      @Qualifier("plannerChatModel") OllamaChatModel plannerModel) {
+    this.git = git;
+    this.props = props;
+    this.generator = generator;
+    this.plannerModel = plannerModel;
+  }
+
+  /**
+   * Changes an app scaffolded by {@code create_app}.
+   *
+   * @param name a repo under {@code new/}, or the base name of a {@code -api}/{@code -web}/{@code
+   *     -mobile} set
+   * @param change what to add or redo
+   * @return markdown report: per repo, the plan, the build result, the commit and how to undo it
+   */
+  public String enhanceApp(String name, String change) {
+    if (change == null || change.isBlank()) {
+      throw new IllegalArgumentException("description is required");
+    }
+    String base = name == null ? "" : name.strip();
+    if (!AppGenerator.REPO_NAME.matcher(base).matches()) {
+      throw new IllegalArgumentException(
+          "Invalid name '" + name + "': give the repo name create_app reported, e.g. todo-demo");
+    }
+    List<File> repos = repos(base);
+    for (File repo : repos) {
+      if (!new File(repo, ".git").exists()) {
+        throw new IllegalArgumentException(repo + " is not a git repository");
+      }
+      if (!git.run(repo, "status", "--porcelain").isBlank()) {
+        throw new IllegalArgumentException(
+            repo + " has uncommitted changes — commit or discard them first");
+      }
+    }
+
+    String contract = sharedContract(repos);
+    String description = appDescription(repos.get(0));
+    String updated =
+        contract.isBlank() ? "" : generator.updateContract(description, change, contract);
+    boolean contractChanged = !contract.isBlank() && !updated.strip().equals(contract.strip());
+
+    StringBuilder report = new StringBuilder("# App enhanced: ").append(base).append("\n\n");
+    report.append("**Change:** ").append(change.strip()).append("  \n");
+    if (!contract.isBlank()) {
+      report
+          .append("**API contract:** ")
+          .append(contractChanged ? "updated in each repo" : "unchanged")
+          .append("  \n");
+    }
+    report.append('\n');
+    for (File repo : repos) {
+      enhanceRepo(
+          repo, description, change, contractChanged ? updated : contract, contractChanged, report);
+    }
+    return report.toString().strip();
+  }
+
+  /** The repos {@code name} means: that repo, or every suffixed repo of that base name. */
+  private List<File> repos(String name) {
+    File newDir = new File(props.getWorkspace(), "new");
+    File single = GitRef.resolveInside(newDir, name);
+    if (single.isDirectory()) {
+      return List.of(single);
+    }
+    List<File> found = new ArrayList<>();
+    for (AppType type : AppType.values()) {
+      File dir = GitRef.resolveInside(newDir, name + "-" + type.suffix);
+      if (dir.isDirectory()) {
+        found.add(dir);
+      }
+    }
+    // The backend first: its changes are what the frontends call.
+    found.sort(
+        (a, b) -> Boolean.compare(!a.getName().endsWith("-api"), !b.getName().endsWith("-api")));
+    if (found.isEmpty()) {
+      String[] names = newDir.list();
+      throw new IllegalArgumentException(
+          "No app named '"
+              + name
+              + "' under "
+              + newDir
+              + (names == null || names.length == 0
+                  ? " (it is empty)"
+                  : " — there are: " + String.join(", ", sorted(names))));
+    }
+    return found;
+  }
+
+  private static List<String> sorted(String... names) {
+    List<String> list = new ArrayList<>(Arrays.asList(names));
+    list.sort(String::compareTo);
+    return list;
+  }
+
+  /** The contract file of the first repo that has one, or {@code ""}. */
+  private static String sharedContract(List<File> repos) {
+    for (File repo : repos) {
+      Path file = repo.toPath().resolve(AppGenerator.CONTRACT_FILE);
+      if (Files.isRegularFile(file)) {
+        try {
+          return Files.readString(file);
+        } catch (IOException e) {
+          log.warn("EnhanceAppTool: could not read {}: {}", file, e.getMessage());
+        }
+      }
+    }
+    return "";
+  }
+
+  /**
+   * Returns the package of the repo's {@code *Application.java} under {@code src/main/java}, or the
+   * package create_app would choose for the repo name.
+   *
+   * @param repoName the repo
+   * @param files the repo's files
+   * @return the Java package
+   */
+  static String javaPackage(String repoName, Map<String, String> files) {
+    for (String path : files.keySet()) {
+      Matcher m = APPLICATION_CLASS.matcher(path);
+      if (m.matches()) {
+        return m.group(1).replace('/', '.');
+      }
+    }
+    return AppGenerator.javaPackage(repoName);
+  }
+
+  /** The description from create_app's first commit, or the repo name. */
+  private String appDescription(File repo) {
+    String first = git.run(repo, "log", "--reverse", "--format=%s").lines().findFirst().orElse("");
+    Matcher m = SCAFFOLD_SUBJECT.matcher(first);
+    return m.matches() ? m.group(1) : "the application in repo " + repo.getName();
+  }
+
+  private void enhanceRepo(
+      File repo,
+      String description,
+      String change,
+      String contract,
+      boolean contractChanged,
+      StringBuilder report) {
+    Map<String, String> files = generator.readFiles(repo);
+    AppType type = type(repo, files);
+    int port = port(files, contract);
+    AppGenerator.Spec spec =
+        new AppGenerator.Spec(
+            description, repo.getName(), type, port, contract, javaPackage(repo.getName(), files));
+    String head = git.run(repo, "rev-parse", "--short", "HEAD").strip();
+
+    String contractBlock =
+        contract.isBlank()
+            ? ""
+            : "API contract (" + AppGenerator.CONTRACT_FILE + "):\n" + contract.strip() + "\n\n";
+    String plan =
+        ToolSupport.chatProse(
+            plannerModel,
+            String.format(
+                CHANGE_PLAN,
+                description,
+                repo.getName(),
+                generator.techNotes(type, port, spec.javaPackage()),
+                contractBlock,
+                change.strip(),
+                AppGenerator.filesContext(files, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
+    List<AppGenerator.Action> actions = AppGenerator.parseActions(plan, repo.getName());
+    log.info("EnhanceAppTool: {} — {} planned file(s)", repo.getName(), actions.size());
+
+    report.append("## ").append(repo.getName()).append(" (").append(type.label).append(")\n\n");
+    report.append("**Local path:** `").append(repo.getAbsolutePath()).append("`  \n");
+    if (actions.isEmpty() && !contractChanged) {
+      report.append("No changes planned for this repo.\n\n");
+      return;
+    }
+
+    if (contractChanged) {
+      generator.addProvidedFiles(repo, type, contract);
+    }
+    List<String> changed = new ArrayList<>();
+    for (AppGenerator.Action action : actions) {
+      String path = action.path();
+      if (action.delete()) {
+        files.remove(path);
+        if (AppGenerator.delete(repo, path)) {
+          changed.add("DELETE " + path);
+        }
+        continue;
+      }
+      String current = files.get(path);
+      String task =
+          String.format(
+              CHANGE_TASK,
+              change.strip(),
+              AppGenerator.planLine(plan, path),
+              current == null ? "content of the new file" : "new content of",
+              path);
+      String content = generator.writeFile(spec, plan, files, path, task, current);
+      if (!content.isBlank()) {
+        files.put(path, content);
+        if (AppGenerator.writeFiles(Map.of(path, content), repo) == 1) {
+          changed.add(path);
+        }
+      }
+    }
+
+    AppGenerator.BuildOutcome build = generator.buildAndRepair(spec, plan, repo, files);
+    git.run(repo, "add", "-A");
+    if (git.run(repo, "status", "--porcelain").isBlank()) {
+      report.append("The planned changes left every file as it was; nothing committed.\n\n");
+      return;
+    }
+    git.run(
+        repo,
+        "commit",
+        "--quiet",
+        "-m",
+        "feat: "
+            + change.strip()
+            + " [git-agent]"
+            + (build.result().ok() ? "" : " [does-not-compile]"));
+    String commit = git.run(repo, "rev-parse", "--short", "HEAD").strip();
+
+    report.append("**Planned:**\n\n").append(plan.strip()).append("\n\n");
+    if (!changed.isEmpty()) {
+      report.append("**Written:** ");
+      changed.forEach(f -> report.append('`').append(f).append("` "));
+      report.append("  \n");
+    }
+    report.append(build.report());
+    report.append("**Commit:** `").append(commit).append("` on the current branch  \n");
+    report.append(BuildVerifier.failureSection(build.result()));
+    report.append("\nSee or undo it:\n```bash\ncd ").append(repo.getAbsolutePath()).append('\n');
+    report.append("git show --stat ").append(commit).append('\n');
+    report.append("git reset --hard ").append(head).append("   # undo\n```\n\n");
+  }
+
+  /** The repo's type: from its suffix, else from its build files. */
+  static AppType type(File repo, Map<String, String> files) {
+    for (AppType t : AppType.values()) {
+      if (repo.getName().endsWith("-" + t.suffix)) {
+        return t;
+      }
+    }
+    if (files.containsKey("build.gradle.kts") || files.containsKey("build.gradle")) {
+      return AppType.BACKEND;
+    }
+    String pkg = files.getOrDefault("package.json", "");
+    return pkg.contains("\"expo\"") ? AppType.REACT_NATIVE : AppType.REACT;
+  }
+
+  /**
+   * The backend port: application.properties, else the contract or Vite proxy, else the default.
+   */
+  private int port(Map<String, String> files, String contract) {
+    String properties = files.getOrDefault("src/main/resources/application.properties", "");
+    Matcher m = PROPERTIES_PORT.matcher(properties);
+    if (m.find()) {
+      return Integer.parseInt(m.group(1));
+    }
+    for (String text : List.of(contract, files.getOrDefault("vite.config.ts", ""))) {
+      Matcher l = LOCALHOST_PORT.matcher(text);
+      if (l.find()) {
+        return Integer.parseInt(l.group(1));
+      }
+    }
+    return props.getCreateApp().getDefaultPort();
+  }
+}

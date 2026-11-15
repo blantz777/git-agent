@@ -41,3 +41,10 @@ dependencies {
 appConventions {
     coverageExcludes = ['com/lantz/gitagent/GitAgentApplication.class']
 }
+
+// create_app adds git-agent's own Gradle wrapper to every generated backend (the coder can't
+// write the binary wrapper jar), so the generated build runs on the same Gradle as this one.
+processResources {
+    from('gradlew') { into 'create-app' }
+    from('gradle/wrapper') { into 'create-app/gradle/wrapper' }
+}

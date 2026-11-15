@@ -16,11 +16,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Read-only repo access for clients such as Spock: {@code git_ls_tree} lists a branch's files and
- * {@code git_cat_file} returns one file with its blob id. Both read git-agent's bare cache (no
- * working clone) and answer with a JSON object in a text block — {@code {"error": "…"}} when the
- * ref is bad. Named after git's plumbing commands so that a chat prompt never matches them by
- * keyword.
+ * Read-only repo access for clients such as Spock: {@code git_ls_tree} lists a branch's files,
+ * {@code git_cat_file} returns one file with its blob id, and {@code git_for_each_ref} lists
+ * git-agent's proposal branches. They read git-agent's bare cache (no working clone) and answer
+ * with a JSON object in a text block — {@code {"error": "…"}} when the ref is bad. Named after
+ * git's plumbing commands so that a chat prompt never matches them by keyword.
  */
 @Component
 public class RepoReadTools {
@@ -42,7 +42,7 @@ public class RepoReadTools {
   /**
    * The tool definitions.
    *
-   * @return {@code git_ls_tree} and {@code git_cat_file}
+   * @return {@code git_ls_tree}, {@code git_cat_file} and {@code git_for_each_ref}
    */
   public List<ToolDefinition> definitions() {
     return List.of(
@@ -69,7 +69,53 @@ public class RepoReadTools {
                     "ref",
                     "repo:branch:path, e.g. Ai-router:master:src/main/resources/mcp.properties")),
             prompt -> prompt.toLowerCase().contains("git_cat_file"),
-            (args, key) -> text(answer(args, this::readFile))));
+            (args, key) -> text(answer(args, this::readFile))),
+        ToolDefinition.of(
+            "git_for_each_ref",
+            "Lists git-agent's proposal branches (git-agent/…) as JSON {repos:[{repo, "
+                + "branches:[{branch, source, sourceExists, merged, ahead, commit, date, "
+                + "subject}]}]}, oldest first: for every repo git-agent knows, or only `repo`. A "
+                + "repo that can't be read has {repo, error} instead. Read-only.",
+            List.of(new ToolParameter("repo", "a repo git-agent knows; omit for every repo", true)),
+            prompt -> prompt.toLowerCase().contains("git_for_each_ref"),
+            (args, key) -> text(branches(args.path("repo").asText("")))));
+  }
+
+  /**
+   * git-agent's proposal branches per repo.
+   *
+   * @param repo one repo, or blank for all
+   * @return {@code {repos:[{repo, branches[]} | {repo, error}]}}
+   */
+  String branches(String repo) {
+    ObjectNode out = JSON.createObjectNode();
+    ArrayNode repos = out.putArray("repos");
+    List<String> names = repo.isBlank() ? workspace.repoNames() : List.of(repo.strip());
+    for (String name : names) {
+      ObjectNode entry = repos.addObject().put("repo", name);
+      try {
+        ArrayNode list = entry.putArray("branches");
+        for (GitWorkspace.ProposalBranch b : workspace.proposalBranches(name)) {
+          list.addObject()
+              .put("branch", b.branch())
+              .put("source", b.source())
+              .put("sourceExists", b.sourceExists())
+              .put("merged", b.merged())
+              .put("ahead", b.ahead())
+              .put("commit", b.commit())
+              .put("date", b.date())
+              .put("subject", b.subject());
+        }
+      } catch (IllegalArgumentException e) {
+        entry.remove("branches");
+        entry.put("error", e.getMessage());
+      } catch (RuntimeException e) {
+        log.warn("RepoReadTools: branches of {} failed — {}", name, e.getMessage());
+        entry.remove("branches");
+        entry.put("error", "Read failed: " + e.getMessage());
+      }
+    }
+    return out.toString();
   }
 
   private String repos() {

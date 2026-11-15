@@ -4,7 +4,7 @@
 next to the router (refreshed 2026-10-28 to match the code)  
 **Depends on:** Ollama on the plan/code node and the critic node (hosts and models from
 `~/git/ai/cluster-build/config/cluster.properties`), Synology git server over SSH
-(`synology.blantz.net:29418`)  
+(Forgejo, `synology.blantz.net:2222`; GitBlit on 29418 until 2026-11)  
 **Related:** operational reference in `../CLAUDE.md` and `../README.md`
 
 ---
@@ -73,9 +73,9 @@ each endpoint answers `/api/tags` and has its configured models pulled.
 
 ### 2.2 Git server access
 
-- Git server: Synology NAS, SSH on the non-standard port 29418.
+- Git server: Forgejo on the Synology NAS, SSH on port 2222 (GitBlit on 29418 before 2026-11).
 - Repos are addressed by short name mapped to full SSH URLs in `application.properties`, e.g.
-  `git-agent.repos.Ai-router=ssh://brian@synology.blantz.net:29418/Ai-router.git`.
+  `git-agent.repos.Ai-router=ssh://git@synology.blantz.net:2222/ai/Ai-router.git`.
 - The service shells out to the system `git` binary (`GitRunner` → `ProcessRunner`) — no JGit.
 - Every git command is non-interactive: `GIT_SSH_COMMAND` sets `BatchMode=yes` (a missing
   credential fails instead of hanging) and `StrictHostKeyChecking=accept-new`;
@@ -93,7 +93,7 @@ host's normal identity for the Synology. To give git-agent its own key:
 ssh-keygen -t ed25519 -f ~/.ssh/id_git_agent -C "git-agent@defiant" -N ""
 cat ~/.ssh/id_git_agent.pub     # authorise this on the Synology git account
 GIT_SSH_COMMAND="ssh -i ~/.ssh/id_git_agent -o IdentitiesOnly=yes" \
-  git ls-remote ssh://brian@synology.blantz.net:29418/Ai-router.git   # smoke test
+  git ls-remote ssh://git@synology.blantz.net:2222/ai/Ai-router.git   # smoke test
 ```
 
 ### 2.3 Local workspace layout
@@ -586,14 +586,14 @@ git-agent.git-timeout=PT10M
 
 # Git commit identity (used for all write-back tool commits)
 git-agent.commit-name=git-agent
-git-agent.commit-email=git-agent@local
+git-agent.commit-email=git-agent@blantz.net
 
 # Repo name → remote URL
-git-agent.repos.Ai-router=ssh://brian@synology.blantz.net:29418/Ai-router.git
-git-agent.repos.ingest-watcher=ssh://brian@synology.blantz.net:29418/ingest-watcher.git
+git-agent.repos.Ai-router=ssh://git@synology.blantz.net:2222/ai/Ai-router.git
+git-agent.repos.ingest-watcher=ssh://git@synology.blantz.net:2222/ai/ingest-watcher.git
 
 # Remote shown in create_app push instructions; {name} is the new repo's name
-git-agent.new-repo-url-template=ssh://brian@synology.blantz.net:29418/{name}.git
+git-agent.new-repo-url-template=ssh://git@synology.blantz.net:2222/brian/{name}.git
 
 # Report limits
 git-agent.deep-review-max-files=25

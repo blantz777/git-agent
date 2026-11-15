@@ -107,4 +107,29 @@ class LlmTextTest {
     assertThat(LlmText.truncateLines("a\nb\nc\nd", 2, "the branch"))
         .isEqualTo("a\nb\n… (2 more lines — see the branch)");
   }
+
+  @Test
+  void codeJoined_joinsSameLanguageBlocks_dropsOthers_fallsBackForOne() {
+    String split =
+        "Here:\n```ts\nimport { useState } from 'react';\n```\nand the rest:\n```ts\n"
+            + "export function f() {\n  return useState(0);\n}\n```\n```bash\nnpm test\n```\n";
+    assertThat(LlmText.codeJoined(split))
+        .isEqualTo(
+            "import { useState } from 'react';\n\nexport function f() {\n  return useState(0);\n}\n");
+    assertThat(LlmText.codeJoined("```java\nclass A {}\n```")).isEqualTo("class A {}\n");
+    assertThat(LlmText.codeJoined("plain text")).isEqualTo("plain text\n");
+    assertThat(LlmText.codeJoined("```\na\n```\n```\nbb\nbb\n```")).isEqualTo("a\n\nbb\nbb\n");
+    assertThat(LlmText.codeJoined("```ts\n```\n```ts\n```")).isEmpty();
+  }
+
+  @Test
+  void codeJoined_putsImportOnlyBlocksFirst() {
+    String run5 =
+        "```java\npackage p;\n\nclass A { BigDecimal b; }\n```\nAdd:\n"
+            + "```java\nimport java.math.BigDecimal;\n\n```\n";
+    assertThat(LlmText.codeJoined(run5))
+        .isEqualTo("package p;\n\nimport java.math.BigDecimal;\n\nclass A { BigDecimal b; }\n");
+    String py = "```python\nx = 1\n```\n```python\nfrom os import path\n```";
+    assertThat(LlmText.codeJoined(py)).isEqualTo("from os import path\n\nx = 1\n");
+  }
 }

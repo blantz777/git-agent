@@ -2,6 +2,7 @@ package com.lantz.gitagent.config;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -21,12 +22,15 @@ public class GitAgentProperties {
   private String sshKey;
   private Map<String, String> repos = new HashMap<>();
   private String commitName = "git-agent";
-  private String commitEmail = "git-agent@local";
+  private String commitEmail = "git-agent@blantz.net";
+  private String logFile = "logs/git-agent.log";
   private Duration gitTimeout = Duration.ofMinutes(10);
   private int deepReviewMaxFiles = 25;
   private int reportMaxDiffLines = 300;
-  private String newRepoUrlTemplate = "ssh://brian@synology.blantz.net:29418/{name}.git";
+  private String newRepoUrlTemplate = "ssh://git@synology.blantz.net:2222/brian/{name}.git";
   private Verify verify = new Verify();
+  private CreateApp createApp = new CreateApp();
+  private Map<String, List<String>> toolSkills = new HashMap<>();
 
   /**
    * Returns the git-agent workspace root directory. {@code repos/} (bare clone cache) and {@code
@@ -119,6 +123,26 @@ public class GitAgentProperties {
    */
   public void setCommitEmail(String commitEmail) {
     this.commitEmail = commitEmail;
+  }
+
+  /**
+   * Returns git-agent's own log file, which the status page shows ({@code GET /api/status/log}). A
+   * relative path is against the working directory (the launchd plist's {@code WorkingDirectory};
+   * its {@code StandardOutPath} is this file).
+   *
+   * @return the log file path
+   */
+  public String getLogFile() {
+    return logFile;
+  }
+
+  /**
+   * Sets git-agent's own log file.
+   *
+   * @param logFile the log file path
+   */
+  public void setLogFile(String logFile) {
+    this.logFile = logFile;
   }
 
   /**
@@ -300,6 +324,270 @@ public class GitAgentProperties {
      */
     public void setIncludedBranch(String includedBranch) {
       this.includedBranch = includedBranch;
+    }
+  }
+
+  /**
+   * Returns the settings of {@code create_app} and {@code enhance_app} ({@code
+   * git-agent.create-app.*}).
+   *
+   * @return the app-generation settings
+   */
+  public CreateApp getCreateApp() {
+    return createApp;
+  }
+
+  /**
+   * Sets the app-generation settings.
+   *
+   * @param createApp the app-generation settings
+   */
+  public void setCreateApp(CreateApp createApp) {
+    this.createApp = createApp;
+  }
+
+  /**
+   * Returns the skills attached to each tool's coder prompt ({@code
+   * git-agent.tool-skills[<tool>]=<skill>,…}); see {@code SkillLibrary}.
+   *
+   * @return tool name → skill names
+   */
+  public Map<String, List<String>> getToolSkills() {
+    return toolSkills;
+  }
+
+  /**
+   * Sets the skills attached to each tool.
+   *
+   * @param toolSkills tool name → skill names
+   */
+  public void setToolSkills(Map<String, List<String>> toolSkills) {
+    this.toolSkills = toolSkills;
+  }
+
+  /**
+   * Binds {@code git-agent.create-app.*}: the stack, port and build check of the apps {@code
+   * create_app} scaffolds and {@code enhance_app} changes.
+   */
+  public static class CreateApp {
+
+    /** Creates the settings with defaults; Spring binds overrides after construction. */
+    public CreateApp() {}
+
+    private int defaultPort = 8180;
+    private int javaVersion = 21;
+    private String springBootVersion = "3.5.16";
+    private String dependencyManagementVersion = "1.1.7";
+    private boolean buildEnabled = true;
+    private String backendBuildCommand = "./gradlew build --console=plain -q";
+    private String webBuildCommand =
+        "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p . && npx --no-install vite build --logLevel error";
+    private String mobileBuildCommand =
+        "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p .";
+    private Duration buildTimeout = Duration.ofMinutes(20);
+    private int repairRounds = 3;
+    private String extraPath = "/usr/local/bin:/opt/homebrew/bin";
+
+    /**
+     * Returns the backend port a generated app uses when the request names none (8080 is the
+     * router's on defiant).
+     *
+     * @return the value
+     */
+    public int getDefaultPort() {
+      return defaultPort;
+    }
+
+    /**
+     * Sets the backend port a generated app uses when the request names none (8080 is the router's
+     * on defiant).
+     *
+     * @param defaultPort the value
+     */
+    public void setDefaultPort(int defaultPort) {
+      this.defaultPort = defaultPort;
+    }
+
+    /**
+     * Returns the Java toolchain version generated backends target.
+     *
+     * @return the value
+     */
+    public int getJavaVersion() {
+      return javaVersion;
+    }
+
+    /**
+     * Sets the Java toolchain version generated backends target.
+     *
+     * @param javaVersion the value
+     */
+    public void setJavaVersion(int javaVersion) {
+      this.javaVersion = javaVersion;
+    }
+
+    /**
+     * Returns the Spring Boot Gradle plugin version generated backends use.
+     *
+     * @return the value
+     */
+    public String getSpringBootVersion() {
+      return springBootVersion;
+    }
+
+    /**
+     * Sets the Spring Boot Gradle plugin version generated backends use.
+     *
+     * @param springBootVersion the value
+     */
+    public void setSpringBootVersion(String springBootVersion) {
+      this.springBootVersion = springBootVersion;
+    }
+
+    /**
+     * Returns the {@code io.spring.dependency-management} plugin version generated backends use.
+     *
+     * @return the value
+     */
+    public String getDependencyManagementVersion() {
+      return dependencyManagementVersion;
+    }
+
+    /**
+     * Sets the {@code io.spring.dependency-management} plugin version generated backends use.
+     *
+     * @param dependencyManagementVersion the value
+     */
+    public void setDependencyManagementVersion(String dependencyManagementVersion) {
+      this.dependencyManagementVersion = dependencyManagementVersion;
+    }
+
+    /**
+     * Returns whether generated apps are built and repaired before they are committed.
+     *
+     * @return the value
+     */
+    public boolean isBuildEnabled() {
+      return buildEnabled;
+    }
+
+    /**
+     * Sets whether generated apps are built and repaired before they are committed.
+     *
+     * @param buildEnabled the value
+     */
+    public void setBuildEnabled(boolean buildEnabled) {
+      this.buildEnabled = buildEnabled;
+    }
+
+    /**
+     * Returns the shell command that builds and tests a generated backend.
+     *
+     * @return the value
+     */
+    public String getBackendBuildCommand() {
+      return backendBuildCommand;
+    }
+
+    /**
+     * Sets the shell command that builds and tests a generated backend.
+     *
+     * @param backendBuildCommand the value
+     */
+    public void setBackendBuildCommand(String backendBuildCommand) {
+      this.backendBuildCommand = backendBuildCommand;
+    }
+
+    /**
+     * Returns the shell command that installs, type-checks and builds a generated React app.
+     *
+     * @return the value
+     */
+    public String getWebBuildCommand() {
+      return webBuildCommand;
+    }
+
+    /**
+     * Sets the shell command that installs, type-checks and builds a generated React app.
+     *
+     * @param webBuildCommand the value
+     */
+    public void setWebBuildCommand(String webBuildCommand) {
+      this.webBuildCommand = webBuildCommand;
+    }
+
+    /**
+     * Returns the shell command that installs and type-checks a generated React Native app.
+     *
+     * @return the value
+     */
+    public String getMobileBuildCommand() {
+      return mobileBuildCommand;
+    }
+
+    /**
+     * Sets the shell command that installs and type-checks a generated React Native app.
+     *
+     * @param mobileBuildCommand the value
+     */
+    public void setMobileBuildCommand(String mobileBuildCommand) {
+      this.mobileBuildCommand = mobileBuildCommand;
+    }
+
+    /**
+     * Returns the maximum run time of one build of a generated app.
+     *
+     * @return the value
+     */
+    public Duration getBuildTimeout() {
+      return buildTimeout;
+    }
+
+    /**
+     * Sets the maximum run time of one build of a generated app.
+     *
+     * @param buildTimeout the value
+     */
+    public void setBuildTimeout(Duration buildTimeout) {
+      this.buildTimeout = buildTimeout;
+    }
+
+    /**
+     * Returns how many build-fix rounds run after a failed build of a generated app.
+     *
+     * @return the value
+     */
+    public int getRepairRounds() {
+      return repairRounds;
+    }
+
+    /**
+     * Sets how many build-fix rounds run after a failed build of a generated app.
+     *
+     * @param repairRounds the value
+     */
+    public void setRepairRounds(int repairRounds) {
+      this.repairRounds = repairRounds;
+    }
+
+    /**
+     * Returns directories put in front of {@code PATH} for app builds (where {@code node} and
+     * {@code npm} live; the launchd service's PATH has neither).
+     *
+     * @return the value
+     */
+    public String getExtraPath() {
+      return extraPath;
+    }
+
+    /**
+     * Sets directories put in front of {@code PATH} for app builds (where {@code node} and {@code
+     * npm} live; the launchd service's PATH has neither).
+     *
+     * @param extraPath the value
+     */
+    public void setExtraPath(String extraPath) {
+      this.extraPath = extraPath;
     }
   }
 }

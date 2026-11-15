@@ -10,6 +10,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -125,13 +126,28 @@ public class BuildVerifier {
       }
     }
     linkIncludedBuilds(treeDir);
+    return run(treeDir, command, cfg.getTimeout(), Map.of());
+  }
+
+  /**
+   * Runs {@code command} through {@code sh -c} in {@code treeDir}, without the verify settings'
+   * enable switch or wrapper check: the build check of generated apps ({@code create_app}, {@code
+   * enhance_app}).
+   *
+   * @param treeDir working tree root
+   * @param command shell command
+   * @param timeout maximum run time
+   * @param env environment variables added to the inherited environment
+   * @return the result: passed, or failed with the end of the build output
+   */
+  public Result run(File treeDir, String command, Duration timeout, Map<String, String> env) {
     log.info("BuildVerifier: running '{}' in {}", command, treeDir);
     try {
       ProcessRunner.Result r =
-          ProcessRunner.run(List.of("sh", "-c", command), treeDir, Map.of(), cfg.getTimeout());
+          ProcessRunner.run(List.of("sh", "-c", command), treeDir, env, timeout);
       String output = tail(r.stdoutText() + "\n" + r.stderr());
       if (r.timedOut()) {
-        return new Result(Status.FAILED, "Timed out after " + cfg.getTimeout() + "\n" + output);
+        return new Result(Status.FAILED, "Timed out after " + timeout + "\n" + output);
       }
       log.info("BuildVerifier: exit={}", r.exitCode());
       return new Result(r.exitCode() == 0 ? Status.PASSED : Status.FAILED, output);

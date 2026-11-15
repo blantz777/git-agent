@@ -1,0 +1,125 @@
+package com.lantz.gitagent.tools;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * How far a generated app's build got, so a repair round that makes it worse can be undone. A build
+ * that stops at an earlier step is worse; at the same step, more errors is worse. In run 7 the web
+ * app's third repair round rewrote {@code package.json} into invalid JSON, so a build with 7 type
+ * errors became one that couldn't install.
+ *
+ * @param stage {@link #SETUP} … {@link #PASSED}
+ * @param errors error lines at that step (distinct)
+ * @param firstErrors the first few error lines, paths cut to the repo, for the report
+ */
+record BuildScore(int stage, int errors, List<String> firstErrors) {
+
+  /** Dependencies or the build setup failed: npm install, Gradle resolution, a build script. */
+  static final int SETUP = 0;
+
+  /** The app's own code doesn't compile. */
+  static final int CODE = 1;
+
+  /** The app's code compiles; only tests don't. */
+  static final int TESTS = 2;
+
+  /** Everything compiles; a later step fails (tests running, bundling) or the cause is unknown. */
+  static final int LATER = 3;
+
+  /** The build passed. */
+  static final int PASSED = 4;
+
+  /** Error lines shown per round in the report. */
+  static final int SHOWN = 3;
+
+  private static final Pattern COMPILE_ERROR =
+      Pattern.compile(
+          "\\.(java|kt):\\d+: error:|\\berror TS\\d+|\\.(tsx?|jsx?)\\(\\d+,\\d+\\): error");
+
+  private static final Pattern SETUP_ERROR =
+      Pattern.compile(
+          "npm (error|ERR!)|EJSONPARSE|Could not resolve|Could not find|Script compilation error"
+              + "|Plugin \\[id|does not contain a Gradle build|Could not run build");
+
+  private static final Pattern LATER_ERROR =
+      Pattern.compile("\\bFAILED\\b|^\\s*FAIL\\b|\\berror\\b|\\bError\\b|Timed out");
+
+  private static final Pattern ABSOLUTE_PREFIX = Pattern.compile("^.*?/(?=(src|app|test)/)");
+
+  /**
+   * Scores a build.
+   *
+   * @param result the build's result
+   * @param files the project's files, to tell test files from code
+   * @return the score
+   */
+  static BuildScore of(BuildVerifier.Result result, Map<String, String> files) {
+    if (result.status() != BuildVerifier.Status.FAILED) {
+      return new BuildScore(PASSED, 0, List.of());
+    }
+    String output = result.output() == null ? "" : result.output();
+    List<String> compile = distinct(output, COMPILE_ERROR);
+    if (!compile.isEmpty()) {
+      Set<String> failing = AppGenerator.errorFiles(output, files);
+      boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
+      return new BuildScore(testsOnly ? TESTS : CODE, compile.size(), first(compile));
+    }
+    List<String> setup = distinct(output, SETUP_ERROR);
+    if (!setup.isEmpty()) {
+      return new BuildScore(SETUP, setup.size(), first(setup));
+    }
+    List<String> later = distinct(output, LATER_ERROR);
+    return new BuildScore(LATER, later.size(), first(later));
+  }
+
+  /**
+   * Whether this build is worse than {@code before}: it stops at an earlier step, or has more
+   * errors at the same step.
+   *
+   * @param before the build before the round
+   * @return {@code true} if the round made it worse
+   */
+  boolean worseThan(BuildScore before) {
+    return stage < before.stage || (stage == before.stage && errors > before.errors);
+  }
+
+  /**
+   * One line for the report, such as {@code "tests don't compile, 7 errors"}.
+   *
+   * @return the description
+   */
+  String describe() {
+    String step =
+        switch (stage) {
+          case SETUP -> "dependencies or build setup fail";
+          case CODE -> "the app's code doesn't compile";
+          case TESTS -> "only tests don't compile";
+          case LATER -> "compiles; a later step fails";
+          default -> "passes";
+        };
+    if (stage == PASSED || errors == 0) {
+      return step;
+    }
+    return step + ", " + errors + (errors == 1 ? " error line" : " error lines");
+  }
+
+  // Gradle's failure summary repeats javac's lines, indented: compare stripped lines.
+  private static List<String> distinct(String output, Pattern pattern) {
+    Set<String> lines = new LinkedHashSet<>();
+    output
+        .lines()
+        .map(String::strip)
+        .filter(l -> pattern.matcher(l).find())
+        .forEach(l -> lines.add(ABSOLUTE_PREFIX.matcher(l).replaceFirst("")));
+    return new ArrayList<>(lines);
+  }
+
+  private static List<String> first(List<String> lines) {
+    return List.copyOf(lines.subList(0, Math.min(SHOWN, lines.size())));
+  }
+}

@@ -18,6 +18,7 @@ import com.lantz.gitagent.tools.BuildVerifier.Status;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -43,7 +44,8 @@ class AddUnitTestsToolTest {
               return coder.apply(p);
             }),
         verifier,
-        fx.props);
+        fx.props,
+        new SkillLibrary(fx.props));
   }
 
   private static String testFor(String prompt) {
@@ -73,6 +75,21 @@ class AddUnitTestsToolTest {
         .doesNotContain("No tests — Coder returned no content");
     assertThat(prompts).hasSize(1);
     assertThat(fx.leftoverClones("add-unit-tests")).isZero();
+  }
+
+  @Test
+  void configuredSkill_isInTheCoderPrompt() {
+    fx = GitFixture.create(tmp);
+    fx.props.setToolSkills(Map.of("add_unit_tests", List.of("increase-code-coverage")));
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+
+    tool(AddUnitTestsToolTest::testFor).addUnitTests("demo:main:src/main/java");
+
+    assertThat(prompts.get(0))
+        .contains("<skill name=\"increase-code-coverage\">")
+        .contains("# Increase overall code coverage")
+        .doesNotContain("allowed-tools")
+        .endsWith("Output ONLY the Java source of the test class.");
   }
 
   @Test

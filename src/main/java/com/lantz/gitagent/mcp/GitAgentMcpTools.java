@@ -9,6 +9,7 @@ import com.lantz.gitagent.tools.ApplyChangeTool;
 import com.lantz.gitagent.tools.CreateAppTool;
 import com.lantz.gitagent.tools.DeepCodeReviewTool;
 import com.lantz.gitagent.tools.DocumentFileTool;
+import com.lantz.gitagent.tools.EnhanceAppTool;
 import com.lantz.gitagent.tools.FixIssueTool;
 import com.lantz.gitagent.tools.GenerateWithPlanTool;
 import com.lantz.gitagent.tools.RepoReadTools;
@@ -37,6 +38,7 @@ public class GitAgentMcpTools implements McpToolProvider {
   private final DeepCodeReviewTool deepCodeReviewTool;
   private final GenerateWithPlanTool generateWithPlanTool;
   private final CreateAppTool createAppTool;
+  private final EnhanceAppTool enhanceAppTool;
   private final ToolRunTracker tracker;
   private final List<ToolDefinition> tools;
 
@@ -51,9 +53,10 @@ public class GitAgentMcpTools implements McpToolProvider {
    * @param deepCodeReviewTool backs the {@code deep_code_review} tool
    * @param generateWithPlanTool backs the {@code generate_with_plan} tool
    * @param createAppTool backs the {@code create_app} tool
+   * @param enhanceAppTool backs the {@code enhance_app} tool
    * @param tracker records each tool call for the status page
-   * @param repoReadTools backs the read-only {@code git_ls_tree} and {@code git_cat_file} tools
-   *     (not tracked: Spock's file picker calls them often)
+   * @param repoReadTools backs the read-only {@code git_ls_tree}, {@code git_cat_file} and {@code
+   *     git_for_each_ref} tools (not tracked: Spock's file picker calls them often)
    * @param applyChangeTool backs {@code git_apply_files}
    */
   public GitAgentMcpTools(
@@ -64,6 +67,7 @@ public class GitAgentMcpTools implements McpToolProvider {
       DeepCodeReviewTool deepCodeReviewTool,
       GenerateWithPlanTool generateWithPlanTool,
       CreateAppTool createAppTool,
+      EnhanceAppTool enhanceAppTool,
       ToolRunTracker tracker,
       RepoReadTools repoReadTools,
       ApplyChangeTool applyChangeTool) {
@@ -74,6 +78,7 @@ public class GitAgentMcpTools implements McpToolProvider {
     this.deepCodeReviewTool = deepCodeReviewTool;
     this.generateWithPlanTool = generateWithPlanTool;
     this.createAppTool = createAppTool;
+    this.enhanceAppTool = enhanceAppTool;
     this.tracker = tracker;
     List<ToolDefinition> all =
         new ArrayList<>(
@@ -84,7 +89,8 @@ public class GitAgentMcpTools implements McpToolProvider {
                 buildFixIssueTool(),
                 buildDeepCodeReviewTool(),
                 buildGenerateWithPlanTool(),
-                buildCreateAppTool()));
+                buildCreateAppTool(),
+                buildEnhanceAppTool()));
     all.addAll(repoReadTools.definitions());
     all.add(buildApplyChangeTool(applyChangeTool));
     all.add(buildDiscardTool(applyChangeTool));
@@ -314,23 +320,34 @@ public class GitAgentMcpTools implements McpToolProvider {
         "Scaffolds a new application from a plain-English description and commits it to a local "
             + "git repository under {workspace}/new/. Supports three component types — "
             + "react (Vite + TypeScript), react-native (Expo + TypeScript), and backend "
-            + "(Spring Boot 3 / Java 21 / Gradle) — or any combination. "
-            + "For combinations, each component gets its own repo suffixed with -web, -mobile, or -api. "
-            + "Returns local paths and push instructions for each created repo. Generates one file "
-            + "per model call, so it can take a long time. "
+            + "(Spring Boot 3 / Java / Gradle) — or any combination. "
+            + "For combinations, each component gets its own repo suffixed with -web, -mobile, or -api; "
+            + "a backend with a frontend shares one OpenAPI contract (openapi.yaml). Each app is "
+            + "built, and build errors are repaired before the commit. Returns local paths, build "
+            + "results and push instructions for each created repo. Generates one file per model "
+            + "call, so it can take an hour or more. "
             + "Use this when the user wants to create, scaffold, or bootstrap a new application.",
         List.of(
             new ToolParameter(
                 "description", "Plain-English description of what the application should do."),
             new ToolParameter(
-                "baseName",
-                "Base git repository name (e.g. 'todo-app'). "
-                    + "Used as-is for a single type; suffixed (-web, -mobile, -api) for combinations."),
-            new ToolParameter(
                 "type",
                 "One or more component types separated by + or comma: "
                     + "react, react-native (or mobile), backend (or api). "
-                    + "Examples: 'react', 'backend', 'react+backend', 'react+react-native+backend'.")),
+                    + "Examples: 'react', 'backend', 'react+backend', 'react+react-native+backend'."),
+            new ToolParameter(
+                "baseName",
+                "Base git repository name (e.g. 'todo-app'). Used as-is for a single type; "
+                    + "suffixed (-web, -mobile, -api) for combinations. Leave it out to have one "
+                    + "chosen from the description.",
+                true),
+            new ToolParameter(
+                "port",
+                "Port the backend listens on (and the frontend's dev proxy targets), 1024–65535. "
+                    + "Leave it out for the default ("
+                    + "git-agent.create-app.default-port).",
+                true,
+                ToolParameter.Type.INTEGER)),
         prompt -> {
           String lower = prompt.toLowerCase();
           return lower.contains("create_app")
@@ -345,11 +362,54 @@ public class GitAgentMcpTools implements McpToolProvider {
         },
         (args, memoryKey) -> {
           String description = args.path("description").asText();
-          String baseName = args.path("baseName").asText();
+          String baseName = args.path("baseName").asText("");
           String type = args.path("type").asText();
+          Integer port = intArg(args.path("port"));
           return run(
-              "create_app", args, () -> createAppTool.createApp(description, baseName, type));
+              "create_app", args, () -> createAppTool.createApp(description, baseName, type, port));
         });
+  }
+
+  private ToolDefinition buildEnhanceAppTool() {
+    return ToolDefinition.of(
+        "enhance_app",
+        "Changes an app that create_app scaffolded under {workspace}/new/: adds what it missed or "
+            + "redoes what it got wrong, from a plain-English change request. Plans the files to "
+            + "change, create or delete, rewrites them, updates the shared OpenAPI contract when "
+            + "the API changes, builds and repairs, then commits on the repo's current branch "
+            + "(the report says how to undo it). The repos must have no uncommitted changes. "
+            + "Takes many minutes. Use this when the user wants to fix or extend an app "
+            + "create_app made.",
+        List.of(
+            new ToolParameter(
+                "name",
+                "The app: a repo create_app reported (e.g. 'shop-api'), or the base name of a "
+                    + "set (e.g. 'shop' changes shop-api, shop-web and shop-mobile together)."),
+            new ToolParameter(
+                "description",
+                "What to add or change, e.g. 'list a department's employees with their roles' or "
+                    + "'use /api/employees instead of /api/employee'.")),
+        prompt -> prompt.toLowerCase().contains("enhance_app"),
+        (args, memoryKey) -> {
+          String name = args.path("name").asText();
+          String description = args.path("description").asText();
+          return run("enhance_app", args, () -> enhanceAppTool.enhanceApp(name, description));
+        });
+  }
+
+  /** An integer argument sent as a number or a numeric string; {@code null} when absent. */
+  static Integer intArg(JsonNode node) {
+    if (node.isIntegralNumber()) {
+      return node.asInt();
+    }
+    String text = node.asText("").strip();
+    if (text.matches("\\d{1,9}")) {
+      return Integer.valueOf(text);
+    }
+    if (!text.isEmpty() && !node.isMissingNode() && !node.isNull()) {
+      throw new IllegalArgumentException("Not a whole number: " + text);
+    }
+    return null;
   }
 
   private ToolDefinition buildGenerateWithPlanTool() {

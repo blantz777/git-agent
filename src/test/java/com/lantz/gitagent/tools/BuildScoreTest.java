@@ -1,0 +1,94 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class BuildScoreTest {
+
+  private static final Map<String, String> FILES =
+      Map.of(
+          "src/main/java/p/Foo.java", "x",
+          "src/test/java/p/FooTest.java", "x",
+          "src/pages/A.tsx", "x");
+
+  private static BuildScore failed(String output) {
+    return BuildScore.of(new BuildVerifier.Result(BuildVerifier.Status.FAILED, output), FILES);
+  }
+
+  @Test
+  void passedAndSkipped() {
+    assertThat(BuildScore.of(new BuildVerifier.Result(BuildVerifier.Status.PASSED, "ok"), FILES))
+        .isEqualTo(new BuildScore(BuildScore.PASSED, 0, List.of()));
+    assertThat(
+            BuildScore.of(new BuildVerifier.Result(BuildVerifier.Status.SKIPPED, "off"), FILES)
+                .stage())
+        .isEqualTo(BuildScore.PASSED);
+    assertThat(new BuildScore(BuildScore.PASSED, 0, List.of()).describe()).isEqualTo("passes");
+  }
+
+  @Test
+  void codeErrors_distinctAndPathsCut() {
+    String out =
+        "/abs/repo/src/main/java/p/Foo.java:3: error: cannot find symbol\n"
+            + "/abs/repo/src/test/java/p/FooTest.java:9: error: x\n"
+            + "  /abs/repo/src/main/java/p/Foo.java:3: error: cannot find symbol\n"
+            + "2 errors\n";
+    BuildScore s = failed(out);
+    assertThat(s.stage()).isEqualTo(BuildScore.CODE);
+    assertThat(s.errors()).isEqualTo(2);
+    assertThat(s.firstErrors())
+        .containsExactly(
+            "src/main/java/p/Foo.java:3: error: cannot find symbol",
+            "src/test/java/p/FooTest.java:9: error: x");
+    assertThat(s.describe()).isEqualTo("the app's code doesn't compile, 2 error lines");
+  }
+
+  @Test
+  void testErrorsOnly() {
+    BuildScore s = failed("/abs/src/test/java/p/FooTest.java:9: error: x\n");
+    assertThat(s.stage()).isEqualTo(BuildScore.TESTS);
+    assertThat(s.describe()).isEqualTo("only tests don't compile, 1 error line");
+  }
+
+  @Test
+  void typeScriptErrors_atMostThreeShown() {
+    BuildScore s =
+        failed(
+            "src/pages/A.tsx(1,1): error TS1: a\nsrc/pages/A.tsx(2,1): error TS1: b\n"
+                + "src/pages/A.tsx(3,1): error TS1: c\nsrc/pages/A.tsx(4,1): error TS1: d\n");
+    assertThat(s.stage()).isEqualTo(BuildScore.CODE);
+    assertThat(s.errors()).isEqualTo(4);
+    assertThat(s.firstErrors()).hasSize(BuildScore.SHOWN);
+  }
+
+  @Test
+  void setupErrors() {
+    BuildScore s = failed("npm error code ETARGET\nnpm error notarget No matching version\n");
+    assertThat(s.stage()).isEqualTo(BuildScore.SETUP);
+    assertThat(s.errors()).isEqualTo(2);
+    assertThat(s.describe()).startsWith("dependencies or build setup fail");
+  }
+
+  @Test
+  void laterErrors_andUnknown() {
+    BuildScore s = failed("FooTest > bar() FAILED\n");
+    assertThat(s.stage()).isEqualTo(BuildScore.LATER);
+    assertThat(s.errors()).isEqualTo(1);
+    BuildScore unknown = failed(null);
+    assertThat(unknown.stage()).isEqualTo(BuildScore.LATER);
+    assertThat(unknown.describe()).isEqualTo("compiles; a later step fails");
+  }
+
+  @Test
+  void worseThan() {
+    BuildScore code3 = new BuildScore(BuildScore.CODE, 3, List.of());
+    assertThat(new BuildScore(BuildScore.SETUP, 1, List.of()).worseThan(code3)).isTrue();
+    assertThat(new BuildScore(BuildScore.CODE, 4, List.of()).worseThan(code3)).isTrue();
+    assertThat(new BuildScore(BuildScore.CODE, 3, List.of()).worseThan(code3)).isFalse();
+    assertThat(new BuildScore(BuildScore.CODE, 1, List.of()).worseThan(code3)).isFalse();
+    assertThat(new BuildScore(BuildScore.TESTS, 9, List.of()).worseThan(code3)).isFalse();
+  }
+}

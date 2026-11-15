@@ -1,14 +1,15 @@
 # git-agent — Autonomous AI Coding Agent
 
-Spring Boot 3.5.16 service (port **8082**) that exposes seven AI-powered tools, plus four
-model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_apply_files`,
-`git_push_delete`), over the MCP
+Spring Boot 3.5.16 service (port **8082**) that exposes eight AI-powered tools, plus five
+model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_for_each_ref`,
+`git_apply_files`, `git_push_delete`), over the MCP
 protocol (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
 working directory (a `git clone --local` of a bare cache), run one or more LLM pipelines, and
 return a markdown result. Write-back tools commit to
 a `git-agent/<tool>/<source-branch>/<timestamp>` proposal branch and push to origin — the source
 branch is never modified. `create_app` works differently: it scaffolds a new repo from scratch in
-`{workspace}/new/` rather than operating on an existing one.
+`{workspace}/new/` rather than operating on an existing one, and `enhance_app` changes such a repo
+with a commit on its current branch.
 
 ## Build & run
 
@@ -31,9 +32,14 @@ A standalone `./gradlew bootJar` in this directory also works, but resolves the 
 ```
 
 Deployed as the launchd system daemon `com.lantz.git-agent` on defiant (plist in `deploy/`, runs
-`run.sh` from this checkout). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and calls
-`./restart.sh` (`cluster-build/ops/restart-service.sh`: `launchctl kickstart` + wait for
-`/actuator/health`). Claude runs `deploy.sh` only after the user approves each deploy.
+`run.sh` from this checkout, which starts `~/ai-env/git-agent/git-agent-*.jar`, or `build/libs` if
+that is missing). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and hands it to
+`cluster-build/ops/activate.sh`: the jar is kept as a release in `~/ai-env/git-agent/releases` (newest 3)
+and copied into `~/ai-env/git-agent`, `./restart.sh` restarts the daemon, and `ops/smoke.sh git-agent`
+checks health, Ollama and all 13 MCP tools; a failed smoke test puts the previous release back.
+`./deploy.sh --rollback` goes back one release, `--list` shows them. Since 2026-11-14 a local
+`bootJar` no longer replaces the jar the service runs. Claude runs `deploy.sh` only after the user
+approves each deploy.
 
 Unlike ai-router, git-agent has no ONNX/gRPC native libraries. `./run.sh` is a plain
 `java -jar` with no extra JVM flags.
@@ -52,7 +58,10 @@ curl -s localhost:8082/actuator/health
 Status page at `http://defiant.blantz.net:8082/` (`static/index.html`): Ollama role cards
 (planner/coder/critic → model, endpoint, context, live up/down), in-flight tool runs with elapsed
 time, the last 50 finished runs (outcome, duration, report headline or exception, proposal
-branch), and the effective config. It polls `GET /api/status` every 5 s and
+branch), the effective config, and a log viewer (the end of `git-agent.log-file`, default
+`logs/git-agent.log`, the launchd `StandardOutPath`; `run.sh` starts it fresh at each launchd start and
+keeps the one before as `logs/git-agent.previous.log`), via `GET /api/status/log?lines=N`; filter and
+warnings-only in the page). Clicking a run's Arguments opens them in full (`ToolRun.fullArgs`). It polls `GET /api/status` every 5 s and
 `GET /api/status/ollama` every 30 s. Run history is in memory only — it is empty after a restart.
 
 ## Source layout
@@ -82,7 +91,7 @@ src/main/java/com/lantz/gitagent/
 │                                  the server; startProposalBranch(); pushProposalBranch(); remove();
 │                                  newRunId() = timestamp + random suffix
 ├── mcp/
-│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all eleven tools;
+│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all thirteen tools;
 │                                  mcpServerName() = "git-agent"; every handler goes through
 │                                  run(), which records the call in ToolRunTracker
 ├── status/
@@ -102,7 +111,8 @@ src/main/java/com/lantz/gitagent/
 │   ├── BuildVerifier.java         Links included sibling builds (../build-logic) next to the clone,
 │   │                              then runs git-agent.verify.command (sh -c) in it; PASSED /
 │   │                              FAILED / SKIPPED (disabled, or ./gradlew missing); output tail
-│   ├── RepoReadTools.java         git_ls_tree / git_cat_file: JSON reads of the bare cache (Spock)
+│   ├── RepoReadTools.java         git_ls_tree / git_cat_file / git_for_each_ref: JSON reads of the
+│   │                              bare cache (Spock)
 │   ├── ApplyChangeTool.java       git_apply_files: reviewed whole files → base-blob check → build
 │   │                              check → commit + push git-agent/apply/<branch>/<run> (Spock)
 │   ├── ReviewFileTool.java        Read-only: ReviewPipeline on one file
@@ -119,10 +129,19 @@ src/main/java/com/lantz/gitagent/
 │   │                              Acceptance) loop, max 3 attempts; build failure skips critics and
 │   │                              becomes the rework feedback; isApproved()/parseAcceptanceResponse()
 │   │                              package-private for unit tests
-│   └── CreateAppTool.java         Scaffold: Plan (numbered file list) → Coder one call per file
-│                                  (plan + earlier files as context) → write → git init + commit;
-│                                  falls back to one multi-file call if no paths parse from the plan;
-│                                  binary paths skipped; refuses an existing new/{repoName}
+│   ├── CreateAppTool.java         Scaffold: [name chosen if none] → [OpenAPI contract for a
+│   │                              backend + frontend] → Plan (numbered file list) → Coder one call
+│   │                              per file → write → provided files → build + repair → git init +
+│   │                              commit; falls back to one multi-file call if no paths parse
+│   ├── EnhanceAppTool.java        Changes a create_app repo (or -api/-web/-mobile set): [contract
+│   │                              update] → change plan (write / DELETE per file) → Coder per file
+│   │                              → build + repair → commit on the current branch (undo in report)
+│   ├── SkillLibrary.java          Agent Skills for git-agent's own prompts: classpath
+│   │                              skills/<name>/SKILL.md, attached per tool (git-agent.tool-skills)
+│   └── AppGenerator.java          Shared by both: per-file coder prompt (contract, declarations of
+│                                  every other file, full text of related ones), single-file clean-
+│                                  up, contract + name prompts, Gradle wrapper / contract /
+│                                  .gitignore, build with planner-diagnosed repair rounds
 └── util/
     ├── FileWalker.java            Resolves a path in the tree to sorted .java files; always excludes
     │                              src/test/ at any depth; repoRelativePath() uses forward slashes
@@ -142,9 +161,11 @@ src/main/java/com/lantz/gitagent/
 | `add_unit_tests` | `AddUnitTestsTool` | Write-back | Coder (test gen) → build → repair once → commit + push |
 | `fix_issue` | `FixIssueTool` | Write-back | Coder (minimal fix) → build → retry once → commit + push |
 | `generate_with_plan` | `GenerateWithPlanTool` | Write-back | Plan → Sanity → Coder → Build → Critics → Acceptance (loop) |
-| `create_app` | `CreateAppTool` | Scaffold | Plan (file tree) → Coder (per file) → write → git init + commit |
+| `create_app` | `CreateAppTool` | Scaffold | [Contract] → Plan (file tree) → Coder (per file) → build + repair → git init + commit |
+| `enhance_app` | `EnhanceAppTool` | Scaffold | [Contract update] → change plan → Coder (per file) → build + repair → commit on the current branch |
 | `git_ls_tree` | `RepoReadTools` | Read-only | None. `ref` `repo:branch[:dir]` → JSON `{files[], truncated}` (≤ 5000); no ref → `{repos[]}` |
 | `git_cat_file` | `RepoReadTools` | Read-only | None. `ref` `repo:branch:path` → JSON `{path, blob, content}` (≤ 1 MB, text only) |
+| `git_for_each_ref` | `RepoReadTools` | Read-only | None. optional `repo` → JSON `{repos:[{repo, branches:[{branch, source, sourceExists, merged, ahead, commit, date, subject}]} \| {repo, error}]}`, oldest first, every repo (fetched) or one (Spock's "git-agent branches") |
 | `git_push_delete` | `ApplyChangeTool` | Write-back | None. `ref` `repo:git-agent/…` → deletes that branch from the server → JSON `{branch, deleted}`; any other branch is refused (Spock's "Discard branch") |
 | `git_apply_files` | `ApplyChangeTool` | Write-back | None. `files` (JSON string `[{path, content, base}]`) → base-blob check → write → build check → commit + push `git-agent/apply/<branch>/<run>` → JSON `{branch, commit, build, buildOutput?, files[]}` or `{error[, conflicts[]]}` |
 
@@ -157,6 +178,10 @@ page; `git_apply_files` is (ref and paths only, never content). `git_apply_files
 what the user reviewed (no model, no repair): a file whose blob on the branch isn't its `base`
 (or that exists when no `base` was given) is a conflict and nothing is pushed; a failed build is
 still committed, tagged `[does-not-compile]`.
+`git_for_each_ref` (2026-11-13) lists every `git-agent/…` branch with its source (read from the
+name), whether that still exists, how many commits it is ahead (`rev-list --count
+source..branch`) and its tip, so Spock can show old unmerged branches next to a Delete button
+(which calls `git_push_delete`); the nightly prune never deletes unmerged ones.
 
 Commit-message tags on write-back commits: `[git-agent]` always; `[max-retries]` when
 `generate_with_plan` ran out of attempts without an ACCEPT; `[does-not-compile]` when the build
@@ -164,16 +189,105 @@ check still failed after the retry. Reports from the tools that build (`fix_issu
 `add_unit_tests`, `generate_with_plan`) have a **Build check:** line and, on failure, the tail of
 the build output.
 
-### create_app type → tech stack
+### create_app and enhance_app
 
-| `type` value | Stack scaffolded | Repo suffix (multi-type) |
-|---|---|---|
-| `react` (alias: none) | Vite 5 + React 18 + TypeScript + CSS modules | `-web` |
-| `react-native` (aliases: `reactnative`, `mobile`) | Expo SDK + TypeScript + Expo Router | `-mobile` |
-| `backend` (aliases: `api`, `server`, `spring`) | Spring Boot 3 + Java 21 + Gradle (Kotlin DSL) | `-api` |
+| `type` value | Stack scaffolded | Repo suffix (multi-type) | Build check |
+|---|---|---|---|
+| `react` | Vite 5 + React 18 + TypeScript | `-web` | `npm install` + `tsc --noEmit` + `vite build` |
+| `react-native` (`reactnative`, `mobile`) | Expo SDK + TypeScript + Expo Router | `-mobile` | `npm install` + `tsc --noEmit` |
+| `backend` (`api`, `server`, `spring`) | Spring Boot 3.5.16 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
 
-Multiple types are separated by `+` or `,` (e.g. `react+backend`). Each gets its own repo.
-Output is written to `{workspace}/new/{repoName}/` as a committed git repo ready to push.
+Multiple types are separated by `+` or `,` (e.g. `react+backend`); each gets its own repo under
+`{workspace}/new/{repoName}/`, committed and ready to push. Arguments: `description` and `type`
+required; `baseName` optional (the planner suggests one, made free with `-2`, `-3`, …); `port`
+optional (the backend's `server.port` and the frontend's proxy target; default
+`git-agent.create-app.default-port`, 8180, since 8080 is the router's on defiant).
+
+Why it works the way it does (the 2026-11-12 company-admin run, where neither app built — see
+`Ai-router/documentation/pending/Claude_Code_Frontend_Design.md`):
+
+- **Contract.** A backend with a frontend gets one OpenAPI 3 contract (`openapi.yaml`, written by
+  the planner, checked with SnakeYAML, one retry) in both repos and in every planner and coder
+  prompt, so paths and schemas agree (they didn't: `/employees` vs `/employee`).
+- **Context.** Each coder prompt has the declarations of every other file (Java members and
+  mapping annotations, TS exports, the start of config files) and the full text of as many files
+  as fit in 40,000 characters, those named in the task first. Before, later files saw only the
+  first ~40,000 characters of earlier ones, and names drifted.
+- **Paths per repo.** Every planner prompt says paths are relative to the repo root and the repo
+  holds only its own part; `AppGenerator.inRepo` drops a leading `<repoName>/` and leaves out
+  paths under `frontend/`, `backend/`, `web/`, `client/`, `ui/`, `server/`, `api/` or `mobile/`.
+  In the 2026-11-13 run the backend's files all went under `hr-payroll-tracker-api/` next to a
+  `frontend/` folder, Gradle found no build at the root, and all three repair rounds were spent
+  on "does not contain a Gradle build".
+- **Fixed package and build files** (backend). The Java package is `com.example.<name>`
+  (`AppGenerator.javaPackage`: the repo name without `-api`, letters and digits; `enhance_app`
+  uses the existing `*Application.java`'s package) and every prompt says where Java files go.
+  git-agent writes `build.gradle.kts` (Boot + dependency-management plugins, the Java toolchain,
+  web, validation, data-jpa, H2, test) and `settings.gradle.kts` itself (`starterFiles`); the coder
+  is told to use no other library, and a repair round may still edit them. In the second
+  2026-11-13 run the plan's folders said `commanitymanager` while half the classes declared
+  `companymanager` (101 compile errors), and a coder-written `filtering { }` block in
+  `build.gradle.kts` survived all three repair rounds.
+- **One file per answer.** `AppGenerator.singleFile` drops a leading `=== FILE:` line, cuts at a
+  later marker, and cuts a Java file at a second `package` line (the coder had written whole
+  classes twice). It also drops bare tag lines (and lone `<`/`>`) at either end of a non-markup
+  file: in run 3 the coder's own markup (`</parameter>`, `</antThinking>`, `</output>`) ended up
+  in two Java tests and two `.tsx` files, and javac stopped there. And it joins the code blocks of
+  one answer that share the largest block's language (`LlmText.codeJoined`): in run 4 the coder
+  split two files into an imports block and a body block, and keeping only the larger dropped
+  every import. Import-only blocks go first (after a `package` line): in run 5 the coder sent the
+  class, then the missing import in a block of its own, and joined in order it landed after the
+  class.
+- **Provided files.** git-agent writes the Gradle wrapper itself (its own, bundled from
+  `gradlew` + `gradle/wrapper` by `processResources` into `create-app/`), the contract, and the
+  build folders in `.gitignore`; the coder never writes these (`AppGenerator.PROVIDED`).
+- **Build and repair.** The app is built in its folder; on failure the planner reads the end of the
+  build output and lists files to fix, create or `DELETE`, and the coder rewrites each, up to
+  `repair-rounds` times. git-agent adds a "create class X" line for every javac `symbol: class X /
+  location: package <app package>` (run 4's planner never created two missing exception classes in
+  three rounds), and a round rewrites at most 10 files, new and build-output-named ones first
+  (`AppGenerator.focus`; run 4's third round rewrote 31 and fixed nothing). Every project file the
+  build output names (a path with a folder) also gets a repair line (`AppGenerator.namedFileLines`):
+  in run 5 the web planner's answer named no file git-agent could parse, the loop stopped after one
+  round, and tsc's errors in one page stayed. When every error line names a test file (the app's
+  code compiles), the planner is skipped: each failing test is repaired on its own with the full
+  text of the app files it refers to by name and the instruction to change the test, not the code
+  (`AppGenerator.errorFiles`, `isTestFile`, `codeUnderTest`); in run 6 both apps' code compiled but
+  their tests called methods and a constructor by other names or argument orders, and three planner
+  rounds rewrote the code instead. Before each round, a wrong Java import (javac "cannot find
+  symbol" / "package does not exist" on an `import a.b.C;` line) is corrected without a model when
+  `C` is in exactly one other package of the app's own sources or its test compile classpath (read
+  with a Gradle init script; `ImportFixer`): run 7's last API error imported `MockitoExtension` from
+  a Spring package. Each build is scored (`BuildScore`: setup/dependencies < app code doesn't compile
+  < only tests don't < later step < passed, then fewer error lines), and a round that makes the
+  score worse is undone (files written back, new ones deleted): run 7's third web round rewrote
+  `package.json` and turned 7 type errors into a failed install. A coder-written `.json` must parse
+  (`AppGenerator.checkedJson`: strict, a trailing comma removed if that fixes it; `tsconfig*.json`
+  may have comments) or the file isn't written. The report lists each build's score and first
+  errors under "Repair rounds:". A build still failing is committed tagged `[does-not-compile]`, with the
+  output in the report. npm runs with `--ignore-scripts`, since the packages are the model's
+  choice; the build itself still runs generated code (Gradle scripts, Vite config), as every
+  git-agent build check does.
+
+`enhance_app` (`name`, `description`): `name` is a repo under `new/` or the base name of a set (the
+backend is changed first). It refuses a repo with uncommitted changes, updates the contract first
+if the change needs it (planner answers `UNCHANGED` otherwise), plans per repo with every file's
+declarations, rewrites the planned files from their current content, builds and repairs, and
+commits `feat: <change> [git-agent]` on the current branch. The report gives `git reset --hard
+<previous>` to undo. The app's description comes from create_app's first commit subject.
+
+## Agent Skills
+
+git-agent calls Ollama directly, so the router's skill injection never reaches its prompts.
+`SkillLibrary` adds skills itself: `git-agent.tool-skills[<tool>]=<skill>,…` names the skills a
+tool's coder prompt gets, read from `src/main/resources/skills/<name>/SKILL.md` (front matter
+dropped, body in a `<skill name="…">` block after a line saying the model can't run tools). A fixed
+list per tool, not similarity matching: a tool's job is known. A missing skill is logged and left
+out. Wired today: `add_unit_tests` → `increase-code-coverage` (`AddUnitTestsTool.generate`; about
+7.6k characters per test-generation prompt). Another tool needs a `skills.forTool("<tool>")` call
+in its prompt as well as the property.
+
+**Skills live in two places — change both.** A skill git-agent uses is a copy: `Ai-router/src/main/resources/skills/<name>/SKILL.md` (router chat) and `git-agent/src/main/resources/skills/<name>/SKILL.md` (git-agent tool prompts). A change in one location must be made in the other in the same change (`diff -r` the two `skills/<name>` folders to check). Today: `increase-code-coverage`, copied from `~/.claude/skills/increase-code-coverage`.
 
 ## Configuration reference
 
@@ -195,9 +309,10 @@ All properties in `src/main/resources/application.properties`.
 | `git-agent.ssh-key` | blank | Blank (chosen 2026-11-10): the default SSH identity / `~/.ssh/config`. A path is passed as `ssh -i` only if the file exists (otherwise a warning is logged and the default is used) |
 | `git-agent.git-timeout` | `PT10M` | Per git command; the process is killed after this |
 | `git-agent.commit-name` | `git-agent` | Git author/committer name on all proposal commits |
-| `git-agent.commit-email` | `git-agent@local` | Git author/committer email |
-| `git-agent.repos.<name>` | — | Short-name → remote URL, e.g. `Ai-router=ssh://brian@synology.blantz.net:29418/Ai-router.git` |
-| `git-agent.new-repo-url-template` | `ssh://brian@synology.blantz.net:29418/{name}.git` | Remote shown in `create_app` push instructions |
+| `git-agent.commit-email` | `git-agent@blantz.net` | Git author/committer email |
+| `git-agent.log-file` | `logs/git-agent.log` | git-agent's own log (relative to the working directory), shown on the status page |
+| `git-agent.repos.<name>` | — | Short-name → remote URL, e.g. `Ai-router=ssh://git@synology.blantz.net:2222/ai/Ai-router.git` |
+| `git-agent.new-repo-url-template` | `ssh://git@synology.blantz.net:2222/brian/{name}.git` | Remote shown in `create_app` push instructions |
 
 ### Reports and build check
 
@@ -215,6 +330,26 @@ The build check runs in the per-run clone with the service's own JDK and `~/.gra
 a standalone build (not the composite), so for the cluster repos the `com.lantz:*` libraries must be
 in `~/.m2` on the git-agent host (`cd ~/git/ai/cluster-build && ./gradlew publishLibraries`), and Spotless's `spotlessApply` will reformat generated files as part of
 `compileJava` — which is why files are staged after the check.
+
+### create_app / enhance_app (`git-agent.create-app.*`)
+
+| Property | Default | Notes |
+|---|---|---|
+| `default-port` | `8180` | Backend port when the request names none |
+| `java-version` / `spring-boot-version` / `dependency-management-version` | `21` / `3.5.16` / `1.1.7` | Stack given to the planner and coder for backends. The Java 21 toolchain is found by Gradle in SDKMAN |
+| `build-enabled` | `true` | Build and repair before the commit |
+| `backend-build-command` | `./gradlew build --console=plain -q` | Compile and tests |
+| `web-build-command` | `npm install … --ignore-scripts --legacy-peer-deps && npx --no-install tsc --noEmit -p . && npx --no-install vite build` | `--legacy-peer-deps`: a peer-version clash in a dev tool (run 3: stylelint 16 vs a config for 15) stopped the install |
+| `mobile-build-command` | `npm install … --ignore-scripts --legacy-peer-deps && npx --no-install tsc --noEmit -p .` | |
+| `build-timeout` | `PT20M` | Per build |
+| `repair-rounds` | `3` | Planner diagnosis + coder fixes after a failed build |
+| `extra-path` | `/usr/local/bin:/opt/homebrew/bin` | Put in front of `PATH` for app builds: node and npm (the launchd PATH has neither) |
+
+### Skills
+
+| Property | Default | Notes |
+|---|---|---|
+| `git-agent.tool-skills[add_unit_tests]` | `increase-code-coverage` | Skills added to the tool's coder prompt (comma-separated); see "Agent Skills" |
 
 ### Ollama models
 
@@ -371,7 +506,7 @@ entry is in `Ai-router/src/main/resources/mcp.properties`:
 ```properties
 mcp.http.servers[0].name=git-agent
 mcp.http.servers[0].url=${cluster.git-agent.url}
-mcp.http.servers[0].timeout-seconds=3600
+mcp.http.servers[0].timeout-seconds=10800
 mcp.http.servers[0].enabled=true
 mcp.http.servers[0].keyword-match=all
 ```
@@ -388,15 +523,16 @@ many minutes. To use git-agent directly from Claude Code instead, the `~/.claude
     "git-agent": {
       "type": "http",
       "url": "http://defiant.blantz.net:8082/mcp",
-      "timeout": 3600000
+      "timeout": 10800000
     }
   }
 }
 ```
 
 `timeout` is milliseconds. `generate_with_plan` with three coder attempts and build checks can run
-20+ minutes; `deep_code_review` at the 25-file cap and `create_app` (one call per file, per
-component) are similar. Set it generously.
+20+ minutes; `deep_code_review` at the 25-file cap is similar, and `create_app` (one call per file,
+per component, then build and repair) took 51 minutes for a backend + frontend before the build
+check was added. Set it generously; the router's own limit to git-agent is 3 hours.
 
 Both projects use `com.lantz:mcpserver:2.1.0`. If the mcpserver library changes, run
 `./check-all.sh mcpserver` in cluster-build (it checks every dependent) and redeploy both.

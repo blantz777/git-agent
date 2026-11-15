@@ -44,4 +44,38 @@ class ProposalBranchPrunerTest {
     new ProposalBranchPruner(fx.workspace, true).scheduled();
     assertThat(fx.serverBranches()).doesNotContain("git-agent/apply/main/r1");
   }
+
+  @Test
+  void proposalBranches_reportSourceAheadAndTip_oldestFirst() {
+    GitFixture fx = withBranches();
+    fx.pushCommit("git-agent/odd-shape", "c.txt", "c\n", "odd");
+    fx.pushCommit("git-agent/apply/gone/r3", "d.txt", "d\n", "no source");
+    List<GitWorkspace.ProposalBranch> branches = fx.workspace.proposalBranches("demo");
+    assertThat(branches)
+        .extracting(GitWorkspace.ProposalBranch::branch)
+        .containsExactlyInAnyOrder(
+            "git-agent/apply/main/r1",
+            "git-agent/apply/main/r2",
+            "git-agent/odd-shape",
+            "git-agent/apply/gone/r3");
+    GitWorkspace.ProposalBranch r1 = find(branches, "git-agent/apply/main/r1");
+    assertThat(r1.merged()).isTrue();
+    assertThat(r1.subject()).isEqualTo("merged");
+    assertThat(r1.date()).isNotBlank();
+    GitWorkspace.ProposalBranch r2 = find(branches, "git-agent/apply/main/r2");
+    assertThat(r2.source()).isEqualTo("main");
+    assertThat(r2.ahead()).isEqualTo(1);
+    assertThat(r2.merged()).isFalse();
+    GitWorkspace.ProposalBranch odd = find(branches, "git-agent/odd-shape");
+    assertThat(odd.source()).isNull();
+    assertThat(odd.ahead()).isEqualTo(-1);
+    GitWorkspace.ProposalBranch gone = find(branches, "git-agent/apply/gone/r3");
+    assertThat(gone.sourceExists()).isFalse();
+    assertThat(gone.merged()).isFalse();
+  }
+
+  private static GitWorkspace.ProposalBranch find(
+      List<GitWorkspace.ProposalBranch> branches, String name) {
+    return branches.stream().filter(b -> b.branch().equals(name)).findFirst().orElseThrow();
+  }
 }

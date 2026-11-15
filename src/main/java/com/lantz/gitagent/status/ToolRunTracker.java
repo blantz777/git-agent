@@ -6,8 +6,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
@@ -33,6 +35,9 @@ public class ToolRunTracker {
 
   /** Longest argument value / error message kept on a run. */
   static final int MAX_TEXT = 200;
+
+  /** Longest argument value kept in full for the status page's popup. */
+  static final int MAX_FULL_TEXT = 50_000;
 
   private static final Pattern PROPOSAL_BRANCH = Pattern.compile("git-agent/[\\w./-]+[\\w]");
 
@@ -69,7 +74,16 @@ public class ToolRunTracker {
     long id = ids.incrementAndGet();
     ToolRun run =
         new ToolRun(
-            id, tool, summarise(args), clock.instant(), null, 0, ToolRun.RUNNING, null, null);
+            id,
+            tool,
+            summarise(args),
+            fullArgs(args),
+            clock.instant(),
+            null,
+            0,
+            ToolRun.RUNNING,
+            null,
+            null);
     inFlight.put(id, run);
     try {
       String result = body.call();
@@ -115,6 +129,7 @@ public class ToolRunTracker {
             run.id(),
             run.tool(),
             run.args(),
+            run.fullArgs(),
             run.started(),
             finished,
             Duration.between(run.started(), finished).toMillis(),
@@ -140,6 +155,32 @@ public class ToolRunTracker {
       }
     }
     return out.toString();
+  }
+
+  /**
+   * Every argument as written (text as is, anything else as JSON), each value cut to {@link
+   * #MAX_FULL_TEXT}.
+   *
+   * @param args the tool arguments, or {@code null}
+   * @return name → value, in argument order
+   */
+  static Map<String, String> fullArgs(JsonNode args) {
+    Map<String, String> out = new LinkedHashMap<>();
+    if (args != null) {
+      for (Map.Entry<String, JsonNode> f : args.properties()) {
+        String value =
+            f.getValue().isTextual() ? f.getValue().asText() : f.getValue().toPrettyString();
+        out.put(
+            f.getKey(),
+            value.length() <= MAX_FULL_TEXT
+                ? value
+                : value.substring(0, MAX_FULL_TEXT)
+                    + "\n… (cut at "
+                    + MAX_FULL_TEXT
+                    + " characters)");
+      }
+    }
+    return Collections.unmodifiableMap(out);
   }
 
   /** First non-blank line of the report, without markdown heading/bold markers. */

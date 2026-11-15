@@ -197,6 +197,25 @@ class ToolRunTrackerTest {
   }
 
   @Test
+  void fullArgs_keepsValuesWholeUpToTheLimit() throws Exception {
+    ObjectNode a = JsonNodeFactory.instance.objectNode();
+    a.put("description", "line one\n  line two " + "y".repeat(500));
+    a.putArray("files").add("a.java");
+    a.put("huge", "z".repeat(ToolRunTracker.MAX_FULL_TEXT + 10));
+    var full = ToolRunTracker.fullArgs(a);
+    assertThat(full).containsOnlyKeys("description", "files", "huge");
+    assertThat(full.get("description")).isEqualTo("line one\n  line two " + "y".repeat(500));
+    assertThat(full.get("files")).contains("\"a.java\"");
+    assertThat(full.get("huge"))
+        .startsWith("z".repeat(ToolRunTracker.MAX_FULL_TEXT))
+        .endsWith("(cut at " + ToolRunTracker.MAX_FULL_TEXT + " characters)");
+    assertThat(ToolRunTracker.fullArgs(null)).isEmpty();
+
+    tracker.track("t", a, () -> "done");
+    assertThat(tracker.recent().get(0).fullArgs()).isEqualTo(full);
+  }
+
+  @Test
   void headline_cases() {
     assertThat(ToolRunTracker.headline(null)).isEqualTo("(empty report)");
     assertThat(ToolRunTracker.headline(" \n\n## \n")).isEqualTo("(empty report)");

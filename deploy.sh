@@ -1,9 +1,13 @@
 #!/bin/bash
-# Checks and builds git-agent (run.sh runs build/libs in this checkout), then restarts it through
-# launchd. SKIP_CHECKS=1 skips the checks. Any failed step stops the script.
+# Checks and builds git-agent, then cluster-build/ops/activate.sh puts the jar in ~/ai-env/git-agent
+# (keeping the previous releases), restarts it through launchd and smoke-tests it; a failed smoke test
+# rolls back. SKIP_CHECKS=1 skips the checks. --rollback / --list: see below. Any failed step stops it.
 set -euo pipefail
+
+# --rollback: the previous release, restarted and smoke-tested; --list: the releases kept.
+case "${1:-}" in --rollback | --list) exec "$(dirname "$0")/../cluster-build/ops/activate.sh" git-agent "$1" ;; esac
 GIT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$GIT/cluster-build"
 [[ "${SKIP_CHECKS:-0}" == 1 ]] || ./check-all.sh git-agent
 ./gradlew :git-agent:clean :git-agent:bootJar
-"$GIT/git-agent/restart.sh"
+"$GIT/cluster-build/ops/activate.sh" git-agent "$GIT"/git-agent/build/libs/git-agent-*.jar

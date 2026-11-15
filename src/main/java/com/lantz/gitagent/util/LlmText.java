@@ -72,6 +72,100 @@ public final class LlmText {
   }
 
   /**
+   * Like {@link #code}, for an answer that is one whole file: when it holds several fenced blocks,
+   * the blocks in the same language as the largest one are joined in order. Models sometimes split
+   * a file into an imports block and a body block; {@link #code} keeps only the larger and drops
+   * the imports (two files in create_app's 2026-11-14 run 4).
+   *
+   * @param raw the model's answer
+   * @return the file's text, ending in a newline, or {@code ""}
+   */
+  public static String codeJoined(String raw) {
+    String text = prose(raw);
+    List<String> lines = text.lines().toList();
+    List<int[]> blocks = fencedBlocks(lines);
+    if (blocks.size() < 2) {
+      return code(raw);
+    }
+    String lang = language(lines.get(largest(blocks)[0]));
+    List<List<String>> imports = new ArrayList<>();
+    List<List<String>> bodies = new ArrayList<>();
+    for (int[] b : blocks) {
+      if (language(lines.get(b[0])).equals(lang)) {
+        List<String> block = trimBlank(lines.subList(b[0] + 1, b[1]));
+        (importsOnly(block) ? imports : bodies).add(block);
+      }
+    }
+    // Import-only blocks go first (after a leading package line): in run 5 the coder sent the
+    // class, then "add this import" in a block of its own, and joined in order the import landed
+    // after the class.
+    List<String> body = join(bodies);
+    int at = 0;
+    while (at < body.size() && body.get(at).isBlank()) {
+      at++;
+    }
+    at = at < body.size() && body.get(at).strip().startsWith("package ") ? at + 1 : 0;
+    List<String> out = new ArrayList<>(body.subList(0, at));
+    int rest = at;
+    while (at > 0 && rest < body.size() && body.get(rest).isBlank()) {
+      rest++;
+    }
+    if (!imports.isEmpty()) {
+      if (at > 0) {
+        out.add("");
+      }
+      out.addAll(join(imports));
+      if (rest < body.size()) {
+        out.add("");
+      }
+    }
+    out.addAll(body.subList(imports.isEmpty() ? at : rest, body.size()));
+    String joined = String.join("\n", out).strip();
+    return joined.isEmpty() ? "" : joined + "\n";
+  }
+
+  /** {@code lines} without blank lines at either end. */
+  private static List<String> trimBlank(List<String> lines) {
+    int from = 0;
+    int to = lines.size();
+    while (from < to && lines.get(from).isBlank()) {
+      from++;
+    }
+    while (to > from && lines.get(to - 1).isBlank()) {
+      to--;
+    }
+    return lines.subList(from, to);
+  }
+
+  /** The blocks' lines, one blank line between blocks. */
+  private static List<String> join(List<List<String>> blocks) {
+    List<String> out = new ArrayList<>();
+    for (List<String> block : blocks) {
+      if (!out.isEmpty()) {
+        out.add("");
+      }
+      out.addAll(block);
+    }
+    return out;
+  }
+
+  private static final java.util.regex.Pattern IMPORT_LINE =
+      java.util.regex.Pattern.compile("^\\s*(import|package|from)\\s.*");
+
+  /** Whether every non-blank line of {@code block} is an import (or package) line. */
+  private static boolean importsOnly(List<String> block) {
+    List<String> code = block.stream().filter(l -> !l.isBlank()).toList();
+    return !code.isEmpty() && code.stream().allMatch(l -> IMPORT_LINE.matcher(l).matches());
+  }
+
+  /** The first word after a fence's backticks, lower case ({@code ""} if none). */
+  private static String language(String fence) {
+    String info = fence.strip().replaceFirst("^`{3,}|^~{3,}", "").strip();
+    int space = info.indexOf(' ');
+    return (space < 0 ? info : info.substring(0, space)).toLowerCase(java.util.Locale.ROOT);
+  }
+
+  /**
    * Returns {@code text} limited to {@code maxLines} lines, with a note saying how many were cut.
    *
    * @param text text to limit

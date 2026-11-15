@@ -1,6 +1,7 @@
 package com.lantz.gitagent.status;
 
 import java.time.Instant;
+import java.util.Map;
 
 /**
  * One MCP tool call, as shown on the status page.
@@ -8,6 +9,8 @@ import java.time.Instant;
  * @param id sequence number, unique since startup
  * @param tool MCP tool name
  * @param args summary of the call's arguments
+ * @param fullArgs every argument in full (name → value), each value at most {@link
+ *     ToolRunTracker#MAX_FULL_TEXT} characters; the status page shows it on a click
  * @param started when the call arrived
  * @param finished when it returned or threw; {@code null} while running
  * @param durationMs run time in milliseconds (elapsed so far while running)
@@ -19,6 +22,7 @@ public record ToolRun(
     long id,
     String tool,
     String args,
+    Map<String, String> fullArgs,
     Instant started,
     Instant finished,
     long durationMs,
@@ -42,6 +46,6 @@ public record ToolRun(
    * @return the copy
    */
   ToolRun withDuration(long ms) {
-    return new ToolRun(id, tool, args, started, finished, ms, outcome, detail, branch);
+    return new ToolRun(id, tool, args, fullArgs, started, finished, ms, outcome, detail, branch);
   }
 }

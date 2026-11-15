@@ -46,6 +46,7 @@ public class AddUnitTestsTool {
   private final OllamaChatModel coderModel;
   private final BuildVerifier verifier;
   private final GitAgentProperties props;
+  private final SkillLibrary skills;
 
   /**
    * Creates the tool.
@@ -55,18 +56,21 @@ public class AddUnitTestsTool {
    * @param coderModel Ollama chat model used to generate each test class
    * @param verifier compiles the working tree before committing
    * @param props git-agent configuration (report size limits)
+   * @param skills the skills added to the coder prompt ({@code git-agent.tool-skills})
    */
   public AddUnitTestsTool(
       GitWorkspace workspace,
       GitRunner git,
       @Qualifier("coderChatModel") OllamaChatModel coderModel,
       BuildVerifier verifier,
-      GitAgentProperties props) {
+      GitAgentProperties props,
+      SkillLibrary skills) {
     this.workspace = workspace;
     this.git = git;
     this.coderModel = coderModel;
     this.verifier = verifier;
     this.props = props;
+    this.skills = skills;
   }
 
   /**
@@ -177,10 +181,15 @@ public class AddUnitTestsTool {
 
   private String generate(File treeDir, String sourceRel, String feedback) {
     String source = ToolSupport.read(new File(treeDir, sourceRel), sourceRel);
-    String prompt = CODER_PROMPT + "\n\nFile: " + sourceRel + "\n\n" + source;
-    if (feedback != null) {
-      prompt += "\n\n" + feedback;
-    }
+    String prompt =
+        CODER_PROMPT
+            + skills.forTool("add_unit_tests")
+            + "\n\nFile: "
+            + sourceRel
+            + "\n\n"
+            + source
+            + (feedback == null ? "" : "\n\n" + feedback)
+            + "\n\nOutput ONLY the Java source of the test class.";
     return ToolSupport.chatCode(coderModel, prompt);
   }
 

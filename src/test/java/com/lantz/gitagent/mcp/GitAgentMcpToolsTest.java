@@ -18,6 +18,7 @@ import com.lantz.gitagent.tools.ApplyChangeTool;
 import com.lantz.gitagent.tools.CreateAppTool;
 import com.lantz.gitagent.tools.DeepCodeReviewTool;
 import com.lantz.gitagent.tools.DocumentFileTool;
+import com.lantz.gitagent.tools.EnhanceAppTool;
 import com.lantz.gitagent.tools.FixIssueTool;
 import com.lantz.gitagent.tools.GenerateWithPlanTool;
 import com.lantz.gitagent.tools.RepoReadTools;
@@ -39,6 +40,7 @@ class GitAgentMcpToolsTest {
   DeepCodeReviewTool deep = mock(DeepCodeReviewTool.class);
   GenerateWithPlanTool generate = mock(GenerateWithPlanTool.class);
   CreateAppTool create = mock(CreateAppTool.class);
+  EnhanceAppTool enhance = mock(EnhanceAppTool.class);
   ApplyChangeTool apply = mock(ApplyChangeTool.class);
   ToolRunTracker tracker = new ToolRunTracker();
   GitAgentMcpTools tools;
@@ -55,6 +57,7 @@ class GitAgentMcpToolsTest {
             deep,
             generate,
             create,
+            enhance,
             tracker,
             new RepoReadTools(mock(GitWorkspace.class)),
             apply);
@@ -131,8 +134,10 @@ class GitAgentMcpToolsTest {
             "deep_code_review",
             "generate_with_plan",
             "create_app",
+            "enhance_app",
             "git_ls_tree",
             "git_cat_file",
+            "git_for_each_ref",
             "git_apply_files",
             "git_push_delete");
     assertThat(tools.toolDefinitions()).allSatisfy(d -> assertThat(d.description()).isNotBlank());
@@ -141,7 +146,13 @@ class GitAgentMcpToolsTest {
         .containsExactly("ref", "description");
     assertThat(byName.get("create_app").parameters())
         .extracting(ToolParameter::name)
-        .containsExactly("description", "baseName", "type");
+        .containsExactly("description", "type", "baseName", "port");
+    assertThat(byName.get("create_app").parameters())
+        .extracting(ToolParameter::optional)
+        .containsExactly(false, false, true, true);
+    assertThat(byName.get("enhance_app").parameters())
+        .extracting(ToolParameter::name)
+        .containsExactly("name", "description");
   }
 
   @Test
@@ -231,9 +242,19 @@ class GitAgentMcpToolsTest {
 
   @Test
   void createApp() throws Exception {
-    when(create.createApp("d", "b", "react")).thenReturn("created");
+    when(create.createApp("d", "b", "react", null)).thenReturn("created");
     assertThat(call("create_app", args("description", "d", "baseName", "b", "type", "react")))
         .isEqualTo("created");
+    when(create.createApp("d", "", "react+backend", 9000)).thenReturn("with port");
+    ObjectNode withPort = args("description", "d", "type", "react+backend");
+    withPort.put("port", 9000);
+    assertThat(call("create_app", withPort)).isEqualTo("with port");
+    when(create.createApp("d", "", "backend", 9001)).thenReturn("text port");
+    assertThat(call("create_app", args("description", "d", "type", "backend", "port", "9001")))
+        .isEqualTo("text port");
+    assertThatThrownBy(
+            () -> call("create_app", args("description", "d", "type", "backend", "port", "x")))
+        .hasMessageContaining("Not a whole number: x");
     for (String p :
         new String[] {
           "create_app",
@@ -249,6 +270,27 @@ class GitAgentMcpToolsTest {
       assertThat(matches("create_app", p)).as(p).isTrue();
     }
     assertThat(matches("create_app", "hello")).isFalse();
+  }
+
+  @Test
+  void enhanceApp() throws Exception {
+    when(enhance.enhanceApp("shop", "add search")).thenReturn("enhanced");
+    assertThat(call("enhance_app", args("name", "shop", "description", "add search")))
+        .isEqualTo("enhanced");
+    assertThat(matches("enhance_app", "use enhance_app on shop")).isTrue();
+    assertThat(matches("enhance_app", "enhance my app")).isFalse();
+  }
+
+  @Test
+  void intArg() {
+    JsonNodeFactory f = JsonNodeFactory.instance;
+    assertThat(GitAgentMcpTools.intArg(f.numberNode(8181))).isEqualTo(8181);
+    assertThat(GitAgentMcpTools.intArg(f.textNode(" 8182 "))).isEqualTo(8182);
+    assertThat(GitAgentMcpTools.intArg(f.objectNode().path("port"))).isNull();
+    assertThat(GitAgentMcpTools.intArg(f.nullNode())).isNull();
+    assertThat(GitAgentMcpTools.intArg(f.textNode(""))).isNull();
+    assertThatThrownBy(() -> GitAgentMcpTools.intArg(f.textNode("8.5")))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

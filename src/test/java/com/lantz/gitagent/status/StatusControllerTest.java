@@ -71,7 +71,7 @@ class StatusControllerTest {
     assertThat(map(config.get("git")))
         .containsEntry("workspace", "/ws")
         .containsEntry("repos", Map.of("demo", "ssh://host/demo.git"))
-        .containsEntry("commitIdentity", "git-agent <git-agent@local>")
+        .containsEntry("commitIdentity", "git-agent <git-agent@blantz.net>")
         .containsEntry("gitTimeout", "PT10M");
     assertThat(map(config.get("verify")))
         .containsEntry("enabled", true)

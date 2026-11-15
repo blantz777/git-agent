@@ -1,0 +1,1590 @@
+package com.lantz.gitagent.tools;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonReadFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitRef;
+import com.lantz.gitagent.git.GitRunner;
+import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import com.lantz.gitagent.util.LlmText;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
+/**
+ * The machinery {@code create_app} and {@code enhance_app} share: writing one file with the coder,
+ * the shared OpenAPI contract, the files git-agent provides itself (Gradle wrapper, contract,
+ * {@code .gitignore}), and the build check with repair rounds.
+ *
+ * <p>Why each part exists (from the 2026-11-12 company-admin run, where neither generated app
+ * built): files are written one model call at a time, so names drift between files (controller vs
+ * service methods, frontend vs backend paths, imports vs exports). Every coder prompt therefore
+ * carries the declarations of all other files, the build runs before the commit, and its errors go
+ * to the planner, which names the files to fix, create or delete, then to the coder.
+ */
+@Component
+public class AppGenerator {
+
+  private static final Logger log = LoggerFactory.getLogger(AppGenerator.class);
+
+  /** Delimiter before a file path in multi-file output and in prompt context. */
+  static final String FILE_MARKER = "=== FILE: ";
+
+  /** Delimiter after a file's content in multi-file output and in prompt context. */
+  static final String END_MARKER = "=== END ===";
+
+  /** The shared API contract, at the root of each repo of a frontend + backend pair. */
+  static final String CONTRACT_FILE = "openapi.yaml";
+
+  /** Characters of other files' text and declarations included in one coder prompt. */
+  static final int CONTEXT_BUDGET_CHARS = 40_000;
+
+  /** Minimum context budget, whatever the contract and current file take. */
+  static final int MIN_CONTEXT_CHARS = 8_000;
+
+  /** Declaration lines kept per file in the outline section. */
+  static final int OUTLINE_LINES = 40;
+
+  /** A file larger than this is not read back into prompts ({@code enhance_app}). */
+  static final int MAX_FILE_CHARS = 200_000;
+
+  /** Valid repo names: letters, digits, {@code .}, {@code _}, {@code -}; no leading punctuation. */
+  static final Pattern REPO_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}");
+
+  /** Files git-agent writes itself; the coder never writes them. */
+  static final Set<String> PROVIDED =
+      Set.of(
+          "gradlew",
+          "gradlew.bat",
+          "gradle/wrapper/gradle-wrapper.jar",
+          "gradle/wrapper/gradle-wrapper.properties",
+          CONTRACT_FILE);
+
+  /** Lines every generated repo's {@code .gitignore} must have: the builds run in the repo. */
+  static final List<String> IGNORED =
+      List.of(
+          ".gradle/", "build/", "node_modules/", "dist/", ".expo/", "out/", ".idea/", ".DS_Store");
+
+  private static final Set<String> BINARY_EXTENSIONS =
+      Set.of(
+          "jar",
+          "png",
+          "jpg",
+          "jpeg",
+          "gif",
+          "ico",
+          "webp",
+          "ttf",
+          "otf",
+          "woff",
+          "woff2",
+          "zip",
+          "keystore",
+          "jks");
+
+  /** Files never read back into prompts: lock files are long and say nothing about the code. */
+  private static final Set<String> NOT_READ = Set.of("package-lock.json", "yarn.lock");
+
+  /**
+   * {@code 3. path/to/file.ext — description} (or {@code path: description}), with optional
+   * backticks or bold around the path.
+   */
+  /** Top-level folders that hold another part of the app, never this repo's own files. */
+  private static final Set<String> OTHER_PARTS =
+      Set.of("frontend", "backend", "web", "client", "ui", "server", "api", "mobile");
+
+  /**
+   * A line holding nothing but one XML-style tag ({@code </parameter>}) or a lone {@code <} or
+   * {@code >}: debris of the model's own markup.
+   */
+  private static final Pattern STRAY_TAG =
+      Pattern.compile("^\\s*(?:</?[A-Za-z][\\w:-]*>|[<>])\\s*$");
+
+  /**
+   * Files that can start or end with a bare tag line. A JSX/TSX module can't: its JSX sits inside
+   * an expression ending in {@code )} or {@code ;}.
+   */
+  private static final Set<String> MARKUP_EXTENSIONS =
+      Set.of("html", "htm", "xml", "xhtml", "svg", "vue", "md", "mdx");
+
+  private static final Pattern PLAN_LINE =
+      Pattern.compile("^\\s*\\d+[.)]\\s+[`*]*([\\w@.+/\\[\\]()-]+?)[`*]*:?(?:\\s+.*)?$");
+
+  /** {@code 3. DELETE path — why}. */
+  private static final Pattern DELETE_LINE =
+      Pattern.compile(
+          "^\\s*\\d+[.)]\\s+[`*]*DELETE[`*]*:?\\s+[`*]*([\\w@.+/\\[\\]()-]+?)[`*]*:?(?:\\s+.*)?$",
+          Pattern.CASE_INSENSITIVE);
+
+  private static final Pattern GRADLE_VERSION = Pattern.compile("gradle-([0-9][0-9.]*)-");
+
+  private static final String WRAPPER_RESOURCES = "create-app/";
+
+  // ── Prompts ───────────────────────────────────────────────────────────────
+
+  private static final String FILE_PROMPT =
+      "You are a senior software engineer working on one file of an application.\n\n"
+          + "App description: %s\n"
+          + "Repo name: %s\n"
+          + "Tech stack: %s\n\n"
+          + "%s"
+          + "Plan:\n%s\n\n"
+          + "%s"
+          + "%s"
+          + "%s\n\n"
+          + "Output ONLY the complete content of %s: that one file, once, with no explanation, no "
+          + "markdown fences and no \"=== FILE\" or \"=== END\" markers. Use realistic, working "
+          + "code consistent with the plan, the contract and the other files (the same class, "
+          + "method, field, export and endpoint names), not placeholders or TODO stubs.";
+
+  private static final String CONTRACT_PROMPT =
+      "You are an API designer. Write the OpenAPI 3.0.3 contract, in YAML, for the REST API of "
+          + "this application. The backend implements it exactly and the frontend calls it "
+          + "exactly.\n\n"
+          + "App description: %s\n\n"
+          + "Rules:\n"
+          + "- servers: one entry, url http://localhost:%d\n"
+          + "- every path starts with /api; resource names are plural and kebab-case "
+          + "(/api/employees, /api/salary-records)\n"
+          + "- CRUD per resource: GET list, POST create (201), GET, PUT and DELETE by id (204 on "
+          + "delete); add the extra read endpoints the description needs (for example "
+          + "/api/departments/{id}/employees)\n"
+          + "- every request and response body is a schema under components/schemas; ids are "
+          + "integer int64, money is number, dates are string format date\n"
+          + "- a relation is an id field (departmentId) and, in responses, a readable field "
+          + "(departmentName)\n"
+          + "- an Error schema {status, message, errors}; 400 for validation errors, 404 for a "
+          + "missing record, 409 for a conflict\n\n"
+          + "Output ONLY the YAML — no explanation, no markdown fences.";
+
+  private static final String CONTRACT_UPDATE_PROMPT =
+      "You maintain the OpenAPI contract shared by an application's backend and frontend.\n\n"
+          + "App description: %s\n\n"
+          + "Change requested: %s\n\n"
+          + "Current contract (openapi.yaml):\n%s\n\n"
+          + "If the change needs the API to change, output the complete updated contract as YAML "
+          + "(no explanation, no markdown fences), keeping everything the change does not touch. "
+          + "If the API does not need to change, output exactly: UNCHANGED";
+
+  private static final String NAME_PROMPT =
+      "Suggest a short git repository name for this application: two to four lowercase words "
+          + "joined by hyphens, at most 30 characters. Output ONLY the name.\n\n"
+          + "Application: %s";
+
+  private static final String REPAIR_PLAN =
+      "/think You are fixing a failed build of an application.\n\n"
+          + "App description: %s\n"
+          + "Tech stack: %s\n\n"
+          + "Files in the project:\n%s\n\n"
+          + "Build command: %s\n"
+          + "Build output (end):\n%s\n\n"
+          + "List the files to change, create or delete so the build passes. A class, module, "
+          + "package or dependency that is missing must be created or added, or its use removed; "
+          + "a call to a method or export that does not exist must be changed to one that does, or "
+          + "the method added; a failing test is fixed in the test unless the code is wrong. "
+          + "Paths are relative to the repo root: do not start them with the repo name. This repo holds only the part of the app named in the tech stack; a frontend or backend that the description also mentions is a separate repo, so do not add a folder for it. "
+          + "Output ONLY a numbered list, one file per line: \"N. path — what to fix\", or "
+          + "\"N. DELETE path — why\" for a file to remove. Do not list gradlew, gradle/wrapper "
+          + "files or openapi.yaml.";
+
+  private static final String REPAIR_TASK =
+      "The build failed. Build output (end):\n%s\n\n"
+          + "Fix for this file: %s\n\n"
+          + "Write the complete corrected content of: %s";
+
+  private static final String TEST_REPAIR_TASK =
+      "The build failed, and every error is in a test: the app's own code compiles. Build output"
+          + " (end):\n%s\n\n"
+          + "Fix this test, not the code it tests: call the classes, methods, constructors and"
+          + " exports exactly as they are declared below (names, parameter order and types), and"
+          + " drop or rewrite a test of something that does not exist.\n\n"
+          + "The code this test uses, as it is:\n\n%s\n"
+          + "Write the complete corrected content of: %s";
+
+  // ── Types ─────────────────────────────────────────────────────────────────
+
+  /**
+   * The app a file belongs to.
+   *
+   * @param description what the app does
+   * @param repoName the repo's name
+   * @param type its stack
+   * @param port the backend's port
+   * @param contract the shared OpenAPI contract, or {@code ""}
+   */
+  record Spec(
+      String description,
+      String repoName,
+      AppType type,
+      int port,
+      String contract,
+      String javaPackage) {}
+
+  /**
+   * One planned file action.
+   *
+   * @param path repo-relative path
+   * @param delete {@code true} to delete the file, {@code false} to write it
+   */
+  record Action(String path, boolean delete) {}
+
+  /**
+   * The result of the build check and its repair rounds.
+   *
+   * @param result the last build's result
+   * @param rounds repair rounds run
+   * @param touched files written or deleted by the repairs (and kept), in order
+   * @param notes one line per build: what it reached, and what each round did
+   */
+  record BuildOutcome(
+      BuildVerifier.Result result, int rounds, List<String> touched, List<String> notes) {
+
+    /**
+     * Returns the report lines: the build summary, the repairs, and the build output on failure.
+     *
+     * @return markdown
+     */
+    String report() {
+      StringBuilder sb = new StringBuilder(result.summary());
+      if (rounds > 0) {
+        sb.append(" after ")
+            .append(rounds)
+            .append(rounds == 1 ? " repair round" : " repair rounds");
+        if (!touched.isEmpty()) {
+          sb.append(" (");
+          touched.forEach(f -> sb.append('`').append(f).append("` "));
+          sb.setLength(sb.length() - 1);
+          sb.append(')');
+        }
+      }
+      sb.append("  \n");
+      if (rounds > 0 && !notes.isEmpty()) {
+        sb.append("\nRepair rounds:\n");
+        notes.forEach(n -> sb.append("- ").append(n).append('\n'));
+      }
+      return sb.toString();
+    }
+  }
+
+  // ── Fields ────────────────────────────────────────────────────────────────
+
+  private final GitRunner git;
+  private final GitAgentProperties props;
+  private final BuildVerifier verifier;
+  private final OllamaChatModel plannerModel;
+  private final OllamaChatModel coderModel;
+  private final ImportFixer importFixer;
+
+  /**
+   * Creates the generator.
+   *
+   * @param git runs git in generated repos
+   * @param props git-agent configuration ({@code git-agent.create-app.*})
+   * @param verifier runs the app builds
+   * @param plannerModel designs plans, contracts and repairs
+   * @param coderModel writes files
+   */
+  public AppGenerator(
+      GitRunner git,
+      GitAgentProperties props,
+      BuildVerifier verifier,
+      @Qualifier("plannerChatModel") OllamaChatModel plannerModel,
+      @Qualifier("coderChatModel") OllamaChatModel coderModel) {
+    this.git = git;
+    this.props = props;
+    this.verifier = verifier;
+    this.plannerModel = plannerModel;
+    this.coderModel = coderModel;
+    this.importFixer = new ImportFixer(this::testClasspath);
+  }
+
+  // ── Stack ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Returns the tech-stack notes given to the planner and coder for a type.
+   *
+   * @param type the app type
+   * @param port the backend's port
+   * @return the notes
+   */
+  String techNotes(AppType type, int port, String javaPackage) {
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    return switch (type) {
+      case REACT ->
+          "Vite 5 + React 18 + TypeScript (strict). Functional components and React hooks. Use the"
+              + " @/ path alias for src/ in both vite.config.ts and tsconfig.json; tsconfig.json"
+              + " does not reference other tsconfig files, has no \"types\" list, and leaves"
+              + " noUnusedLocals and noUnusedParameters off. Use named exports (export function"
+              + " Name) and import them by name. Every package you import is in package.json,"
+              + " and every local module you import is a file in the plan. Style with plain CSS"
+              + " modules unless the description names a UI library. devDependencies hold only what"
+              + " the build and the tests need: no linters or formatters. The Vite dev server runs on"
+              + " port 5173 and proxies /api to the backend at http://localhost:"
+              + port
+              + ".";
+      case REACT_NATIVE ->
+          "Expo SDK (latest stable) + TypeScript (strict). Functional components and React hooks."
+              + " Expo Router for navigation; target iOS and Android. Every package you import is"
+              + " in package.json, and every local module you import is a file in the plan."
+              + " devDependencies hold only what the build and the tests need: no linters or"
+              + " formatters. The backend API is at http://localhost:"
+              + port
+              + "/api.";
+      case BACKEND ->
+          "Spring Boot "
+              + cfg.getSpringBootVersion()
+              + " with a Java "
+              + cfg.getJavaVersion()
+              + " toolchain. Gradle Kotlin DSL (build.gradle.kts, settings.gradle.kts) with the"
+              + " plugins org.springframework.boot "
+              + cfg.getSpringBootVersion()
+              + " and io.spring.dependency-management "
+              + cfg.getDependencyManagementVersion()
+              + ". build.gradle.kts, settings.gradle.kts and the Gradle "
+              + gradleVersion()
+              + " wrapper are added for you; the build has only spring-boot-starter-web,"
+              + " spring-boot-starter-validation, spring-boot-starter-data-jpa, H2 (runtime) and"
+              + " spring-boot-starter-test, so use no other library (no Lombok). All Java code is"
+              + " in package "
+              + javaPackage
+              + " and its subpackages: main code under src/main/java/"
+              + javaPackage.replace('.', '/')
+              + "/ and tests under src/test/java/"
+              + javaPackage.replace('.', '/')
+              + "/. src/main/resources/application.properties sets server.port="
+              + port
+              + ". Controllers return DTOs, not JPA entities with lazy relations. Every class"
+              + " you use is a file in the plan. Tests use JUnit 5 and spring-boot-starter-test;"
+              + " MockMvc tests use the Spring-configured ObjectMapper (@Autowired), not new"
+              + " ObjectMapper().";
+    };
+  }
+
+  /**
+   * Returns the Java package of a backend: {@code com.example.} plus the repo name without its
+   * {@code -api}/{@code -web}/{@code -mobile} suffix, letters and digits only. Fixed by git-agent
+   * and given to every planner and coder prompt: in the 2026-11-13 run the plan's folders said
+   * {@code commanitymanager} while half the classes declared {@code companymanager}.
+   *
+   * @param repoName the repo
+   * @return the package, e.g. {@code com.example.companymanager}
+   */
+  static String javaPackage(String repoName) {
+    String base =
+        repoName
+            .toLowerCase(Locale.ROOT)
+            .replaceAll("-(api|web|mobile)$", "")
+            .replaceAll("[^a-z0-9]", "");
+    if (base.isEmpty() || Character.isDigit(base.charAt(0))) {
+      base = "app" + base;
+    }
+    return "com.example." + base;
+  }
+
+  /**
+   * Returns the build files git-agent writes for a backend instead of the coder: {@code
+   * build.gradle.kts} (the stack's plugins, Java toolchain and a fixed set of starters) and {@code
+   * settings.gradle.kts}. In the 2026-11-13 run a coder-written {@code build.gradle.kts} had an
+   * invalid block that three repair rounds didn't fix. A repair round may still change them.
+   *
+   * @param type the app type
+   * @param repoName the repo, used as the Gradle project name
+   * @return path → content; empty for a frontend
+   */
+  Map<String, String> starterFiles(AppType type, String repoName) {
+    if (type != AppType.BACKEND) {
+      return Map.of();
+    }
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    String build =
+        """
+        plugins {
+            java
+            id("org.springframework.boot") version "%s"
+            id("io.spring.dependency-management") version "%s"
+        }
+
+        group = "com.example"
+        version = "0.0.1-SNAPSHOT"
+
+        java {
+            toolchain {
+                languageVersion = JavaLanguageVersion.of(%d)
+            }
+        }
+
+        repositories {
+            mavenCentral()
+        }
+
+        dependencies {
+            implementation("org.springframework.boot:spring-boot-starter-web")
+            implementation("org.springframework.boot:spring-boot-starter-validation")
+            implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+            runtimeOnly("com.h2database:h2")
+            testImplementation("org.springframework.boot:spring-boot-starter-test")
+            testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+        }
+
+        tasks.withType<Test> {
+            useJUnitPlatform()
+        }
+        """
+            .formatted(
+                cfg.getSpringBootVersion(),
+                cfg.getDependencyManagementVersion(),
+                cfg.getJavaVersion());
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("build.gradle.kts", build);
+    files.put("settings.gradle.kts", "rootProject.name = \"" + repoName + "\"\n");
+    return files;
+  }
+
+  /**
+   * Returns the shell command that builds an app of this type.
+   *
+   * @param type the app type
+   * @return the command
+   */
+  String buildCommand(AppType type) {
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    return switch (type) {
+      case REACT -> cfg.getWebBuildCommand();
+      case REACT_NATIVE -> cfg.getMobileBuildCommand();
+      case BACKEND -> cfg.getBackendBuildCommand();
+    };
+  }
+
+  /**
+   * Returns the version of the Gradle wrapper git-agent adds to generated backends (its own).
+   *
+   * @return the version, or {@code "9"} if the bundled wrapper can't be read
+   */
+  static String gradleVersion() {
+    String props = resourceText(WRAPPER_RESOURCES + "gradle/wrapper/gradle-wrapper.properties");
+    Matcher m = GRADLE_VERSION.matcher(props);
+    return m.find() ? m.group(1) : "9";
+  }
+
+  // ── Files ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Has the coder write one file.
+   *
+   * @param spec the app
+   * @param plan the plan being carried out
+   * @param files the project's other files (path → content)
+   * @param path the file to write
+   * @param task what to do, ending in the file's path
+   * @param current the file's current content, or {@code null} for a new file
+   * @return the file's content, cleaned; blank if the coder produced nothing
+   */
+  String writeFile(
+      Spec spec, String plan, Map<String, String> files, String path, String task, String current) {
+    String contractBlock =
+        spec.contract().isBlank()
+            ? ""
+            : "API contract ("
+                + CONTRACT_FILE
+                + ", shared by the backend and the frontend; follow its paths, methods and schemas"
+                + " exactly):\n"
+                + spec.contract().strip()
+                + "\n\n";
+    String currentBlock =
+        current == null ? "" : "Current content of " + path + ":\n" + current.strip() + "\n\n";
+    int budget =
+        Math.max(
+            MIN_CONTEXT_CHARS,
+            CONTEXT_BUDGET_CHARS - spec.contract().length() - currentBlock.length());
+    String context = filesContext(files, path, budget, task);
+    String prompt =
+        String.format(
+            FILE_PROMPT,
+            spec.description(),
+            spec.repoName(),
+            techNotes(spec.type(), spec.port(), spec.javaPackage()),
+            contractBlock,
+            plan.strip(),
+            context,
+            currentBlock,
+            task,
+            path);
+    return checkedJson(
+        path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt))));
+  }
+
+  private static final ObjectMapper STRICT_JSON = new ObjectMapper();
+
+  private static final ObjectMapper LENIENT_JSON =
+      JsonMapper.builder()
+          .enable(JsonReadFeature.ALLOW_JAVA_COMMENTS)
+          .enable(JsonReadFeature.ALLOW_TRAILING_COMMA)
+          .build();
+
+  private static final Pattern TRAILING_COMMA = Pattern.compile(",(\\s*[}\\]])");
+
+  /**
+   * Checks a coder-written {@code .json} file parses. {@code tsconfig*.json} may have comments and
+   * trailing commas (tsc allows them); any other JSON (npm reads {@code package.json} with {@code
+   * JSON.parse}) must be strict, and a trailing comma is removed if that makes it parse. In run 7 a
+   * repair round wrote {@code package.json} with a trailing comma and npm stopped there.
+   *
+   * @param path the file's path
+   * @param content the coder's content
+   * @return the content (trailing commas removed if needed), or {@code ""} if it isn't valid JSON,
+   *     which callers treat as "not written"
+   */
+  static String checkedJson(String path, String content) {
+    if (!path.endsWith(".json") || content.isBlank()) {
+      return content;
+    }
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    if (name.startsWith("tsconfig")) {
+      return parses(LENIENT_JSON, content) ? content : rejected(path);
+    }
+    if (parses(STRICT_JSON, content)) {
+      return content;
+    }
+    String fixed = TRAILING_COMMA.matcher(content).replaceAll("$1");
+    return parses(STRICT_JSON, fixed) ? fixed : rejected(path);
+  }
+
+  private static boolean parses(ObjectMapper mapper, String json) {
+    try {
+      mapper.readTree(json);
+      return true;
+    } catch (JsonProcessingException e) {
+      return false;
+    }
+  }
+
+  private static String rejected(String path) {
+    log.warn("AppGenerator: {} isn't valid JSON; not written", path);
+    return "";
+  }
+
+  /**
+   * Cuts a coder answer down to one file: drops a leading {@code === FILE:} line, everything from a
+   * later {@code === FILE:} or {@code === END ===} line, and, in a Java file, a second copy of the
+   * class (a second {@code package} line).
+   *
+   * @param path the file's path
+   * @param content the coder's answer
+   * @return the file's content
+   */
+  static String singleFile(String path, String content) {
+    List<String> lines = new ArrayList<>(content.lines().toList());
+    if (!lines.isEmpty() && lines.get(0).strip().startsWith(FILE_MARKER.strip())) {
+      lines.remove(0);
+    }
+    int cut = lines.size();
+    boolean java = path.endsWith(".java");
+    boolean seenPackage = false;
+    for (int i = 0; i < lines.size(); i++) {
+      String line = lines.get(i);
+      String stripped = line.strip();
+      boolean marker = stripped.startsWith(FILE_MARKER.strip()) || END_MARKER.equals(stripped);
+      boolean secondCopy = java && line.startsWith("package ") && seenPackage;
+      if (marker || secondCopy) {
+        cut = i;
+        break;
+      }
+      seenPackage |= line.startsWith("package ");
+    }
+    List<String> kept = new ArrayList<>(lines.subList(0, cut));
+    if (!MARKUP_EXTENSIONS.contains(extension(path))) {
+      // A bare tag line at either end is the model's own markup leaking (</parameter>,
+      // </output>, a lone ">" in the 2026-11-13 run 3), never code in these languages.
+      while (!kept.isEmpty() && STRAY_TAG.matcher(kept.get(kept.size() - 1)).matches()) {
+        kept.remove(kept.size() - 1);
+      }
+      while (!kept.isEmpty() && STRAY_TAG.matcher(kept.get(0)).matches()) {
+        kept.remove(0);
+      }
+    }
+    return String.join("\n", kept).strip();
+  }
+
+  /**
+   * Returns the context of the other files for one coder prompt: the declarations of every file (so
+   * names match), then the full text of as many files as fit, those named in {@code hint} first,
+   * then the most recently written.
+   *
+   * @param files the project's files (path → content)
+   * @param exclude the file being written, left out
+   * @param budget maximum characters
+   * @param hint text naming the files that matter most (the task, a build log)
+   * @return the context, or {@code ""} if there are no other files
+   */
+  static String filesContext(Map<String, String> files, String exclude, int budget, String hint) {
+    List<String> others = new ArrayList<>(files.keySet());
+    others.remove(exclude);
+    if (others.isEmpty()) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder("Declarations of the other files:\n\n");
+    for (String p : others) {
+      sb.append("--- ").append(p).append('\n').append(outline(p, files.get(p))).append('\n');
+    }
+    sb.append('\n');
+    List<String> order = new ArrayList<>(others);
+    Collections.reverse(order);
+    List<String> named = order.stream().filter(p -> mentions(hint, p)).toList();
+    LinkedHashSet<String> full = new LinkedHashSet<>(named);
+    full.addAll(order);
+    StringBuilder texts = new StringBuilder();
+    for (String p : full) {
+      String block = FILE_MARKER + p + " ===\n" + files.get(p).strip() + "\n" + END_MARKER + "\n\n";
+      if (sb.length() + texts.length() + block.length() > budget) {
+        continue;
+      }
+      texts.append(block);
+    }
+    if (!texts.isEmpty()) {
+      sb.append("Full text of related files:\n\n").append(texts);
+    }
+    if (sb.length() > budget) {
+      sb.setLength(budget);
+      sb.append("\n(declarations cut for length)\n\n");
+    }
+    return sb.toString();
+  }
+
+  private static boolean mentions(String hint, String path) {
+    if (hint == null || hint.isBlank()) {
+      return false;
+    }
+    String base = path.substring(path.lastIndexOf('/') + 1);
+    int dot = base.lastIndexOf('.');
+    String stem = dot > 0 ? base.substring(0, dot) : base;
+    return stem.length() > 2 && hint.contains(stem);
+  }
+
+  /**
+   * Returns a file's declarations: for Java, the package, annotations that map or mark a class, and
+   * the public, protected and private members; for TypeScript and JavaScript, the exports; for
+   * anything else, its first lines. At most {@value #OUTLINE_LINES} lines.
+   *
+   * @param path the file's path
+   * @param content its content
+   * @return the outline
+   */
+  static String outline(String path, String content) {
+    String ext = extension(path);
+    List<String> picked;
+    if ("java".equals(ext) || "kt".equals(ext)) {
+      picked =
+          content
+              .lines()
+              .map(String::strip)
+              .filter(AppGenerator::isJavaDeclaration)
+              .map(l -> l.replaceAll("\\s*\\{\\s*$", ""))
+              .toList();
+    } else if (Set.of("ts", "tsx", "js", "jsx", "mjs").contains(ext)) {
+      picked =
+          content
+              .lines()
+              .map(String::strip)
+              .filter(l -> l.startsWith("export "))
+              .map(l -> l.replaceAll("\\s*[{=]\\s*$", ""))
+              .toList();
+    } else {
+      picked = content.lines().limit(OUTLINE_LINES).toList();
+    }
+    if (picked.size() > OUTLINE_LINES) {
+      picked = picked.subList(0, OUTLINE_LINES);
+    }
+    return String.join("\n", picked);
+  }
+
+  private static boolean isJavaDeclaration(String line) {
+    if (line.startsWith("package ")
+        || line.startsWith("public ")
+        || line.startsWith("protected ")
+        || line.startsWith("private ")
+        || line.startsWith("record ")
+        || line.startsWith("interface ")
+        || line.startsWith("class ")
+        || line.startsWith("enum ")) {
+      return true;
+    }
+    return line.startsWith("@")
+        && (line.contains("Mapping")
+            || line.matches(
+                "@(RestController|Controller|Service|Repository|Component|Configuration|Entity|"
+                    + "Table|Query)\\b.*"));
+  }
+
+  private static String extension(String path) {
+    int dot = path.lastIndexOf('.');
+    int slash = path.lastIndexOf('/');
+    return dot > slash ? path.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+  }
+
+  /**
+   * Returns whether a path names a binary file the coder can't write.
+   *
+   * @param path the path
+   * @return {@code true} for jars, images, fonts, archives and keystores
+   */
+  static boolean isBinary(String path) {
+    return BINARY_EXTENSIONS.contains(extension(path));
+  }
+
+  /**
+   * Extracts the file paths from a numbered plan. Lines whose first token does not look like a file
+   * path (no {@code .} or {@code /}, or ending in {@code /}) are ignored.
+   *
+   * @param plan the numbered file list
+   * @return distinct paths in plan order
+   */
+  static List<String> parsePlanPaths(String plan) {
+    return parsePlanPaths(plan, null);
+  }
+
+  /**
+   * Extracts the file paths from a numbered plan for one repo: a leading {@code <repoName>/} is
+   * dropped, and a path in another part's folder ({@code frontend/}, {@code backend/}, …) is left
+   * out (see {@link #inRepo}).
+   *
+   * @param plan the numbered file list
+   * @param repoName the repo the plan is for, or {@code null} to keep paths as written
+   * @return distinct paths in plan order
+   */
+  static List<String> parsePlanPaths(String plan, String repoName) {
+    List<String> paths = new ArrayList<>();
+    for (String line : plan.lines().toList()) {
+      Matcher m = PLAN_LINE.matcher(line);
+      if (!m.matches()) {
+        continue;
+      }
+      String path = inRepo(m.group(1), repoName);
+      if (path == null) {
+        continue;
+      }
+      boolean looksLikeFile =
+          !path.endsWith("/")
+              && (path.contains(".") || path.contains("/") || isKnownBareName(path));
+      if (looksLikeFile && !paths.contains(path)) {
+        paths.add(path);
+      }
+    }
+    return paths;
+  }
+
+  /**
+   * Maps a planned path to the repo: drops a leading {@code ./} and {@code <repoName>/}, and
+   * returns {@code null} for a path in a folder named after another part of the app ({@code
+   * frontend/}, {@code backend/}, {@code web/}, …). The planner did both in the 2026-11-13 run: the
+   * backend repo's files went under {@code hr-payroll-tracker-api/}, next to a {@code frontend/}
+   * folder, and Gradle found no build at the root.
+   *
+   * @param path the path as planned
+   * @param repoName the repo, or {@code null} to keep the path as written
+   * @return the repo-relative path, or {@code null} if it belongs to another part
+   */
+  static String inRepo(String path, String repoName) {
+    if (repoName == null) {
+      return path;
+    }
+    String p = path;
+    while (p.startsWith("./")) {
+      p = p.substring(2);
+    }
+    if (p.startsWith(repoName + "/")) {
+      p = p.substring(repoName.length() + 1);
+    }
+    int slash = p.indexOf('/');
+    if (slash > 0 && OTHER_PARTS.contains(p.substring(0, slash).toLowerCase(Locale.ROOT))) {
+      return null;
+    }
+    return p.isEmpty() ? null : p;
+  }
+
+  private static boolean isKnownBareName(String path) {
+    return Set.of("Dockerfile", "Makefile", "gradlew", "LICENSE", "Procfile").contains(path);
+  }
+
+  /**
+   * Reads a change or repair plan: {@code N. path — what} writes a file, {@code N. DELETE path —
+   * why} deletes one. Binary paths and the files git-agent provides are left out.
+   *
+   * @param plan the numbered list
+   * @return the actions in plan order, one per path
+   */
+  static List<Action> parseActions(String plan) {
+    return parseActions(plan, null);
+  }
+
+  /**
+   * Reads a change or repair plan for one repo; paths are mapped as by {@link #inRepo}.
+   *
+   * @param plan the numbered list
+   * @param repoName the repo the plan is for, or {@code null} to keep paths as written
+   * @return the actions in plan order, one per path
+   */
+  static List<Action> parseActions(String plan, String repoName) {
+    Map<String, Action> actions = new LinkedHashMap<>();
+    for (String line : plan.lines().toList()) {
+      Matcher d = DELETE_LINE.matcher(line);
+      if (d.matches()) {
+        String p = inRepo(d.group(1), repoName);
+        if (p != null) {
+          actions.putIfAbsent(p, new Action(p, true));
+        }
+        continue;
+      }
+      for (String p : parsePlanPaths(line, repoName)) {
+        actions.putIfAbsent(p, new Action(p, false));
+      }
+    }
+    return actions.values().stream()
+        .filter(a -> !isBinary(a.path()) && !PROVIDED.contains(a.path()))
+        .toList();
+  }
+
+  /**
+   * Returns the plan line naming {@code path}, or {@code path} itself if none does.
+   *
+   * @param plan the numbered list
+   * @param path the path
+   * @return the line, stripped
+   */
+  static String planLine(String plan, String path) {
+    return plan.lines().filter(l -> l.contains(path)).findFirst().map(String::strip).orElse(path);
+  }
+
+  /**
+   * Writes files under {@code baseDir}; a path outside it, or one that can't be written, is
+   * skipped.
+   *
+   * @param files path → content
+   * @param baseDir the repo root
+   * @return the number of files written
+   */
+  static int writeFiles(Map<String, String> files, File baseDir) {
+    int written = 0;
+    for (Map.Entry<String, String> entry : files.entrySet()) {
+      String relPath = entry.getKey();
+      String content = entry.getValue();
+      try {
+        Path target;
+        try {
+          target = GitRef.resolveInside(baseDir, relPath).toPath();
+        } catch (IllegalArgumentException e) {
+          log.warn("AppGenerator: skipping path outside repo root: {}", relPath);
+          continue;
+        }
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, content.endsWith("\n") ? content : content + "\n");
+        written++;
+      } catch (IOException e) {
+        log.warn("AppGenerator: failed to write {}: {}", relPath, e.getMessage());
+      }
+    }
+    return written;
+  }
+
+  /**
+   * Reads a repo's tracked text files for prompts, leaving out the provided files, binaries, lock
+   * files and files over {@value #MAX_FILE_CHARS} characters.
+   *
+   * @param repoDir the repo root
+   * @return path → content, in {@code git ls-files} order
+   */
+  Map<String, String> readFiles(File repoDir) {
+    Map<String, String> files = new LinkedHashMap<>();
+    for (String path : git.run(repoDir, "ls-files").lines().toList()) {
+      String name = path.substring(path.lastIndexOf('/') + 1);
+      if (path.isBlank() || PROVIDED.contains(path) || isBinary(path) || NOT_READ.contains(name)) {
+        continue;
+      }
+      try {
+        Path file = repoDir.toPath().resolve(path);
+        if (Files.size(file) > MAX_FILE_CHARS) {
+          continue;
+        }
+        String text =
+            StandardCharsets.UTF_8
+                .newDecoder()
+                .decode(ByteBuffer.wrap(Files.readAllBytes(file)))
+                .toString();
+        files.put(path, text);
+      } catch (CharacterCodingException e) {
+        log.debug("AppGenerator: {} is not UTF-8 text — not read", path);
+      } catch (IOException e) {
+        log.warn("AppGenerator: could not read {}: {}", path, e.getMessage());
+      }
+    }
+    return files;
+  }
+
+  // ── Provided files ────────────────────────────────────────────────────────
+
+  /**
+   * Writes the files git-agent provides: the Gradle wrapper (backend), the contract (when there is
+   * one), and the {@link #IGNORED} lines in {@code .gitignore}.
+   *
+   * @param repoDir the repo root
+   * @param type the app type
+   * @param contract the shared contract, or {@code ""}
+   * @throws IllegalStateException if a file can't be written
+   */
+  void addProvidedFiles(File repoDir, AppType type, String contract) {
+    try {
+      if (type == AppType.BACKEND) {
+        installGradleWrapper(repoDir);
+      }
+      if (!contract.isBlank()) {
+        Files.writeString(repoDir.toPath().resolve(CONTRACT_FILE), contract.strip() + "\n");
+      }
+      Path ignore = repoDir.toPath().resolve(".gitignore");
+      String existing = Files.isRegularFile(ignore) ? Files.readString(ignore) : "";
+      Files.writeString(ignore, gitignore(existing));
+    } catch (IOException e) {
+      throw new IllegalStateException("Cannot write provided files in " + repoDir, e);
+    }
+  }
+
+  /**
+   * Returns {@code existing} with any missing {@link #IGNORED} line appended.
+   *
+   * @param existing the current {@code .gitignore}, possibly empty
+   * @return the merged file
+   */
+  static String gitignore(String existing) {
+    Set<String> have = new LinkedHashSet<>(existing.lines().map(String::strip).toList());
+    List<String> missing = IGNORED.stream().filter(l -> !have.contains(l)).toList();
+    if (missing.isEmpty()) {
+      return existing;
+    }
+    StringBuilder sb = new StringBuilder(existing.strip());
+    if (!sb.isEmpty()) {
+      sb.append("\n\n");
+    }
+    sb.append("# added by git-agent: the build check runs in this folder\n");
+    missing.forEach(l -> sb.append(l).append('\n'));
+    return sb.toString();
+  }
+
+  private static void installGradleWrapper(File repoDir) throws IOException {
+    for (String rel :
+        List.of(
+            "gradlew",
+            "gradle/wrapper/gradle-wrapper.jar",
+            "gradle/wrapper/gradle-wrapper.properties")) {
+      try (InputStream in =
+          Thread.currentThread()
+              .getContextClassLoader()
+              .getResourceAsStream(WRAPPER_RESOURCES + rel)) {
+        if (in == null) {
+          log.warn("AppGenerator: bundled wrapper file {} missing — not added", rel);
+          continue;
+        }
+        Path target = repoDir.toPath().resolve(rel);
+        Files.createDirectories(target.getParent());
+        Files.write(target, in.readAllBytes());
+      }
+    }
+    File gradlew = new File(repoDir, "gradlew");
+    if (gradlew.isFile() && !gradlew.setExecutable(true, false)) {
+      log.warn("AppGenerator: could not make {} executable", gradlew);
+    }
+  }
+
+  private static String resourceText(String name) {
+    try (InputStream in =
+        Thread.currentThread().getContextClassLoader().getResourceAsStream(name)) {
+      return in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      return "";
+    }
+  }
+
+  // ── Contract and name ─────────────────────────────────────────────────────
+
+  /**
+   * Has the planner write the OpenAPI contract for a frontend + backend pair, with one retry if it
+   * isn't valid.
+   *
+   * @param description what the app does
+   * @param port the backend's port
+   * @return the contract YAML, or {@code ""} if neither attempt was valid
+   */
+  String contract(String description, int port) {
+    return validContract(String.format(CONTRACT_PROMPT, description, port), null);
+  }
+
+  /**
+   * Has the planner update the contract for a change, if the change needs it.
+   *
+   * @param description what the app does
+   * @param change the change requested
+   * @param current the current contract
+   * @return the updated contract, or {@code current} if unchanged or the update isn't valid
+   */
+  String updateContract(String description, String change, String current) {
+    String updated =
+        validContract(
+            String.format(CONTRACT_UPDATE_PROMPT, description, change, current), "UNCHANGED");
+    return updated.isBlank() ? current : updated;
+  }
+
+  private String validContract(String prompt, String unchangedWord) {
+    String ask = prompt;
+    for (int attempt = 1; attempt <= 2; attempt++) {
+      String yaml = ToolSupport.chatCode(plannerModel, ask);
+      if (unchangedWord != null && unchangedWord.equals(yaml.strip())) {
+        return "";
+      }
+      String problem = contractProblem(yaml);
+      if (problem == null) {
+        return yaml.strip() + "\n";
+      }
+      log.warn("AppGenerator: contract attempt {} not valid — {}", attempt, problem);
+      ask =
+          prompt
+              + "\n\nYour previous answer was not a valid contract ("
+              + problem
+              + "). Write it again.";
+    }
+    return "";
+  }
+
+  /**
+   * Checks a contract: valid YAML, a mapping with {@code openapi} and at least one path.
+   *
+   * @param yaml the contract
+   * @return {@code null} if it's usable, else what's wrong
+   */
+  static String contractProblem(String yaml) {
+    try {
+      Object doc = new Yaml(new SafeConstructor(new LoaderOptions())).load(yaml);
+      if (!(doc instanceof Map<?, ?> map)) {
+        return "not a YAML mapping";
+      }
+      if (!map.containsKey("openapi")) {
+        return "no openapi version";
+      }
+      if (!(map.get("paths") instanceof Map<?, ?> paths) || paths.isEmpty()) {
+        return "no paths";
+      }
+      return null;
+    } catch (RuntimeException e) {
+      return "invalid YAML: " + e.getMessage().lines().findFirst().orElse("");
+    }
+  }
+
+  /**
+   * Has the planner name a repo for an app, falling back to the description's first words.
+   *
+   * @param description what the app does
+   * @return a valid repo name
+   */
+  String suggestName(String description) {
+    String answer = ToolSupport.chatProse(plannerModel, String.format(NAME_PROMPT, description));
+    String name = slug(answer.lines().filter(l -> !l.isBlank()).findFirst().orElse(""), 30);
+    if (name.isEmpty()) {
+      name =
+          slug(
+              String.join(" ", Arrays.stream(description.strip().split("\\s+")).limit(4).toList()),
+              30);
+    }
+    return name.isEmpty() ? "app" : name;
+  }
+
+  /**
+   * Lower-cases text and joins its words with hyphens, at most {@code max} characters.
+   *
+   * @param text the text
+   * @param max the maximum length
+   * @return the slug, possibly empty
+   */
+  static String slug(String text, int max) {
+    String s = text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+", "");
+    if (s.length() > max) {
+      s = s.substring(0, max);
+    }
+    return s.replaceAll("-+$", "");
+  }
+
+  // ── Build and repair ──────────────────────────────────────────────────────
+
+  /**
+   * Builds the app; on failure, has the planner name the files to fix and the coder rewrite them,
+   * up to {@code git-agent.create-app.repair-rounds} times.
+   *
+   * @param spec the app
+   * @param plan the plan being carried out
+   * @param repoDir the repo root
+   * @param files the project's files (path → content), updated with the repairs
+   * @return the last build's result, the rounds run and the files they touched
+   */
+  BuildOutcome buildAndRepair(Spec spec, String plan, File repoDir, Map<String, String> files) {
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    if (!cfg.isBuildEnabled()) {
+      return new BuildOutcome(
+          new BuildVerifier.Result(
+              BuildVerifier.Status.SKIPPED, "disabled by git-agent.create-app.build-enabled"),
+          0,
+          List.of(),
+          List.of());
+    }
+    String command = buildCommand(spec.type());
+    BuildVerifier.Result result = build(repoDir, command);
+    BuildScore score = BuildScore.of(result, files);
+    List<String> notes = new ArrayList<>();
+    notes.add("first build: " + score.describe() + firstErrors(score));
+    List<String> touched = new ArrayList<>();
+    int round = 0;
+    while (result.status() == BuildVerifier.Status.FAILED && round < cfg.getRepairRounds()) {
+      round++;
+      if (spec.javaPackage() != null) {
+        ImportFixer.Fixes fixes = importFixer.fix(result.output(), files, repoDir);
+        if (!fixes.changed().isEmpty()) {
+          writeFiles(fixes.changed(), repoDir);
+          fixes.changed().keySet().forEach(p -> touchedAdd(touched, p));
+          result = build(repoDir, command);
+          score = BuildScore.of(result, files);
+          notes.add(
+              "round "
+                  + round
+                  + ", imports corrected ("
+                  + String.join("; ", fixes.notes())
+                  + "): "
+                  + score.describe()
+                  + firstErrors(score));
+          if (result.status() != BuildVerifier.Status.FAILED) {
+            break;
+          }
+        }
+      }
+      Set<String> failing = errorFiles(result.output(), files);
+      boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
+      String diagnosis =
+          testsOnly
+              ? testRepairLines(failing)
+              : ToolSupport.chatProse(
+                      plannerModel,
+                      String.format(
+                          REPAIR_PLAN,
+                          spec.description(),
+                          techNotes(spec.type(), spec.port(), spec.javaPackage()),
+                          String.join("\n", files.keySet()),
+                          command,
+                          result.output()))
+                  + missingClassLines(result.output(), spec.javaPackage(), files)
+                  + namedFileLines(result.output(), files);
+      List<Action> actions =
+          focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
+      log.info(
+          "AppGenerator: repair round {} of {} — {} file(s){}; before: {}",
+          round,
+          spec.repoName(),
+          actions.size(),
+          testsOnly ? ", tests only" : "",
+          score.describe());
+      if (actions.isEmpty()) {
+        notes.add("round " + round + ": no file to change; stopped");
+        break;
+      }
+      Map<String, String> before = new LinkedHashMap<>();
+      List<String> touchedBefore = new ArrayList<>(touched);
+      for (Action action : actions) {
+        before.putIfAbsent(action.path(), files.get(action.path()));
+        if (apply(spec, plan, repoDir, files, action, diagnosis, result.output(), testsOnly)) {
+          touchedAdd(touched, action.path());
+        }
+      }
+      BuildVerifier.Result next = build(repoDir, command);
+      BuildScore nextScore = BuildScore.of(next, files);
+      String what =
+          "round "
+              + round
+              + (testsOnly ? " (tests only, " : " (")
+              + actions.size()
+              + (actions.size() == 1 ? " file): " : " files): ");
+      if (nextScore.worseThan(score)) {
+        restore(before, files, repoDir);
+        touched.clear();
+        touched.addAll(touchedBefore);
+        notes.add(
+            what
+                + nextScore.describe()
+                + firstErrors(nextScore)
+                + " — worse, so undone (back to: "
+                + score.describe()
+                + ")");
+        log.info(
+            "AppGenerator: round {} of {} made the build worse; undone", round, spec.repoName());
+      } else {
+        result = next;
+        score = nextScore;
+        notes.add(what + score.describe() + firstErrors(score));
+      }
+    }
+    return new BuildOutcome(result, round, touched, notes);
+  }
+
+  private static void touchedAdd(List<String> touched, String path) {
+    touched.remove(path);
+    touched.add(path);
+  }
+
+  private static String firstErrors(BuildScore score) {
+    if (score.firstErrors().isEmpty()) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder(" — ");
+    score.firstErrors().forEach(e -> sb.append('`').append(e.replace('`', '\'')).append("` "));
+    return sb.toString().stripTrailing();
+  }
+
+  /**
+   * Puts files back as they were before a round: old content rewritten, files the round created
+   * deleted.
+   *
+   * @param before path → content before the round ({@code null}: didn't exist)
+   * @param files the project's files, updated
+   * @param repoDir the repo root
+   */
+  static void restore(Map<String, String> before, Map<String, String> files, File repoDir) {
+    for (Map.Entry<String, String> e : before.entrySet()) {
+      if (e.getValue() == null) {
+        files.remove(e.getKey());
+        delete(repoDir, e.getKey());
+      } else {
+        files.put(e.getKey(), e.getValue());
+        writeFiles(Map.of(e.getKey(), e.getValue()), repoDir);
+      }
+    }
+  }
+
+  private static final String CLASSPATH_SCRIPT =
+      "allprojects {\n"
+          + "  tasks.register('gitAgentClasspath') {\n"
+          + "    def cp = configurations.findByName('testCompileClasspath')\n"
+          + "    doLast { if (cp != null) { cp.files.each { println('CP ' + it) } } }\n"
+          + "  }\n"
+          + "}\n";
+
+  /**
+   * The Gradle app's test compile classpath, for {@link ImportFixer}: an init script adds a task
+   * that prints it. Empty if the repo has no wrapper or Gradle fails.
+   *
+   * @param repoDir the repo root
+   * @return jars and class folders
+   */
+  List<File> testClasspath(File repoDir) {
+    if (!new File(repoDir, "gradlew").isFile()) {
+      return List.of();
+    }
+    try {
+      Path script = Files.createTempFile("git-agent-classpath", ".gradle");
+      try {
+        Files.writeString(script, CLASSPATH_SCRIPT);
+        BuildVerifier.Result r =
+            build(
+                repoDir,
+                "./gradlew -q --console=plain --init-script '" + script + "' gitAgentClasspath");
+        return r.output()
+            .lines()
+            .filter(l -> l.startsWith("CP "))
+            .map(l -> new File(l.substring(3).strip()))
+            .toList();
+      } finally {
+        Files.deleteIfExists(script);
+      }
+    } catch (IOException e) {
+      log.warn("AppGenerator: no classpath for {}: {}", repoDir, e.getMessage());
+      return List.of();
+    }
+  }
+
+  /** Files a repair round may rewrite; more are dropped, keeping new files and named ones first. */
+  static final int MAX_REPAIR_FILES = 10;
+
+  private static final Pattern MISSING_CLASS =
+      Pattern.compile("symbol:\\s+class\\s+(\\w+)\\s*\\n\\s*location:\\s+package\\s+([\\w.]+)");
+
+  /**
+   * Plan lines creating each class javac reports missing from one of the app's own packages
+   * ("symbol: class X / location: package P"). The planner kept missing them: in run 4 three rounds
+   * never created {@code ConflictException} and {@code ValidationException}.
+   *
+   * @param buildOutput the failed build's output
+   * @param javaPackage the app's base package, or {@code null} for a frontend
+   * @param files the project's files, to skip classes that already exist
+   * @return lines {@code "N. path — create class X: used but missing"}, each on a new line, or
+   *     {@code ""}
+   */
+  static String missingClassLines(
+      String buildOutput, String javaPackage, Map<String, String> files) {
+    if (javaPackage == null || buildOutput == null) {
+      return "";
+    }
+    Set<String> paths = new LinkedHashSet<>();
+    Matcher m = MISSING_CLASS.matcher(buildOutput);
+    while (m.find()) {
+      String pkg = m.group(2);
+      if (pkg.equals(javaPackage) || pkg.startsWith(javaPackage + ".")) {
+        String path = "src/main/java/" + pkg.replace('.', '/') + "/" + m.group(1) + ".java";
+        if (!files.containsKey(path)) {
+          paths.add(
+              path
+                  + " — create class "
+                  + m.group(1)
+                  + " in package "
+                  + pkg
+                  + ": the build uses it but no file defines it");
+        }
+      }
+    }
+    StringBuilder sb = new StringBuilder();
+    int n = 900;
+    for (String p : paths) {
+      sb.append('\n').append(n++).append(". ").append(p);
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Plan lines for every project file the build output names, so a file with errors is repaired
+   * even when the planner leaves it out. In run 5 the web planner's answer named no file it could
+   * parse, the round was skipped, and tsc's errors in {@code EmployeeDetailPage.tsx} stayed. {@link
+   * #parseActions} keeps the planner's own line for a file it also listed.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files (repo-relative paths)
+   * @return lines {@code "N. path — fix the errors the build output reports in this file"}, each on
+   *     a new line, or {@code ""}
+   */
+  static String namedFileLines(String buildOutput, Map<String, String> files) {
+    if (buildOutput == null) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder();
+    int n = 950;
+    for (String path : files.keySet()) {
+      // Only paths with a folder: a bare name like package.json turns up in npm's own output.
+      if (path.indexOf('/') > 0 && buildOutput.contains(path)) {
+        sb.append('\n')
+            .append(n++)
+            .append(". ")
+            .append(path)
+            .append(" — fix the errors the build output reports in this file");
+      }
+    }
+    return sb.toString();
+  }
+
+  /**
+   * The project files an error line of the build output names (a line with the word {@code error},
+   * such as javac's {@code Foo.java:12: error:} or tsc's {@code foo.ts(3,4): error TS2345}).
+   * Warning lines don't count.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files (repo-relative paths)
+   * @return the paths, in project order
+   */
+  static Set<String> errorFiles(String buildOutput, Map<String, String> files) {
+    Set<String> found = new LinkedHashSet<>();
+    if (buildOutput == null) {
+      return found;
+    }
+    List<String> lines = buildOutput.lines().toList();
+    for (String path : files.keySet()) {
+      if (path.indexOf('/') > 0
+          && lines.stream()
+              .anyMatch(l -> l.contains(path) && ERROR_WORD.matcher(l.replace(path, "")).find())) {
+        found.add(path);
+      }
+    }
+    return found;
+  }
+
+  /** "error" as a word outside the path (a file named ErrorAlert.tsx doesn't make a line one). */
+  private static final Pattern ERROR_WORD = Pattern.compile("\\berror\\b");
+
+  /**
+   * Whether a path is a test: under {@code src/test/}, in a {@code __tests__} folder, or named
+   * {@code *.test.*} / {@code *.spec.*}.
+   *
+   * @param path a repo-relative path
+   * @return {@code true} for a test file
+   */
+  static boolean isTestFile(String path) {
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    return path.startsWith("src/test/")
+        || path.contains("/src/test/")
+        || path.startsWith("__tests__/")
+        || path.contains("/__tests__/")
+        || name.contains(".test.")
+        || name.contains(".spec.");
+  }
+
+  /**
+   * Plan lines repairing only the failing tests, used instead of the planner when every error is in
+   * a test. In run 6 both apps' code compiled but their tests called {@code findAll()} on a service
+   * with {@code listAll()} and {@code new ApiException(404, …)} on a constructor taking the message
+   * first; three planner rounds rewrote the code and never the tests.
+   *
+   * @param tests the test files with errors
+   * @return lines {@code "N. path — fix this test to match the code"}, each on a new line
+   */
+  static String testRepairLines(Set<String> tests) {
+    StringBuilder sb = new StringBuilder();
+    int n = 1;
+    for (String t : tests) {
+      sb.append('\n')
+          .append(n++)
+          .append(". ")
+          .append(t)
+          .append(" — fix this test to call the code as it is declared");
+    }
+    return sb.toString();
+  }
+
+  /** Characters of code-under-test text one test repair gets. */
+  static final int CODE_UNDER_TEST_CHARS = 24_000;
+
+  /**
+   * The full text of the app's (non-test) files a test refers to, by file stem as a whole word
+   * ({@code DepartmentServiceImpl}, {@code models}), so the coder sees every method and
+   * constructor, including those an outline leaves out (a repository interface's methods, a
+   * TypeScript constructor). Files that don't fit {@link #CODE_UNDER_TEST_CHARS} are left out.
+   *
+   * @param testPath the test being repaired
+   * @param files the project's files
+   * @return the file blocks, or a note that none was found
+   */
+  static String codeUnderTest(String testPath, Map<String, String> files) {
+    String test = files.getOrDefault(testPath, "");
+    StringBuilder sb = new StringBuilder();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String path = e.getKey();
+      if (isTestFile(path) || !refersTo(test, path)) {
+        continue;
+      }
+      String block =
+          FILE_MARKER + path + " ===\n" + e.getValue().strip() + "\n" + END_MARKER + "\n\n";
+      if (sb.length() + block.length() <= CODE_UNDER_TEST_CHARS) {
+        sb.append(block);
+      }
+    }
+    return sb.isEmpty()
+        ? "(no app file found by name; see the declarations above)\n"
+        : sb.toString();
+  }
+
+  private static boolean refersTo(String text, String path) {
+    String base = path.substring(path.lastIndexOf('/') + 1);
+    int dot = base.lastIndexOf('.');
+    String stem = dot > 0 ? base.substring(0, dot) : base;
+    return stem.length() > 2
+        && Pattern.compile("\\b" + Pattern.quote(stem) + "\\b").matcher(text).find();
+  }
+
+  /**
+   * Keeps a repair round small: at most {@link #MAX_REPAIR_FILES} actions, new files and files the
+   * build output names first, in plan order. Run 4's third round rewrote 31 files and fixed
+   * nothing.
+   *
+   * @param actions the planned actions
+   * @param buildOutput the failed build's output
+   * @param files the project's files
+   * @return the actions to carry out
+   */
+  static List<Action> focus(List<Action> actions, String buildOutput, Map<String, String> files) {
+    if (actions.size() <= MAX_REPAIR_FILES) {
+      return actions;
+    }
+    String output = buildOutput == null ? "" : buildOutput;
+    List<Action> first = new ArrayList<>();
+    List<Action> rest = new ArrayList<>();
+    for (Action a : actions) {
+      boolean named = !files.containsKey(a.path()) || output.contains(a.path());
+      (named ? first : rest).add(a);
+    }
+    first.addAll(rest);
+    return List.copyOf(first.subList(0, MAX_REPAIR_FILES));
+  }
+
+  private boolean apply(
+      Spec spec,
+      String plan,
+      File repoDir,
+      Map<String, String> files,
+      Action action,
+      String diagnosis,
+      String buildOutput,
+      boolean testsOnly) {
+    String path = action.path();
+    if (action.delete()) {
+      files.remove(path);
+      return delete(repoDir, path);
+    }
+    String task =
+        testsOnly
+            ? String.format(TEST_REPAIR_TASK, buildOutput, codeUnderTest(path, files), path)
+            : String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path);
+    String content = writeFile(spec, plan, files, path, task, files.get(path));
+    if (content.isBlank()) {
+      return false;
+    }
+    files.put(path, content);
+    return writeFiles(Map.of(path, content), repoDir) == 1;
+  }
+
+  /**
+   * Deletes one file inside the repo.
+   *
+   * @param repoDir the repo root
+   * @param path the repo-relative path
+   * @return {@code true} if it existed and was deleted
+   */
+  static boolean delete(File repoDir, String path) {
+    try {
+      return Files.deleteIfExists(GitRef.resolveInside(repoDir, path).toPath());
+    } catch (IOException | IllegalArgumentException e) {
+      log.warn("AppGenerator: could not delete {}: {}", path, e.getMessage());
+      return false;
+    }
+  }
+
+  private BuildVerifier.Result build(File repoDir, String command) {
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    String extra = cfg.getExtraPath() == null ? "" : cfg.getExtraPath().strip();
+    Map<String, String> env =
+        extra.isEmpty()
+            ? Map.of()
+            : Map.of("PATH", extra + File.pathSeparator + System.getenv().getOrDefault("PATH", ""));
+    return verifier.run(repoDir, command, cfg.getBuildTimeout(), env);
+  }
+}

@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -88,6 +89,37 @@ public class GitWorkspace {
    * @param truncated whether more paths exist than were returned
    */
   public record Listing(List<String> paths, boolean truncated) {}
+
+  /**
+   * One of git-agent's proposal branches on the server.
+   *
+   * @param branch the branch, {@code git-agent/<tool>/<source>/<run>}
+   * @param source the branch it was made from, or {@code null} if the name has another shape
+   * @param sourceExists whether {@code source} is still on the server
+   * @param ahead commits on the branch that {@code source} doesn't have; {@code -1} without a
+   *     source
+   * @param commit the tip's short id
+   * @param date the tip's committer date (ISO 8601)
+   * @param subject the tip's commit subject
+   */
+  public record ProposalBranch(
+      String branch,
+      String source,
+      boolean sourceExists,
+      int ahead,
+      String commit,
+      String date,
+      String subject) {
+
+    /**
+     * Whether everything on the branch is already in its source (the nightly prune deletes it).
+     *
+     * @return {@code true} when the source exists and the branch is not ahead of it
+     */
+    public boolean merged() {
+      return sourceExists && ahead == 0;
+    }
+  }
 
   /**
    * Creates the workspace manager, creating the {@code repos/} and {@code work/} subdirectories
@@ -364,6 +396,55 @@ public class GitWorkspace {
           .filter(b -> isMerged(bareDir, b))
           .sorted()
           .toList();
+    }
+  }
+
+  /**
+   * A repo's proposal branches with their source, how far ahead they are and their tip, oldest
+   * first (Spock's branch list).
+   *
+   * @param repoName the registered repo
+   * @return the branches, oldest tip first
+   * @throws IllegalArgumentException for an unknown repo
+   */
+  public List<ProposalBranch> proposalBranches(String repoName) {
+    String url = remoteUrl(repoName);
+    synchronized (lockFor(repoName)) {
+      File bareDir = refreshCache(repoName, url);
+      String refs =
+          git.run(
+              bareDir,
+              "for-each-ref",
+              "--sort=committerdate",
+              "--format=%(refname:short)%09%(objectname:short)%09%(committerdate:iso-strict)%09"
+                  + "%(subject)",
+              "refs/heads/" + PROPOSAL_PREFIX);
+      List<ProposalBranch> out = new ArrayList<>();
+      for (String line : refs.lines().toList()) {
+        String[] f = line.split("\t", 4);
+        if (f.length < 3) {
+          continue;
+        }
+        String branch = f[0].strip();
+        String source = sourceOf(branch);
+        boolean exists =
+            source != null
+                && git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + source);
+        int ahead =
+            exists
+                ? Integer.parseInt(
+                    git.run(
+                            bareDir,
+                            "rev-list",
+                            "--count",
+                            "refs/heads/" + source + "..refs/heads/" + branch)
+                        .strip())
+                : -1;
+        out.add(
+            new ProposalBranch(
+                branch, source, exists, ahead, f[1], f[2], f.length > 3 ? f[3] : ""));
+      }
+      return out;
     }
   }
 

@@ -25,6 +25,20 @@ fi
 
 # ${a[@]+"${a[@]}"}: macOS /bin/bash 3.2 (what launchd runs) treats an empty array as unbound
 # under set -u, so a plain "${a[@]}" aborts the script when neither -d nor extra args are given.
+# deploy.sh puts the jar in ~/ai-env/git-agent (cluster-build/ops/activate.sh keeps the previous ones),
+# so a build in this checkout never replaces the jar the service is running.
+# Under launchd (stdout is not a terminal) each start begins a fresh log, so it holds only this
+# run; the one before is kept as git-agent.previous.log. Redirecting here (rather than truncating the
+# file launchd opened) works whatever mode launchd opened it in.
+if [[ ! -t 1 ]]; then
+  LOG_DIR="$(cd "$(dirname "$0")" && pwd)/logs"
+  mkdir -p "$LOG_DIR"
+  [[ -f "$LOG_DIR/git-agent.log" ]] && mv -f "$LOG_DIR/git-agent.log" "$LOG_DIR/git-agent.previous.log"
+  exec >"$LOG_DIR/git-agent.log" 2>&1
+fi
+
+JAR=$(ls -1 "$HOME"/ai-env/git-agent/git-agent-*.jar "$(dirname "$0")"/build/libs/git-agent-*.jar 2>/dev/null | head -1 || true)
+[[ -n "$JAR" ]] || { echo "No git-agent jar in ~/ai-env/git-agent or build/libs" >&2; exit 1; }
 exec java ${JVM_ARGS[@]+"${JVM_ARGS[@]}"} \
-  -jar "$(dirname "$0")"/build/libs/git-agent-*.jar \
+  -jar "$JAR" \
   ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}

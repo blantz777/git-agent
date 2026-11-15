@@ -11,7 +11,6 @@ import dev.langchain4j.model.ollama.OllamaChatModel;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -343,23 +342,6 @@ class CreateAppToolTest {
       assertThat(CreateAppTool.isBinary("src/App.tsx")).isFalse();
       assertThat(CreateAppTool.isBinary("Makefile")).isFalse();
     }
-
-    @Test
-    @DisplayName("priorFilesContext: empty, included, and over budget")
-    void priorFilesContext() {
-      assertThat(CreateAppTool.priorFilesContext(Map.of())).isEmpty();
-      Map<String, String> files = new LinkedHashMap<>();
-      files.put("a.txt", "A\n");
-      files.put("big.txt", "x".repeat(CreateAppTool.CONTEXT_BUDGET_CHARS));
-      files.put("c.txt", "C\n");
-      String ctx = CreateAppTool.priorFilesContext(files);
-      assertThat(ctx)
-          .startsWith("Files generated so far:")
-          .contains("=== FILE: a.txt ===\nA\n=== END ===")
-          .contains("(remaining files omitted for length)")
-          .doesNotContain("big.txt")
-          .doesNotContain("c.txt");
-    }
   }
 
   // ── createApp end-to-end ──────────────────────────────────────────────────
@@ -378,18 +360,25 @@ class CreateAppToolTest {
       props = new GitAgentProperties();
       props.setWorkspace(tmp.resolve("ws").toString());
       props.setNewRepoUrlTemplate("ssh://git.example.test/{name}.git");
+      props.getCreateApp().setBuildEnabled(false);
       git = new GitRunner(props);
     }
 
     private CreateAppTool tool(String plan, Function<String, String> coder) {
-      OllamaChatModel planner = GitFixture.model("<think>designing</think>" + plan);
+      return tool(p -> "<think>designing</think>" + plan, coder);
+    }
+
+    private CreateAppTool tool(Function<String, String> planner, Function<String, String> coder) {
+      OllamaChatModel plannerModel = GitFixture.model(planner);
       OllamaChatModel coderModel =
           GitFixture.model(
               p -> {
                 coderPrompts.add(p);
                 return coder.apply(p);
               });
-      return new CreateAppTool(git, props, planner, coderModel);
+      AppGenerator generator =
+          new AppGenerator(git, props, new BuildVerifier(props), plannerModel, coderModel);
+      return new CreateAppTool(git, props, generator, plannerModel, coderModel);
     }
 
     private File newDir(String name) {
@@ -430,16 +419,24 @@ class CreateAppToolTest {
       assertThat(git.run(repo, "status", "--porcelain")).isEmpty();
 
       assertThat(coderPrompts).hasSize(3); // logo.png never sent to the coder
-      assertThat(coderPrompts.get(0)).doesNotContain("Files generated so far");
+      assertThat(coderPrompts.get(0)).doesNotContain("Declarations of the other files");
       assertThat(coderPrompts.get(1))
-          .contains("Files generated so far")
+          .contains("Declarations of the other files")
+          .contains("--- package.json")
           .contains("=== FILE: package.json ===")
-          .contains("Tech stack: Vite 5 + React 18");
+          .contains("Tech stack: Vite 5 + React 18")
+          .contains("proxies /api to the backend at http://localhost:8180")
+          .doesNotContain("API contract");
+      assertThat(Files.readString(repo.toPath().resolve(".gitignore"))).contains("node_modules/");
+      assertThat(new File(repo, "gradlew")).doesNotExist();
       assertThat(report)
           .startsWith("# App scaffolded: todo")
           .contains("## todo (React (Vite + TypeScript))")
           .contains("**Local path:** `" + repo.getAbsolutePath() + "`")
           .contains("**Files written:** 2")
+          .contains("**Backend port:** 8180")
+          .contains("**Build check:** skipped (disabled by git-agent.create-app.build-enabled)")
+          .contains("npm install && npm run dev")
           .contains("**Not generated (binary or failed):** `public/logo.png` `src/empty.ts`")
           .contains("git remote add origin ssh://git.example.test/todo.git");
     }
@@ -451,6 +448,7 @@ class CreateAppToolTest {
       String generated =
           "<think>all files</think>"
               + "=== FILE: build.gradle.kts ===\nplugins {}\n=== END ===\n"
+              + "=== FILE: gradlew ===\nfake\n=== END ===\n"
               + "=== FILE: ../escape.txt ===\nbad\n=== END ===\n"
               + "=== FILE: .git/config ===\nbad\n=== END ===\n"
               + "=== FILE: a ===\nfile a\n=== END ===\n"
@@ -464,11 +462,15 @@ class CreateAppToolTest {
       assertThat(coderPrompts).hasSize(1);
       assertThat(coderPrompts.get(0)).contains("=== FILE: path/to/file.ext ===");
       assertThat(Files.readString(repo.toPath().resolve("build.gradle.kts")))
-          .isEqualTo("plugins {}\n");
+          .contains("spring-boot-starter-web")
+          .doesNotContain("plugins {}");
+      assertThat(Files.readString(repo.toPath().resolve("settings.gradle.kts")))
+          .isEqualTo("rootProject.name = \"svc\"\n");
       assertThat(Files.readString(repo.toPath().resolve("a"))).isEqualTo("file a\n");
       assertThat(Files.readString(repo.toPath().resolve("empty.txt"))).isEqualTo("\n");
       assertThat(tmp.resolve("ws/new/escape.txt")).doesNotExist();
-      assertThat(report).contains("**Files written:** 3").doesNotContain("Not generated");
+      assertThat(report).contains("**Files written:** 4").doesNotContain("Not generated");
+      assertThat(Files.readString(repo.toPath().resolve("gradlew"))).isNotEqualTo("fake\n");
       assertThat(git.run(repo, "ls-files")).doesNotContain("escape").contains("build.gradle.kts");
     }
 
@@ -520,10 +522,89 @@ class CreateAppToolTest {
     }
 
     @Test
+    @DisplayName("invalid ports are rejected")
+    void invalidPort() {
+      CreateAppTool t = tool("", p -> "");
+      for (int bad : new int[] {80, 1023, 65_536}) {
+        assertThatThrownBy(() -> t.createApp("d", "a", "react", bad))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Invalid port");
+      }
+    }
+
+    @Test
+    @DisplayName("no baseName → the planner's name, made free with a suffix")
+    void chosenName() {
+      assertThat(newDir("pet-store-api").mkdirs()).isTrue();
+      CreateAppTool t =
+          tool(
+              p ->
+                  p.startsWith("Suggest a short git repository name")
+                      ? "Pet Store!"
+                      : "1. README.md — x",
+              p -> "# readme");
+      String report = t.createApp("Sell pets", " ", "backend+react", 0);
+      assertThat(newDir("pet-store-2-api")).isDirectory();
+      assertThat(newDir("pet-store-2-web")).isDirectory();
+      assertThat(report)
+          .startsWith("# App scaffolded: pet-store-2")
+          .contains("**Name:** chosen from the description")
+          .contains("**API contract:** none");
+    }
+
+    @Test
+    @DisplayName("backend + frontend: one contract in both repos and every prompt; wrapper added")
+    void contractAndWrapper() throws Exception {
+      String contract = "openapi: 3.0.3\npaths:\n  /api/items:\n    get: {}\n";
+      CreateAppTool t =
+          tool(
+              p -> {
+                if (p.startsWith("You are an API designer")) {
+                  assertThat(p).contains("url http://localhost:9090");
+                  return "```yaml\n" + contract + "```";
+                }
+                assertThat(p).contains("The REST API is fixed by this OpenAPI contract");
+                return "1. README.md — readme\n2. gradlew — wrapper\n3. openapi.yaml — contract";
+              },
+              p -> "# readme");
+      String report = t.createApp("Items", "items", "react+backend", 9090);
+      for (String repo : new String[] {"items-web", "items-api"}) {
+        assertThat(Files.readString(newDir(repo).toPath().resolve("openapi.yaml")))
+            .isEqualTo(contract);
+      }
+      assertThat(new File(newDir("items-api"), "gradlew").canExecute()).isTrue();
+      assertThat(new File(newDir("items-api"), "gradle/wrapper/gradle-wrapper.jar")).isFile();
+      assertThat(new File(newDir("items-web"), "gradlew")).doesNotExist();
+      assertThat(coderPrompts).hasSize(2).allSatisfy(p -> assertThat(p).contains("API contract"));
+      assertThat(coderPrompts.get(1)).contains("server.port=9090");
+      assertThat(report)
+          .contains("**Backend port:** 9090")
+          .contains("**API contract:** `openapi.yaml` in each repo")
+          .contains("./gradlew bootRun   # http://localhost:9090");
+    }
+
+    @Test
+    @DisplayName("a build that still fails is committed tagged [does-not-compile]")
+    void failedBuildTagged() throws Exception {
+      props.getCreateApp().setBuildEnabled(true);
+      props.getCreateApp().setRepairRounds(0);
+      props.getCreateApp().setMobileBuildCommand("echo broken >&2; exit 1");
+      CreateAppTool t = tool("1. App.tsx — app", p -> "export default 1;");
+      String report = t.createApp("x", "m", "mobile");
+      assertThat(git.run(newDir("m"), "log", "--format=%s"))
+          .isEqualTo("chore: initial scaffold — x [git-agent] [does-not-compile]\n");
+      assertThat(report)
+          .contains("**Build check:** FAILED")
+          .contains("### Build output")
+          .contains("broken")
+          .contains("npx expo start");
+    }
+
+    @Test
     @DisplayName("invalid baseName, description and type are rejected")
     void invalidInputs() {
       CreateAppTool t = tool("", p -> "");
-      for (String bad : new String[] {null, "", " ", "../x", "-x", "a/b", "a b", "x".repeat(101)}) {
+      for (String bad : new String[] {"../x", "-x", "a/b", "a b", "x".repeat(101)}) {
         assertThatThrownBy(() -> t.createApp("desc", bad, "react"))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Invalid baseName");

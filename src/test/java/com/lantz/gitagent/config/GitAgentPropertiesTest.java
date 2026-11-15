@@ -15,7 +15,7 @@ class GitAgentPropertiesTest {
     assertThat(p.getSshKey()).isNull();
     assertThat(p.getRepos()).isEmpty();
     assertThat(p.getCommitName()).isEqualTo("git-agent");
-    assertThat(p.getCommitEmail()).isEqualTo("git-agent@local");
+    assertThat(p.getCommitEmail()).isEqualTo("git-agent@blantz.net");
     assertThat(p.getGitTimeout()).isEqualTo(Duration.ofMinutes(10));
     assertThat(p.getDeepReviewMaxFiles()).isEqualTo(25);
     assertThat(p.getReportMaxDiffLines()).isEqualTo(300);

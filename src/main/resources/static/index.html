@@ -75,6 +75,40 @@
     th { color: #64748b; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
     tr:last-child td { border-bottom: none; }
     td.args { max-width: 340px; word-break: break-word; color: #cbd5e1; }
+    td.args.more { cursor: pointer; }
+    td.args.more:hover { color: #fff; text-decoration: underline dotted #64748b; }
+
+    dialog#args-dialog {
+      margin: auto; width: min(900px, calc(100vw - 2rem)); max-height: calc(100vh - 4rem);
+      background: #1e2130; color: #e2e8f0; border: 1px solid #2d3348; border-radius: 10px; padding: 0;
+    }
+    dialog#args-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+    dialog#args-dialog header {
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem; text-align: left;
+      margin: 0; padding: 0.8rem 1rem; border-bottom: 1px solid #2d3348; position: sticky; top: 0; background: #1e2130;
+    }
+    dialog#args-dialog header button {
+      background: none; border: 1px solid #2d3348; border-radius: 6px; color: #94a3b8; padding: 0.2rem 0.6rem; cursor: pointer;
+    }
+    dialog#args-dialog .body { padding: 0.5rem 1rem 1rem; }
+    dialog#args-dialog.wide { width: calc(100vw - 2rem); }
+    button.action {
+      background: #1e2130; border: 1px solid #2d3348; border-radius: 6px; color: #cbd5e1;
+      padding: 0.4rem 0.9rem; cursor: pointer; font: inherit;
+    }
+    button.action:hover { color: #fff; border-color: #475569; }
+    .log-tools { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.6rem 0; color: #94a3b8; font-size: 0.85rem; }
+    .log-tools input[type=search], .log-tools select {
+      background: #151824; border: 1px solid #2d3348; border-radius: 6px; color: #e2e8f0; padding: 0.25rem 0.5rem; font: inherit;
+    }
+    pre#log-text { max-height: calc(100vh - 12rem); overflow: auto; }
+    pre#log-text .warn { color: #fcd34d; }
+    pre#log-text .err { color: #fca5a5; }
+    dialog#args-dialog h4 { margin: 0.8rem 0 0.3rem; color: #94a3b8; font-size: 0.8rem; }
+    dialog#args-dialog pre {
+      white-space: pre-wrap; word-break: break-word; background: #151824; border: 1px solid #2d3348;
+      border-radius: 6px; padding: 0.6rem 0.8rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem;
+    }
     td.detail { max-width: 320px; word-break: break-word; }
     td.nowrap { white-space: nowrap; }
     .empty { padding: 1rem; color: #64748b; text-align: center; }
@@ -106,12 +140,19 @@
   <h2 class="section-title">Recent runs <span class="count" id="recent-count"></span></h2>
   <div class="table-wrap" id="recent"></div>
 
+  <h2 class="section-title">Log <span class="count">git-agent's own log</span></h2>
+  <button type="button" class="action" id="log-open">Show the log</button>
+
   <h2 class="section-title">Configuration</h2>
   <div class="grid" id="config"></div>
 
   <h2 class="section-title">Tools</h2>
   <div class="tools" id="tools"></div>
 </main>
+<dialog id="args-dialog">
+  <header><strong id="args-title"></strong><button type="button" id="args-close">Close</button></header>
+  <div class="body" id="args-body"></div>
+</dialog>
 
 <script>
   const STATUS_MS = 5000;
@@ -163,7 +204,81 @@
       ? `checked ${ollamaAt.toLocaleTimeString()} · timeout ${status.config.ollama.timeout}` : "";
   }
 
-  function argsCell(r) { return `<td class="args">${esc(r.args) || '<span class="muted">—</span>'}</td>`; }
+  // The table shows a summary (each value cut to 200 characters); a click opens every argument in full.
+  const runsById = new Map();
+
+  function argsCell(r) {
+    runsById.set(r.id, r);
+    if (!r.fullArgs || Object.keys(r.fullArgs).length === 0) {
+      return `<td class="args">${esc(r.args) || '<span class="muted">—</span>'}</td>`;
+    }
+    return `<td class="args more" data-run="${r.id}" title="Click for the full arguments">${esc(r.args)}</td>`;
+  }
+
+  function showDialog(title, html, wide) {
+    $("args-title").textContent = title;
+    $("args-body").innerHTML = html;
+    $("args-dialog").classList.toggle("wide", !!wide);
+    if (!$("args-dialog").open) $("args-dialog").showModal();
+  }
+
+  function showArgs(id) {
+    const r = runsById.get(id);
+    if (!r) return;
+    showDialog(`#${r.id} ${r.tool}`, Object.entries(r.fullArgs)
+      .map(([k, v]) => `<h4>${esc(k)}</h4><pre>${esc(v)}</pre>`).join(""));
+  }
+
+  // The log viewer: the end of git-agent's log, filtered in the page.
+  let logLines = [];
+
+  async function openLog() {
+    showDialog("git-agent log", `<div class="log-tools">
+        <label>Last <select id="log-lines"><option>200</option><option selected>500</option><option>2000</option><option>5000</option></select> lines</label>
+        <input type="search" id="log-filter" placeholder="Filter (text)">
+        <label><input type="checkbox" id="log-problems"> Warnings and errors only</label>
+        <button type="button" class="action" id="log-refresh">Refresh</button>
+        <span id="log-note"></span>
+      </div><pre id="log-text">Loading…</pre>`, true);
+    $("log-lines").addEventListener("change", loadLog);
+    $("log-refresh").addEventListener("click", loadLog);
+    $("log-filter").addEventListener("input", renderLog);
+    $("log-problems").addEventListener("change", renderLog);
+    await loadLog();
+  }
+
+  async function loadLog() {
+    try {
+      const res = await fetch(`api/status/log?lines=${$("log-lines").value}`, { cache: "no-store" });
+      const text = await res.text();
+      logLines = text.split("\n");
+      $("log-note").textContent = res.ok ? `loaded ${new Date().toLocaleTimeString()}` : "";
+    } catch (e) {
+      logLines = [`Could not load the log: ${e}`];
+    }
+    renderLog();
+  }
+
+  function renderLog() {
+    const filter = $("log-filter").value.toLowerCase();
+    const problems = $("log-problems").checked;
+    const shown = logLines.filter((l) =>
+      (!filter || l.toLowerCase().includes(filter)) && (!problems || /\b(WARN|ERROR)\b|Exception/.test(l)));
+    const pre = $("log-text");
+    pre.innerHTML = shown.map((l) => /\bERROR\b|Exception/.test(l) ? `<span class="err">${esc(l)}</span>`
+      : /\bWARN\b/.test(l) ? `<span class="warn">${esc(l)}</span>` : esc(l)).join("\n") || "(no matching lines)";
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  document.addEventListener("click", (e) => {
+    const cell = e.target.closest("td.args.more");
+    if (cell) showArgs(Number(cell.dataset.run));
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    $("args-close").addEventListener("click", () => $("args-dialog").close());
+    $("log-open").addEventListener("click", openLog);
+    $("args-dialog").addEventListener("click", (e) => { if (e.target.id === "args-dialog") $("args-dialog").close(); });
+  });
 
   function renderInflight() {
     const now = Date.now() + clockSkew;
