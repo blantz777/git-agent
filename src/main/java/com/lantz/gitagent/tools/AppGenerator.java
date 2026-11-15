@@ -591,8 +591,10 @@ public class AppGenerator {
 
   /**
    * Cuts a coder answer down to one file: drops a leading {@code === FILE:} line, everything from a
-   * later {@code === FILE:} or {@code === END ===} line, and, in a Java file, a second copy of the
-   * class (a second {@code package} line).
+   * later {@code === FILE:} or {@code === END ===} line, and a second copy of the file: in Java a
+   * second {@code package} line; in TypeScript/JavaScript the file's first {@code import} line
+   * again after code (in run 8 the coder sent {@code EmployeesFormPage.tsx} twice, 80
+   * duplicate-identifier errors).
    *
    * @param path the file's path
    * @param content the coder's answer
@@ -605,17 +607,27 @@ public class AppGenerator {
     }
     int cut = lines.size();
     boolean java = path.endsWith(".java");
+    boolean script = SCRIPT_EXTENSIONS.contains(extension(path));
     boolean seenPackage = false;
+    String firstImport = null;
+    boolean seenCode = false;
     for (int i = 0; i < lines.size(); i++) {
       String line = lines.get(i);
       String stripped = line.strip();
       boolean marker = stripped.startsWith(FILE_MARKER.strip()) || END_MARKER.equals(stripped);
-      boolean secondCopy = java && line.startsWith("package ") && seenPackage;
+      boolean secondCopy =
+          (java && line.startsWith("package ") && seenPackage)
+              || (script && seenCode && line.equals(firstImport));
       if (marker || secondCopy) {
         cut = i;
         break;
       }
       seenPackage |= line.startsWith("package ");
+      if (script && firstImport == null && line.startsWith("import ")) {
+        firstImport = line;
+      } else if (script && firstImport != null && isCode(stripped)) {
+        seenCode = true;
+      }
     }
     List<String> kept = new ArrayList<>(lines.subList(0, cut));
     if (!MARKUP_EXTENSIONS.contains(extension(path))) {
@@ -630,6 +642,23 @@ public class AppGenerator {
     }
     return String.join("\n", kept).strip();
   }
+
+  private static final Set<String> SCRIPT_EXTENSIONS = Set.of("ts", "tsx", "js", "jsx", "mjs");
+
+  // A line past the imports: not blank, not an import or its continuation, not a comment.
+  private static boolean isCode(String stripped) {
+    return !stripped.isEmpty()
+        && !stripped.startsWith("import ")
+        && !stripped.startsWith("//")
+        && !stripped.startsWith("/*")
+        && !stripped.startsWith("*")
+        && !stripped.startsWith("}")
+        && !IMPORT_CONTINUATION.matcher(stripped).matches();
+  }
+
+  // The rest of a multi-line import: "Foo,", "Bar }", "} from './x';".
+  private static final Pattern IMPORT_CONTINUATION =
+      Pattern.compile("[\\w$,{}\\s*]*(from\\s+['\"][^'\"]*['\"])?;?");
 
   /**
    * Returns the context of the other files for one coder prompt: the declarations of every file (so
@@ -1157,7 +1186,7 @@ public class AppGenerator {
           List.of());
     }
     String command = buildCommand(spec.type());
-    BuildVerifier.Result result = build(repoDir, command);
+    BuildVerifier.Result result = appBuild(spec, repoDir, command, files);
     BuildScore score = BuildScore.of(result, files);
     List<String> notes = new ArrayList<>();
     notes.add("first build: " + score.describe() + firstErrors(score));
@@ -1165,24 +1194,22 @@ public class AppGenerator {
     int round = 0;
     while (result.status() == BuildVerifier.Status.FAILED && round < cfg.getRepairRounds()) {
       round++;
-      if (spec.javaPackage() != null) {
-        ImportFixer.Fixes fixes = importFixer.fix(result.output(), files, repoDir);
-        if (!fixes.changed().isEmpty()) {
-          writeFiles(fixes.changed(), repoDir);
-          fixes.changed().keySet().forEach(p -> touchedAdd(touched, p));
-          result = build(repoDir, command);
-          score = BuildScore.of(result, files);
-          notes.add(
-              "round "
-                  + round
-                  + ", imports corrected ("
-                  + String.join("; ", fixes.notes())
-                  + "): "
-                  + score.describe()
-                  + firstErrors(score));
-          if (result.status() != BuildVerifier.Status.FAILED) {
-            break;
-          }
+      ImportFixer.Fixes fixes = modelFreeFixes(spec, result.output(), files, repoDir);
+      if (!fixes.changed().isEmpty()) {
+        writeFiles(fixes.changed(), repoDir);
+        fixes.changed().keySet().forEach(p -> touchedAdd(touched, p));
+        result = appBuild(spec, repoDir, command, files);
+        score = BuildScore.of(result, files);
+        notes.add(
+            "round "
+                + round
+                + ", fixed without a model ("
+                + String.join("; ", fixes.notes())
+                + "): "
+                + score.describe()
+                + firstErrors(score));
+        if (result.status() != BuildVerifier.Status.FAILED) {
+          break;
         }
       }
       Set<String> failing = errorFiles(result.output(), files);
@@ -1222,7 +1249,7 @@ public class AppGenerator {
           touchedAdd(touched, action.path());
         }
       }
-      BuildVerifier.Result next = build(repoDir, command);
+      BuildVerifier.Result next = appBuild(spec, repoDir, command, files);
       BuildScore nextScore = BuildScore.of(next, files);
       String what =
           "round "
@@ -1250,6 +1277,38 @@ public class AppGenerator {
       }
     }
     return new BuildOutcome(result, round, touched, notes);
+  }
+
+  /** The app's build, with the failed tests added when its tests ran (Gradle apps). */
+  private BuildVerifier.Result appBuild(
+      Spec spec, File repoDir, String command, Map<String, String> files) {
+    return BuildRepairs.withTestFailures(
+        build(repoDir, command), repoDir, files, spec.javaPackage());
+  }
+
+  /**
+   * Fixes made before a round's model calls: wrong Java imports ({@link ImportFixer}, Gradle apps)
+   * and {@code tsconfig} references to missing files ({@link BuildRepairs#tsconfigReferences}).
+   *
+   * @param spec the app
+   * @param buildOutput the failed build's output
+   * @param files the project's files, updated
+   * @param repoDir the repo root
+   * @return the changed files and a note per fix
+   */
+  private ImportFixer.Fixes modelFreeFixes(
+      Spec spec, String buildOutput, Map<String, String> files, File repoDir) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (spec.javaPackage() != null) {
+      ImportFixer.Fixes imports = importFixer.fix(buildOutput, files, repoDir);
+      changed.putAll(imports.changed());
+      notes.addAll(imports.notes());
+    }
+    ImportFixer.Fixes refs = BuildRepairs.tsconfigReferences(buildOutput, files);
+    changed.putAll(refs.changed());
+    notes.addAll(refs.notes());
+    return new ImportFixer.Fixes(changed, notes);
   }
 
   private static void touchedAdd(List<String> touched, String path) {
@@ -1392,8 +1451,9 @@ public class AppGenerator {
     StringBuilder sb = new StringBuilder();
     int n = 950;
     for (String path : files.keySet()) {
-      // Only paths with a folder: a bare name like package.json turns up in npm's own output.
-      if (path.indexOf('/') > 0 && buildOutput.contains(path)) {
+      // A bare name like package.json turns up in npm's own output: a top-level file counts only
+      // as a compiler location (names()).
+      if (buildOutput.lines().anyMatch(l -> names(l, path))) {
         sb.append('\n')
             .append(n++)
             .append(". ")
@@ -1420,13 +1480,29 @@ public class AppGenerator {
     }
     List<String> lines = buildOutput.lines().toList();
     for (String path : files.keySet()) {
-      if (path.indexOf('/') > 0
-          && lines.stream()
-              .anyMatch(l -> l.contains(path) && ERROR_WORD.matcher(l.replace(path, "")).find())) {
+      if (lines.stream()
+          .anyMatch(l -> names(l, path) && ERROR_WORD.matcher(l.replace(path, "")).find())) {
         found.add(path);
       }
     }
     return found;
+  }
+
+  /**
+   * Whether a build-output line names a project file: a path with a folder anywhere in it, or a
+   * top-level file (no folder) only as a compiler location, {@code tsconfig.json(25,18):} or {@code
+   * build.gradle.kts:12:}. Run 8's web build stopped at one error in {@code tsconfig.json}, which
+   * no repair line named, so the planner rewrote an unrelated page twice.
+   *
+   * @param line one line of build output
+   * @param path a repo-relative path
+   * @return {@code true} if the line names the file
+   */
+  static boolean names(String line, String path) {
+    if (path.indexOf('/') > 0) {
+      return line.contains(path);
+    }
+    return Pattern.compile("(^|[\\s/'\"])" + Pattern.quote(path) + "[(:]\\d").matcher(line).find();
   }
 
   /** "error" as a word outside the path (a file named ErrorAlert.tsx doesn't make a line one). */

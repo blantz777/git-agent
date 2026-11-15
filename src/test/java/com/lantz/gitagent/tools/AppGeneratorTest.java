@@ -70,6 +70,25 @@ class AppGeneratorTest {
   class SingleFile {
 
     @Test
+    @DisplayName("a TypeScript file sent twice is cut at its first import line, after code")
+    void scriptSecondCopy() {
+      String once =
+          "// page\nimport { useState } from 'react';\nimport {\n  Link,\n  Route } from 'x';\n\n"
+              + "export function Page() {\n  return null;\n}";
+      assertThat(AppGenerator.singleFile("src/pages/Page.tsx", once + "\n" + once.substring(8)))
+          .isEqualTo(once);
+      // the same import twice among the imports isn't a second copy
+      String dupImports = "import a from 'a';\nimport a from 'a';\nconst x = 1;";
+      assertThat(AppGenerator.singleFile("src/a.ts", dupImports)).isEqualTo(dupImports);
+      String noImports = "const x = 1;\nconst x = 1;";
+      assertThat(AppGenerator.singleFile("src/a.js", noImports)).isEqualTo(noImports);
+      String css = "import a;\nbody {}\nimport a;";
+      assertThat(AppGenerator.singleFile("src/a.css", css)).isEqualTo(css);
+      String comments = "import a from 'a';\n/* c\n * d */\n}\nimport a from 'a';";
+      assertThat(AppGenerator.singleFile("src/a.ts", comments)).isEqualTo(comments);
+    }
+
+    @Test
     @DisplayName("plain content is kept")
     void plain() {
       assertThat(AppGenerator.singleFile("a.ts", "export const a = 1;\n"))
@@ -341,6 +360,23 @@ class AppGeneratorTest {
       assertThat(files).containsOnly(Map.entry("a.txt", "old"));
       assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("old\n");
       assertThat(dir.resolve("b.txt")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("names: folder paths anywhere; top-level files only as a compiler location")
+    void names() {
+      assertThat(AppGenerator.names("x src/a.ts y", "src/a.ts")).isTrue();
+      assertThat(AppGenerator.names("tsconfig.json(25,18): error TS6053", "tsconfig.json"))
+          .isTrue();
+      assertThat(AppGenerator.names("/abs/build.gradle.kts:12: error", "build.gradle.kts"))
+          .isTrue();
+      assertThat(AppGenerator.names("npm warn package.json something", "package.json")).isFalse();
+      assertThat(AppGenerator.names("see mytsconfig.json(1,1)", "tsconfig.json")).isFalse();
+      Map<String, String> files = new LinkedHashMap<>(Map.of("tsconfig.json", "{}"));
+      assertThat(AppGenerator.errorFiles("tsconfig.json(25,18): error TS6053: x", files))
+          .containsExactly("tsconfig.json");
+      assertThat(AppGenerator.namedFileLines("tsconfig.json(25,18): error TS6053: x", files))
+          .contains("tsconfig.json — fix the errors");
     }
 
     @Test
@@ -794,7 +830,7 @@ class AppGeneratorTest {
       assertThat(out.touched()).containsExactly(test);
       assertThat(Files.readString(testFile)).contains("import com.example.shop.model.Thing;");
       assertThat(out.notes().get(1))
-          .startsWith("round 1, imports corrected (" + test + ": com.example.shop.Thing →")
+          .startsWith("round 1, fixed without a model (" + test + ": com.example.shop.Thing →")
           .endsWith("): passes");
     }
 
@@ -810,6 +846,31 @@ class AppGeneratorTest {
       assertThat(gradlew.toFile().setExecutable(true)).isTrue();
       assertThat(g.testClasspath(repo))
           .containsExactly(new java.io.File("/x/a.jar"), new java.io.File("/x/b"));
+    }
+
+    @Test
+    @DisplayName("a tsconfig reference to a missing file is dropped without a model")
+    void tsconfigReferenceDropped() throws Exception {
+      Files.writeString(
+          repo.toPath().resolve("tsconfig.json"),
+          "{\"compilerOptions\": {}, \"references\": [{\"path\": \"./tsconfig.node.json\"}]}");
+      files.put(
+          "tsconfig.json",
+          "{\"compilerOptions\": {}, \"references\": [{\"path\": \"./tsconfig.node.json\"}]}");
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "grep -q references tsconfig.json && { echo \"tsconfig.json(1,40): error TS6053: File"
+                  + " '$PWD/tsconfig.node.json' not found.\"; exit 1; }; exit 0");
+      AppGenerator g = generator(p -> "1. src/x.ts — planner must not run", p -> "");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(plannerPrompts).isEmpty();
+      assertThat(files.get("tsconfig.json")).doesNotContain("references");
+      assertThat(out.notes().get(1))
+          .isEqualTo(
+              "round 1, fixed without a model (tsconfig.json: dropped the reference to missing"
+                  + " tsconfig.node.json): passes");
     }
 
     @Test

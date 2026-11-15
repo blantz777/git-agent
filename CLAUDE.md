@@ -265,7 +265,14 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   `package.json` and turned 7 type errors into a failed install. A coder-written `.json` must parse
   (`AppGenerator.checkedJson`: strict, a trailing comma removed if that fixes it; `tsconfig*.json`
   may have comments) or the file isn't written. The report lists each build's score and first
-  errors under "Repair rounds:". A build still failing is committed tagged `[does-not-compile]`, with the
+  errors under "Repair rounds:". Run 8 added: a top-level file counts as named when a line gives it
+  as a compiler location (`tsconfig.json(25,18):`; `AppGenerator.names`); a `tsconfig` reference to
+  a file tsc reports missing (TS6053) is dropped without a model (`BuildRepairs.tsconfigReferences`);
+  a TypeScript/JavaScript answer that repeats the file (its first `import` line again after code) is
+  cut there (`singleFile`); and when a Gradle app's tests ran and failed, the failed tests (file,
+  test, first message line, first app stack frame) are read from `build/test-results` and added to
+  the build output the planner and coder see, and the score counts failed tests
+  (`BuildRepairs.withTestFailures`). A build still failing is committed tagged `[does-not-compile]`, with the
   output in the report. npm runs with `--ignore-scripts`, since the packages are the model's
   choice; the build itself still runs generated code (Gradle scripts, Vite config), as every
   git-agent build check does.

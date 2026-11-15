@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -49,6 +50,11 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
   private static final Pattern LATER_ERROR =
       Pattern.compile("\\bFAILED\\b|^\\s*FAIL\\b|\\berror\\b|\\bError\\b|Timed out");
 
+  private static final Pattern TESTS_FAILED =
+      Pattern.compile("\\d+ tests? completed, (\\d+) failed");
+
+  private static final Pattern FAILED_TEST = Pattern.compile("^FAILED \\S+ \\S+");
+
   private static final Pattern ABSOLUTE_PREFIX = Pattern.compile("^.*?/(?=(src|app|test)/)");
 
   /**
@@ -72,6 +78,12 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     List<String> setup = distinct(output, SETUP_ERROR);
     if (!setup.isEmpty()) {
       return new BuildScore(SETUP, setup.size(), first(setup));
+    }
+    Matcher tests = TESTS_FAILED.matcher(output);
+    if (tests.find()) {
+      // Run 8: "84 tests completed, 25 failed" — score by failed tests, show the named ones.
+      List<String> named = distinct(output, FAILED_TEST);
+      return new BuildScore(LATER, Integer.parseInt(tests.group(1)), first(named));
     }
     List<String> later = distinct(output, LATER_ERROR);
     return new BuildScore(LATER, later.size(), first(later));
@@ -105,7 +117,9 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     if (stage == PASSED || errors == 0) {
       return step;
     }
-    return step + ", " + errors + (errors == 1 ? " error line" : " error lines");
+    boolean tests = stage == LATER && firstErrors.stream().anyMatch(e -> e.startsWith("FAILED "));
+    String unit = tests ? " failed test" : " error line";
+    return step + ", " + errors + unit + (errors == 1 ? "" : "s");
   }
 
   // Gradle's failure summary repeats javac's lines, indented: compare stripped lines.
