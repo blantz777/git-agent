@@ -277,7 +277,11 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   Testing Library 16, which `--legacy-peer-deps` doesn't install) is added to `package.json` when tsc
   says `@testing-library/react` doesn't export `screen`/`waitFor` (`BuildRepairs.testingLibraryDom`),
   and the React notes name it; and a round that clears javac syntax errors isn't undone for the
-  errors they were hiding (`BuildScore.syntaxOnly`). A build still failing is committed tagged `[does-not-compile]`, with the
+  errors they were hiding (`BuildScore.syntaxOnly`). Run 10 added: any `import` line after code in a TypeScript/JavaScript answer
+  starts another file and is cut (a vitest test had been appended to a page); the import fixer moves an
+  import of the app's own package only to another of its packages, never to a library class of the
+  same name; and a method javac reports missing on one of the app's classes gets a repair line on that
+  class (`AppGenerator.missingMethodLines`). A build still failing is committed tagged `[does-not-compile]`, with the
   output in the report. npm runs with `--ignore-scripts`, since the packages are the model's
   choice; the build itself still runs generated code (Gradle scripts, Vite config), as every
   git-agent build check does.

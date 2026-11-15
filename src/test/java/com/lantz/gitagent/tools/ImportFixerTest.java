@@ -77,7 +77,7 @@ class ImportFixerTest {
                     tmp.resolve("broken.jar").toFile(),
                     tmp.toFile(),
                     tmp.resolve("gone.jar").toFile()));
-    ImportFixer.Fixes fixes = fixer.fix(javac(TEST, WRONG), files, tmp.toFile());
+    ImportFixer.Fixes fixes = fixer.fix(javac(TEST, WRONG), files, tmp.toFile(), "p");
     assertThat(fixes.changed()).containsOnlyKeys(TEST);
     assertThat(files.get(TEST))
         .contains("import org.mockito.junit.jupiter.MockitoExtension;")
@@ -111,7 +111,7 @@ class ImportFixerTest {
               calls.incrementAndGet();
               return List.of();
             });
-    ImportFixer.Fixes fixes = fixer.fix(out, files, new File("."));
+    ImportFixer.Fixes fixes = fixer.fix(out, files, new File("."), null);
     // Widget: one package → fixed; Thing: two packages → left; Gone: none → left;
     // Other.java: the wrong line isn't in the file → left.
     assertThat(fixes.changed()).containsOnlyKeys(TEST);
@@ -119,7 +119,7 @@ class ImportFixerTest {
     assertThat(fixes.notes()).hasSize(1);
     assertThat(calls).hasValue(1);
 
-    assertThat(fixer.fix("BUILD FAILED", files, new File(".")).changed()).isEmpty();
+    assertThat(fixer.fix("BUILD FAILED", files, new File("."), null).changed()).isEmpty();
     assertThat(calls).hasValue(1);
   }
 
@@ -131,5 +131,32 @@ class ImportFixerTest {
     assertThat(ImportFixer.pick(new LinkedHashSet<>(List.of("a", "b")))).isNull();
     assertThat(ImportFixer.pick(new LinkedHashSet<>(List.of("a.impl", "b.internal")))).isNull();
     assertThat(ImportFixer.pick(new LinkedHashSet<>())).isNull();
+  }
+
+  @Test
+  void fix_leavesTheAppsOwnPackageAlone() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/main/java/com/example/shop/Svc.java", "import com.example.shop.exception.Gone;\n");
+    files.put("src/main/java/com/example/shop/Other.java", "import com.example.shop.Gone;\n");
+    Path jar = tmp.resolve("x.jar");
+    ImportFixer fixer = new ImportFixer(dir -> List.of());
+    String out =
+        javac("src/main/java/com/example/shop/Svc.java", "import com.example.shop.exception.Gone;")
+            + javac("src/main/java/com/example/shop/Other.java", "import com.example.shop.Gone;");
+    files.put("src/main/java/jakarta/x/Gone.java", "package jakarta.x;");
+    assertThat(fixer.fix(out, files, tmp.toFile(), "com.example.shop").changed()).isEmpty();
+    // another of the app's own packages is fine
+    files.put("src/main/java/com/example/shop/model/Gone.java", "package com.example.shop.model;");
+    files.remove("src/main/java/jakarta/x/Gone.java");
+    assertThat(fixer.fix(out, files, tmp.toFile(), "com.example.shop").changed()).hasSize(2);
+    files.put(
+        "src/main/java/com/example/shop/Svc.java", "import com.example.shop.exception.Gone;\n");
+    files.put("src/main/java/jakarta/x/Gone.java", "package jakarta.x;");
+    files.remove("src/main/java/com/example/shop/model/Gone.java");
+    // without the app's package, the same import would be redirected to the library
+    assertThat(fixer.fix(out, files, tmp.toFile(), null).changed())
+        .containsKey("src/main/java/com/example/shop/Svc.java");
+    assertThat(jar).doesNotExist();
   }
 }

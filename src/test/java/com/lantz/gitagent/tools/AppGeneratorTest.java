@@ -70,6 +70,19 @@ class AppGeneratorTest {
   class SingleFile {
 
     @Test
+    @DisplayName("an import after code starts another file and is cut there")
+    void importAfterCode() {
+      String page = "import React from 'react';\n\nexport function Page() {\n  return null;\n}";
+      String test = "import { describe, expect } from 'vitest';\ndescribe('x', () => {});";
+      assertThat(AppGenerator.singleFile("src/pages/Page.tsx", page + "\n\n" + test))
+          .isEqualTo(page);
+      String directive = "'use client';\nimport a from 'a';\nconst x = a;";
+      assertThat(AppGenerator.singleFile("src/a.tsx", directive)).isEqualTo(directive);
+      String noTopImports = "const x = 1;\nimport b from 'b';";
+      assertThat(AppGenerator.singleFile("src/b.ts", noTopImports)).isEqualTo("const x = 1;");
+    }
+
+    @Test
     @DisplayName("stray tags are dropped even with blank lines around them")
     void strayTagsAndBlanks() {
       assertThat(AppGenerator.singleFile("A.java", "\n<output>\n\nclass A {}\n</thinking>\n\n"))
@@ -385,6 +398,30 @@ class AppGeneratorTest {
           .containsExactly("tsconfig.json");
       assertThat(AppGenerator.namedFileLines("tsconfig.json(25,18): error TS6053: x", files))
           .contains("tsconfig.json — fix the errors");
+    }
+
+    @Test
+    @DisplayName("missingMethodLines: a line on the app class that lacks the method")
+    void missingMethods() {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("src/main/java/p/exception/RuleException.java", "x");
+      files.put("src/test/java/p/RuleExceptionTest.java", "x");
+      String out =
+          "/abs/src/main/java/p/Handler.java:44: error: cannot find symbol\n"
+              + "        ex.getErrors();\n"
+              + "  symbol:   method getErrors()\n"
+              + "  location: variable ex of type RuleException\n"
+              + "/abs/src/main/java/p/Handler.java:45: error: cannot find symbol\n"
+              + "  symbol:   method code(int)\n"
+              + "  location: class p.exception.RuleException\n"
+              + "  symbol:   method size()\n"
+              + "  location: variable list of type List<String>\n";
+      String lines = AppGenerator.missingMethodLines(out, files);
+      assertThat(AppGenerator.parseActions(lines, "x-api"))
+          .containsExactly(new Action("src/main/java/p/exception/RuleException.java", false));
+      assertThat(lines).contains("getErrors(), code(int)").startsWith("\n980. ");
+      assertThat(AppGenerator.missingMethodLines(null, files)).isEmpty();
+      assertThat(AppGenerator.missingMethodLines("ok", files)).isEmpty();
     }
 
     @Test

@@ -594,9 +594,9 @@ public class AppGenerator {
   /**
    * Cuts a coder answer down to one file: drops a leading {@code === FILE:} line, everything from a
    * later {@code === FILE:} or {@code === END ===} line, and a second copy of the file: in Java a
-   * second {@code package} line; in TypeScript/JavaScript the file's first {@code import} line
-   * again after code (in run 8 the coder sent {@code EmployeesFormPage.tsx} twice, 80
-   * duplicate-identifier errors).
+   * second {@code package} line; in TypeScript/JavaScript an {@code import} line after code, which
+   * starts another file (run 8 sent {@code EmployeesFormPage.tsx} twice, 80 duplicate-identifier
+   * errors; run 10 appended a vitest test to {@code SalaryRecordsPage.tsx}).
    *
    * @param path the file's path
    * @param content the coder's answer
@@ -611,7 +611,6 @@ public class AppGenerator {
     boolean java = path.endsWith(".java");
     boolean script = SCRIPT_EXTENSIONS.contains(extension(path));
     boolean seenPackage = false;
-    String firstImport = null;
     boolean seenCode = false;
     for (int i = 0; i < lines.size(); i++) {
       String line = lines.get(i);
@@ -619,17 +618,13 @@ public class AppGenerator {
       boolean marker = stripped.startsWith(FILE_MARKER.strip()) || END_MARKER.equals(stripped);
       boolean secondCopy =
           (java && line.startsWith("package ") && seenPackage)
-              || (script && seenCode && line.equals(firstImport));
+              || (script && seenCode && line.startsWith("import "));
       if (marker || secondCopy) {
         cut = i;
         break;
       }
       seenPackage |= line.startsWith("package ");
-      if (script && firstImport == null && line.startsWith("import ")) {
-        firstImport = line;
-      } else if (script && firstImport != null && isCode(stripped)) {
-        seenCode = true;
-      }
+      seenCode |= script && isCode(stripped) && !STRAY_TAG.matcher(line).matches();
     }
     List<String> kept = new ArrayList<>(lines.subList(0, cut));
     if (!MARKUP_EXTENSIONS.contains(extension(path))) {
@@ -660,6 +655,7 @@ public class AppGenerator {
         && !stripped.startsWith("/*")
         && !stripped.startsWith("*")
         && !stripped.startsWith("}")
+        && !stripped.matches("['\"]use [\\w ]+['\"];?")
         && !IMPORT_CONTINUATION.matcher(stripped).matches();
   }
 
@@ -1234,6 +1230,7 @@ public class AppGenerator {
                           command,
                           result.output()))
                   + missingClassLines(result.output(), spec.javaPackage(), files)
+                  + missingMethodLines(result.output(), files)
                   + namedFileLines(result.output(), files);
       List<Action> actions =
           focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
@@ -1308,7 +1305,7 @@ public class AppGenerator {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
     if (spec.javaPackage() != null) {
-      ImportFixer.Fixes imports = importFixer.fix(buildOutput, files, repoDir);
+      ImportFixer.Fixes imports = importFixer.fix(buildOutput, files, repoDir, spec.javaPackage());
       changed.putAll(imports.changed());
       notes.addAll(imports.notes());
     }
@@ -1439,6 +1436,54 @@ public class AppGenerator {
     int n = 900;
     for (String p : paths) {
       sb.append('\n').append(n++).append(". ").append(p);
+    }
+    return sb.toString();
+  }
+
+  // javac: "symbol:   method getErrors()" then "location: variable ex of type Foo" (or "class
+  // Foo").
+  private static final Pattern MISSING_METHOD =
+      Pattern.compile(
+          "symbol:\\s+method\\s+(\\w+)\\(([^)]*)\\)\\s*\\R\\s*location:\\s+(?:variable \\w+ of type"
+              + "|class|interface|enum|record)\\s+([\\w.]+)");
+
+  /**
+   * Plan lines for each method javac reports missing on one of the app's own classes ("symbol:
+   * method m() / location: variable x of type T"): a line on {@code T}'s file to add it. In run 10
+   * the exception handler called {@code getErrors()} on an exception class without it, and three
+   * rounds left that one error.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files, to find the class's source
+   * @return lines {@code "N. path — add method m(...)"}, each on a new line, or {@code ""}
+   */
+  static String missingMethodLines(String buildOutput, Map<String, String> files) {
+    if (buildOutput == null) {
+      return "";
+    }
+    Map<String, Set<String>> byFile = new LinkedHashMap<>();
+    Matcher m = MISSING_METHOD.matcher(buildOutput);
+    while (m.find()) {
+      String type = m.group(3).replaceAll("<.*", "");
+      String simple = type.substring(type.lastIndexOf('.') + 1);
+      for (String path : files.keySet()) {
+        if (path.endsWith("/" + simple + ".java") && !isTestFile(path)) {
+          byFile
+              .computeIfAbsent(path, k -> new LinkedHashSet<>())
+              .add(m.group(1) + "(" + m.group(2).strip() + ")");
+        }
+      }
+    }
+    StringBuilder sb = new StringBuilder();
+    int n = 980;
+    for (Map.Entry<String, Set<String>> e : byFile.entrySet()) {
+      sb.append('\n')
+          .append(n++)
+          .append(". ")
+          .append(e.getKey())
+          .append(" — add the method(s) the build calls on this class but it lacks: ")
+          .append(String.join(", ", e.getValue()))
+          .append(" (or, if one doesn't belong here, the caller must change)");
     }
     return sb.toString();
   }

@@ -86,9 +86,10 @@ class ImportFixer {
    * @param buildOutput the failed build's output
    * @param files the project's files; changed files are updated here
    * @param repoDir the repo root, for the classpath
+   * @param javaPackage the app's package (its imports only move within it), or {@code null}
    * @return the changed files (path → new content) and, per fix, a note {@code "a.b.C → x.y.C"}
    */
-  Fixes fix(String buildOutput, Map<String, String> files, File repoDir) {
+  Fixes fix(String buildOutput, Map<String, String> files, File repoDir, String javaPackage) {
     List<BadImport> bad = badImports(buildOutput, files);
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
@@ -99,6 +100,13 @@ class ImportFixer {
     for (BadImport b : bad) {
       Set<String> pkgs = new LinkedHashSet<>(index.getOrDefault(b.name(), Set.of()));
       pkgs.remove(b.pkg());
+      if (javaPackage != null && inPackage(b.pkg(), javaPackage)) {
+        // An import from the app's own package means a class of the app: only another of the
+        // app's packages may replace it, never a library class of the same name (run 10 turned
+        // exception.EntityNotFoundException into jakarta.persistence.EntityNotFoundException).
+        // With none, the class gets created (missing-class lines).
+        pkgs.removeIf(p -> !inPackage(p, javaPackage));
+      }
       String pkg = pick(pkgs);
       if (pkg == null) {
         log.info("ImportFixer: {}.{} in {}: candidates {}", b.pkg(), b.name(), b.path(), pkgs);
@@ -123,6 +131,10 @@ class ImportFixer {
    * @param notes one line per corrected import
    */
   record Fixes(Map<String, String> changed, List<String> notes) {}
+
+  private static boolean inPackage(String pkg, String javaPackage) {
+    return pkg.equals(javaPackage) || pkg.startsWith(javaPackage + ".");
+  }
 
   /** One package; or, if several, the only one that isn't internal or shaded. */
   static String pick(Set<String> pkgs) {
