@@ -9,3 +9,6 @@ build/
 .ua/tmp/
 .ua/.trash-*/
 logs/
+
+# IntelliJ project files
+.idea/
