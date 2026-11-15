@@ -531,8 +531,9 @@ Code that still fails is **committed anyway**, tagged `[does-not-compile]`, with
 `[max-retries]` approach: the human always gets the best attempt plus the reason.
 
 The build runs with the service's own JDK and `~/.gradle`. For the cluster repos that means the
-`com.lantz:*` libraries must be in `~/.m2` on `defiant` (`./gradlew publishLibraries` in
-`~/git/ai/cluster-build`; a per-run clone is a standalone build, not the composite). Spotless's
+`com.lantz:*` snapshots come from the `ai` org's Maven registry on Forgejo, where CI publishes them
+(credentials in `~/.gradle/gradle.properties` on `defiant`; a per-run clone is a standalone build,
+not the composite). Spotless's
 `spotlessApply` reformats generated files as part of `compileJava`, which is why files are staged
 after the check rather than before.
 
@@ -639,7 +640,7 @@ router's MCP client has timed out on it, which is when the page is most useful.
 git-agent/
 ├── build.gradle
 │     Spring Boot 3.5.16 (starter-web, starter-actuator)
-│     com.lantz:mcpserver:2.1.0     ← MCP server library on the official MCP SDK (same as the router)
+│     com.lantz:mcpserver:2.1.1-SNAPSHOT  ← MCP server library on the official MCP SDK (same as the router)
 │     langchain4j-ollama (BOM 1.23.0)
 │     lantz.app-conventions (build-logic): Java 27, Spotless, PMD 7.29.0,
 │       JaCoCo (LINE and BRANCH ≥ 0.95) in ./gradlew check

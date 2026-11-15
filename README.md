@@ -45,8 +45,9 @@ and the build output in the report.
 - SSH access with push rights to the configured git repositories (a dedicated key, or the default
   SSH identity if the dedicated key file is absent)
 - A writable workspace directory (default `~/ai-env/git-agent-workspace`, created on startup)
-- For the build check on the cluster repos: the `com.lantz:*` libraries published to `~/.m2`
-  (`cd ~/git/ai/cluster-build && ./gradlew publishLibraries`)
+- For the build check on the cluster repos: read access to the `ai` org's Maven registry on Forgejo,
+  where CI publishes the `com.lantz:*` library snapshots (`forgejoMavenUser` and
+  `forgejoMavenToken` in `~/.gradle/gradle.properties`)
 
 ## Build
 
@@ -59,7 +60,7 @@ cd ~/git/ai/cluster-build
 ```
 
 This produces `build/libs/git-agent-0.0.1-SNAPSHOT.jar`. A standalone `./gradlew bootJar` in this
-directory also works when the libraries are in `~/.m2`; `./gradlew bootJar -x check` skips the
+directory also works, resolving the library snapshots from that registry; `./gradlew bootJar -x check` skips the
 quality gates.
 
 ## Deploy

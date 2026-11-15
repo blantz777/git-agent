@@ -14,7 +14,7 @@ with a commit on its current branch.
 ## Build & run
 
 Build through the composite build in `~/git/ai/cluster-build`, which substitutes the `com.lantz:*`
-libraries (mcpserver, mcp-api) from source — no `publishToMavenLocal` step:
+libraries (mcpserver, mcp-api) from source — no publish step:
 
 ```bash
 cd ~/git/ai/cluster-build
@@ -22,8 +22,9 @@ cd ~/git/ai/cluster-build
 ./gradlew :git-agent:bootJar         # fat JAR in ~/git/ai/git-agent/build/libs
 ```
 
-A standalone `./gradlew bootJar` in this directory also works, but resolves the libraries from
-`~/.m2` (refresh them with `./gradlew publishLibraries` in cluster-build).
+A standalone `./gradlew bootJar` in this directory also works, but resolves the library snapshots
+from the `ai` org's Maven registry on Forgejo (CI publishes them after a passing push to a library's
+master; credentials `forgejoMavenUser` / `forgejoMavenToken` in `~/.gradle/gradle.properties`).
 
 ```bash
 ./run.sh               # start on port 8082 (plain java -jar, no special JVM flags needed)
@@ -327,8 +328,9 @@ All properties in `src/main/resources/application.properties`.
 | `git-agent.verify.included-branch` | `master` | Branch of a sibling build a repo includes (`includeBuild '../build-logic'`). Before the check, `BuildVerifier` links `work/<repo>/<tool>/<name>` to a shared clone `{workspace}/included/<name>` (`GitWorkspace.includedBuild`: from the server, reset at most every 60 s). Without it every app repo's check failed with "Included build … does not exist" (found 2026-11-11) |
 
 The build check runs in the per-run clone with the service's own JDK and `~/.gradle`. A clone is
-a standalone build (not the composite), so for the cluster repos the `com.lantz:*` libraries must be
-in `~/.m2` on the git-agent host (`cd ~/git/ai/cluster-build && ./gradlew publishLibraries`), and Spotless's `spotlessApply` will reformat generated files as part of
+a standalone build (not the composite), so for the cluster repos the `com.lantz:*` snapshots
+come from the Forgejo Maven registry (the git-agent host needs `forgejoMavenUser` / `forgejoMavenToken`
+in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI published), and Spotless's `spotlessApply` will reformat generated files as part of
 `compileJava` — which is why files are staged after the check.
 
 ### create_app / enhance_app (`git-agent.create-app.*`)
@@ -394,7 +396,7 @@ calls also have markdown fences unwrapped — models add them despite the "no fe
 - **LangChain4j BOM `1.23.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `com.lantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
   All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
-- **`com.lantz:mcpserver:2.1.0`** — the MCP server library (built on the official MCP Java SDK);
+- **`com.lantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (built on the official MCP Java SDK);
   provides `McpController` (Streamable HTTP, JSON-RPC 2.0) and `McpToolProvider`, and brings
   `com.lantz:mcp-api` (`ToolDefinition`, `ToolParameter`) transitively. Inside cluster-build it is
   substituted from `~/git/ai/mcpserver` source. The component scan includes `com.lantz.mcp`
@@ -534,7 +536,7 @@ many minutes. To use git-agent directly from Claude Code instead, the `~/.claude
 per component, then build and repair) took 51 minutes for a backend + frontend before the build
 check was added. Set it generously; the router's own limit to git-agent is 3 hours.
 
-Both projects use `com.lantz:mcpserver:2.1.0`. If the mcpserver library changes, run
+Both projects use `com.lantz:mcpserver:2.1.1-SNAPSHOT`. If the mcpserver library changes, run
 `./check-all.sh mcpserver` in cluster-build (it checks every dependent) and redeploy both.
 
 The ai-router's own repo (`Ai-router`) is registered in `git-agent.repos.Ai-router`, so git-agent
