@@ -740,7 +740,11 @@ public class AppGenerator {
         kept.remove(0);
       }
     }
-    return String.join("\n", kept).strip();
+    String text = String.join("\n", kept).strip();
+    // Run 19: a repair answer was only "… Here's the corrected file:" and no code, and it replaced
+    // EmployeeForm.tsx. A Java or script file never ends in ":", so that is the preface alone.
+    boolean source = java || script;
+    return source && text.endsWith(":") && !text.contains("\n") ? "" : text;
   }
 
   private static final Set<String> SCRIPT_EXTENSIONS = Set.of("ts", "tsx", "js", "jsx", "mjs");

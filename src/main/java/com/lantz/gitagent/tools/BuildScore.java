@@ -110,7 +110,7 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
   // "}" showed 15 type errors, judged worse three times.
   private static final Pattern SYNTAX_ERROR =
       Pattern.compile(
-          "error: (class, interface, enum, or record expected|'[^']+' expected|<identifier>"
+          "error: (class, interface, enum, or record expected|'[^']+'(?: or '[^']+')* expected|<identifier>"
               + " expected|illegal start of|reached end of file while parsing|unclosed |not a"
               + " statement)|error TS(1002|1003|1005|1009|1010|1011|1109|1110|1126|1127|1128|1135"
               + "|1136|1138|1141|1144|1160|1161|1381|1382|1434|17002|17008|17014|17015):");

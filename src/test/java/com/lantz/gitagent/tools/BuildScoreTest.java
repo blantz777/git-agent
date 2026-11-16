@@ -107,6 +107,12 @@ class BuildScoreTest {
             new BuildScore(BuildScore.CODE, 1, List.of("A.java:1: error: ';' expected"))
                 .syntaxOnly())
         .isTrue();
+    // Run 19: a missing ")" in a test, then 11 errors it hid, judged worse three times.
+    assertThat(
+            new BuildScore(
+                    BuildScore.TESTS, 1, List.of("ATest.java:125: error: ')' or ',' expected"))
+                .syntaxOnly())
+        .isTrue();
   }
 
   @Test

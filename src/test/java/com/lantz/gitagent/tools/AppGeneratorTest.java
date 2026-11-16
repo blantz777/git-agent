@@ -91,6 +91,16 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("a preface with no code after it is no file")
+    void prefaceOnly() {
+      String preface = "The call has 2 arguments. Here's the corrected file:";
+      assertThat(AppGenerator.singleFile("src/A.tsx", preface)).isEmpty();
+      assertThat(AppGenerator.singleFile("A.java", preface)).isEmpty();
+      assertThat(AppGenerator.singleFile("a.yml", "key:")).isEqualTo("key:");
+      assertThat(AppGenerator.singleFile("src/b.ts", "const a = 1;\n// note:")).endsWith("note:");
+    }
+
+    @Test
     @DisplayName("a TypeScript file sent twice is cut at its first import line, after code")
     void scriptSecondCopy() {
       String once =
