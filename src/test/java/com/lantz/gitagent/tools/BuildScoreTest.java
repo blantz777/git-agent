@@ -110,6 +110,36 @@ class BuildScoreTest {
   }
 
   @Test
+  void tscSyntaxErrorsHideTypeErrors() {
+    BuildScore syntax =
+        new BuildScore(
+            BuildScore.CODE, 1, List.of("src/main.tsx(23,1): error TS1005: '}' expected."));
+    BuildScore types =
+        new BuildScore(
+            BuildScore.CODE,
+            15,
+            List.of("src/pages/A.tsx(16,30): error TS2304: Cannot find name 'useEmployees'."));
+    assertThat(syntax.syntaxOnly()).isTrue();
+    assertThat(types.syntaxOnly()).isFalse();
+    assertThat(types.worseThan(syntax)).isFalse();
+    assertThat(
+            new BuildScore(
+                    BuildScore.CODE,
+                    1,
+                    List.of(
+                        "src/A.tsx(5,3): error TS17002: Expected corresponding JSX closing tag"))
+                .syntaxOnly())
+        .isTrue();
+    assertThat(
+            new BuildScore(
+                    BuildScore.CODE,
+                    1,
+                    List.of("src/A.tsx(1,8): error TS1192: Module has no default export."))
+                .syntaxOnly())
+        .isFalse();
+  }
+
+  @Test
   void worseThan() {
     BuildScore code3 = new BuildScore(BuildScore.CODE, 3, List.of());
     assertThat(new BuildScore(BuildScore.SETUP, 1, List.of()).worseThan(code3)).isTrue();

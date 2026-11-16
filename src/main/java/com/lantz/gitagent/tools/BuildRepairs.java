@@ -696,6 +696,121 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  static final String APPLICATION_PROPERTIES = "src/main/resources/application.properties";
+
+  // spring.jpa.hibernate.ddl-auto that has Hibernate create the tables.
+  private static final Pattern DDL_CREATES =
+      Pattern.compile(
+          "(?m)^\\s*spring\\.jpa\\.hibernate\\.ddl-auto\\s*=\\s*(create|create-drop|update)\\s*$");
+
+  /**
+   * Runs {@code data.sql} after Hibernate creates the tables: with {@code ddl-auto} creating the
+   * schema, a {@code data.sql} and no {@code schema.sql}, Spring Boot runs the script first unless
+   * {@code spring.jpa.defer-datasource-initialization=true}, so the context fails with "Table … not
+   * found" and every {@code @SpringBootTest} fails. Run 15's API failed six tests there.
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed properties and a note
+   */
+  static ImportFixer.Fixes deferredDataSql(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    String props = files.get(APPLICATION_PROPERTIES);
+    if (props != null
+        && files.containsKey("src/main/resources/data.sql")
+        && !files.containsKey("src/main/resources/schema.sql")
+        && DDL_CREATES.matcher(props).find()
+        && !props.contains("spring.jpa.defer-datasource-initialization")) {
+      String sep = props.isEmpty() || props.endsWith("\n") ? "" : "\n";
+      changed.put(
+          APPLICATION_PROPERTIES,
+          props + sep + "spring.jpa.defer-datasource-initialization=true\n");
+      notes.add(APPLICATION_PROPERTIES + ": run data.sql after Hibernate creates the tables");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // A catch-all handler: @ExceptionHandler(Exception.class) or RuntimeException/Throwable.
+  private static final Pattern CATCH_ALL_HANDLER =
+      Pattern.compile(
+          "(?m)^([ \\t]*)@ExceptionHandler\\(\\s*(\\{\\s*)?(java\\.lang\\.)?"
+              + "(Exception|RuntimeException|Throwable)\\.class");
+
+  /**
+   * Keeps a {@code ResponseStatusException}'s status when a {@code @RestControllerAdvice} has a
+   * catch-all {@code @ExceptionHandler(Exception.class)} and no handler of its own for it: the
+   * catch-all wins and every "not found" or "conflict" the services throw becomes a 500. Adds a
+   * handler that answers with the exception's status, before the catch-all. In run 15 four
+   * controller tests got 500 instead of 404.
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed advice and a note
+   */
+  static ImportFixer.Fixes responseStatusHandler(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    boolean thrown =
+        files.entrySet().stream()
+            .anyMatch(
+                e ->
+                    e.getKey().endsWith(".java")
+                        && !AppGenerator.isTestFile(e.getKey())
+                        && e.getValue() != null
+                        && e.getValue().contains("new ResponseStatusException("));
+    if (!thrown) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java")
+          || content == null
+          || !content.contains("@RestControllerAdvice")
+          || content.contains("ResponseStatusException.class")) {
+        continue;
+      }
+      Matcher m = CATCH_ALL_HANDLER.matcher(content);
+      if (!m.find()) {
+        continue;
+      }
+      String in = m.group(1);
+      String handler =
+          in
+              + "@ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)\n"
+              + in
+              + "public org.springframework.http.ResponseEntity<java.util.Map<String, Object>>"
+              + " handleResponseStatus(\n"
+              + in
+              + "    org.springframework.web.server.ResponseStatusException ex) {\n"
+              + in
+              + "  return org.springframework.http.ResponseEntity.status(ex.getStatusCode())\n"
+              + in
+              + "      .body(java.util.Map.of(\"status\", ex.getStatusCode().value(), \"message\","
+              + " String.valueOf(ex.getReason())));\n"
+              + in
+              + "}\n\n";
+      int at = annotationsStart(content, m.start(1));
+      changed.put(e.getKey(), content.substring(0, at) + handler + content.substring(at));
+      notes.add(
+          e.getKey() + ": keep a ResponseStatusException's status (the catch-all made it 500)");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // The start of the line at {@code lineStart}, moved up over the annotation lines above it.
+  static int annotationsStart(String content, int lineStart) {
+    int at = lineStart;
+    while (at > 0) {
+      int prev = content.lastIndexOf('\n', at - 2) + 1;
+      if (!content.substring(prev, at).strip().startsWith("@")) {
+        break;
+      }
+      at = prev;
+    }
+    return at;
+  }
+
   /** Failed tests listed per build, at most. */
   static final int MAX_FAILURES = 30;
 
@@ -779,10 +894,7 @@ final class BuildRepairs {
     if (message.isBlank()) {
       message = failure.getAttribute("type");
     }
-    message = message.lines().findFirst().orElse("").strip();
-    if (message.length() > MAX_MESSAGE) {
-      message = message.substring(0, MAX_MESSAGE) + "…";
-    }
+    message = cut(message.lines().findFirst().orElse("").strip());
     String frame =
         failure
             .getTextContent()
@@ -791,6 +903,17 @@ final class BuildRepairs {
             .filter(l -> l.startsWith("at " + javaPackage + "."))
             .findFirst()
             .map(l -> " (" + l + ")")
+            .orElse("");
+    // Run 15: "Failed to load ApplicationContext" hid its cause (a derived query on a field the
+    // entity doesn't have) deep in the stack trace; the last "Caused by:" is the root.
+    String cause =
+        failure
+            .getTextContent()
+            .lines()
+            .map(String::strip)
+            .filter(l -> l.startsWith("Caused by: "))
+            .reduce((a, b) -> b)
+            .map(l -> " — root cause: " + cut(l.substring("Caused by: ".length())))
             .orElse("");
     String simple = cls.substring(cls.lastIndexOf('.') + 1);
     return "FAILED "
@@ -801,7 +924,12 @@ final class BuildRepairs {
         + tc.getAttribute("name")
         + ": "
         + message
-        + frame;
+        + frame
+        + cause;
+  }
+
+  private static String cut(String text) {
+    return text.length() > MAX_MESSAGE ? text.substring(0, MAX_MESSAGE) + "…" : text;
   }
 
   private static Document parse(File xml)

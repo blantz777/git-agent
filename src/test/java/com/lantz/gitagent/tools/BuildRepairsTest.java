@@ -127,6 +127,23 @@ class BuildRepairsTest {
     assertThat(lines.get(0)).endsWith("…").doesNotContain("(at");
   }
 
+  @Test
+  void testFailures_rootCause() throws Exception {
+    Path dir = results();
+    Files.writeString(
+        dir.resolve("TEST-a.AppTests.xml"),
+        "<testsuite><testcase classname='a.AppTests' name='ctx'>"
+            + "<failure message='Failed to load ApplicationContext' type='ISE'>ISE\n"
+            + "Caused by: org.x.BeanCreationException: bean\n  at a.b(C.java:1)\n"
+            + "Caused by: org.x.PropertyReferenceException: No property 'departmentId' found\n"
+            + "</failure></testcase></testsuite>");
+    var lines = BuildRepairs.testFailures(dir.toFile(), Map.of(), "p");
+    assertThat(lines)
+        .containsExactly(
+            "FAILED a.AppTests AppTests.ctx: Failed to load ApplicationContext — root cause:"
+                + " org.x.PropertyReferenceException: No property 'departmentId' found");
+  }
+
   private static final String RTL_OUT =
       "src/__tests__/App.test.tsx(2,18): error TS2305: Module '\"@testing-library/react\"' has no"
           + " exported member 'screen'.";
@@ -382,5 +399,99 @@ class BuildRepairsTest {
                 + "class B { Object m = instanceOf(Number.class); }\n");
     assertThat(BuildRepairs.hamcrestMatchers("other", files).changed()).isEmpty();
     assertThat(BuildRepairs.hamcrestMatchers(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void deferredDataSql() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(BuildRepairs.APPLICATION_PROPERTIES, "spring.jpa.hibernate.ddl-auto=create-drop");
+    files.put("src/main/resources/data.sql", "INSERT INTO role VALUES (1);\n");
+    ImportFixer.Fixes fixes = BuildRepairs.deferredDataSql(files);
+    assertThat(fixes.changed()).containsOnlyKeys(BuildRepairs.APPLICATION_PROPERTIES);
+    assertThat(files.get(BuildRepairs.APPLICATION_PROPERTIES))
+        .isEqualTo(
+            "spring.jpa.hibernate.ddl-auto=create-drop\n"
+                + "spring.jpa.defer-datasource-initialization=true\n");
+    assertThat(BuildRepairs.deferredDataSql(files).changed()).isEmpty();
+
+    Map<String, String> ended = new LinkedHashMap<>(files);
+    ended.put(BuildRepairs.APPLICATION_PROPERTIES, "spring.jpa.hibernate.ddl-auto = update\n");
+    assertThat(BuildRepairs.deferredDataSql(ended).changed()).hasSize(1);
+    assertThat(ended.get(BuildRepairs.APPLICATION_PROPERTIES))
+        .endsWith("update\nspring.jpa.defer-datasource-initialization=true\n");
+
+    Map<String, String> schema = new LinkedHashMap<>(files);
+    schema.put(BuildRepairs.APPLICATION_PROPERTIES, "spring.jpa.hibernate.ddl-auto=create\n");
+    schema.put("src/main/resources/schema.sql", "CREATE TABLE role (id INT);\n");
+    assertThat(BuildRepairs.deferredDataSql(schema).changed()).isEmpty();
+
+    Map<String, String> none = new LinkedHashMap<>(files);
+    none.put(BuildRepairs.APPLICATION_PROPERTIES, "spring.jpa.hibernate.ddl-auto=none\n");
+    assertThat(BuildRepairs.deferredDataSql(none).changed()).isEmpty();
+
+    Map<String, String> noData = new LinkedHashMap<>();
+    noData.put(BuildRepairs.APPLICATION_PROPERTIES, "spring.jpa.hibernate.ddl-auto=create\n");
+    assertThat(BuildRepairs.deferredDataSql(noData).changed()).isEmpty();
+    assertThat(BuildRepairs.deferredDataSql(new LinkedHashMap<>()).changed()).isEmpty();
+
+    Map<String, String> empty = new LinkedHashMap<>(files);
+    empty.put(BuildRepairs.APPLICATION_PROPERTIES, "");
+    assertThat(BuildRepairs.deferredDataSql(empty).changed()).isEmpty();
+  }
+
+  @Test
+  void responseStatusHandler() {
+    String advice =
+        "package p;\n\n"
+            + "@RestControllerAdvice\n"
+            + "public class Handler {\n"
+            + "    @ExceptionHandler(MethodArgumentNotValidException.class)\n"
+            + "    public Object bad(MethodArgumentNotValidException ex) { return null; }\n\n"
+            + "    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)\n"
+            + "    @ExceptionHandler(Exception.class)\n"
+            + "    public Object any(Exception ex) { return null; }\n"
+            + "}\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/Handler.java", advice);
+    files.put(
+        "src/main/java/p/Service.java",
+        "class S { void f() { throw new ResponseStatusException(HttpStatus.NOT_FOUND); } }\n");
+    files.put("src/main/java/p/Plain.java", "class Plain {}\n");
+    files.put("src/main/java/p/Null.java", null);
+    files.put("README.md", "@RestControllerAdvice @ExceptionHandler(Exception.class)");
+    ImportFixer.Fixes fixes = BuildRepairs.responseStatusHandler(files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/main/java/p/Handler.java");
+    String fixed = files.get("src/main/java/p/Handler.java");
+    assertThat(fixed)
+        .contains(
+            "    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)\n")
+        .contains("ResponseEntity.status(ex.getStatusCode())")
+        .contains("}\n\n    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)\n");
+    assertThat(fixed.indexOf("ResponseStatusException.class"))
+        .isLessThan(fixed.indexOf("@ExceptionHandler(Exception.class)"));
+    assertThat(BuildRepairs.responseStatusHandler(files).changed()).isEmpty();
+
+    Map<String, String> unthrown = new LinkedHashMap<>();
+    unthrown.put("src/main/java/p/Handler.java", advice);
+    unthrown.put(
+        "src/test/java/p/HandlerTest.java", "new ResponseStatusException(HttpStatus.NOT_FOUND)");
+    unthrown.put("x.ts", "new ResponseStatusException(");
+    assertThat(BuildRepairs.responseStatusHandler(unthrown).changed()).isEmpty();
+
+    Map<String, String> specific = new LinkedHashMap<>(files);
+    specific.put(
+        "src/main/java/p/Handler.java",
+        "@RestControllerAdvice\nclass H {\n  @ExceptionHandler(NotFound.class)\n  void n() {}\n}\n");
+    specific.put("src/main/java/p/Other.java", "class O { @ExceptionHandler(Exception.class) }");
+    assertThat(BuildRepairs.responseStatusHandler(specific).changed()).isEmpty();
+
+    Map<String, String> first = new LinkedHashMap<>(files);
+    first.put(
+        "src/main/java/p/Handler.java",
+        "@ExceptionHandler({RuntimeException.class})\nObject any() { return null; }\n"
+            + "@RestControllerAdvice\n");
+    assertThat(BuildRepairs.responseStatusHandler(first).changed()).hasSize(1);
+    assertThat(first.get("src/main/java/p/Handler.java"))
+        .startsWith("@ExceptionHandler(org.springframework.web.server.ResponseStatusException");
   }
 }

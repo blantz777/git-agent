@@ -105,12 +105,15 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     return stage < before.stage || (stage == before.stage && errors > before.errors);
   }
 
-  // javac's parse errors, after which it reports nothing else.
+  // javac's parse errors, after which it reports nothing else; tsc's likewise (TS1xxx parse codes
+  // and JSX's 17xxx): with any of them tsc skips type checking. Run 15: fixing main.tsx's missing
+  // "}" showed 15 type errors, judged worse three times.
   private static final Pattern SYNTAX_ERROR =
       Pattern.compile(
           "error: (class, interface, enum, or record expected|'[^']+' expected|<identifier>"
               + " expected|illegal start of|reached end of file while parsing|unclosed |not a"
-              + " statement)");
+              + " statement)|error TS(1002|1003|1005|1009|1010|1011|1109|1110|1126|1127|1128|1135"
+              + "|1136|1138|1141|1144|1160|1161|1381|1382|1434|17002|17008|17014|17015):");
 
   /**
    * Whether every error shown is a syntax error (javac reports those alone).

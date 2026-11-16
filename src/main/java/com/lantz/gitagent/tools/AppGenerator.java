@@ -391,7 +391,10 @@ public class AppGenerator {
               + " ObjectMapper(). jsonPath matchers are Hamcrest's: is(...), hasSize(...),"
               + " instanceOf(String.class), closeTo(1.5, 0.001) for decimals; there is no"
               + " isString(), isList() or offset(). Keep each chained .andExpect(...) on one line"
-              + " with its parentheses closed.";
+              + " with its parentheses closed. A controller test's mocked service throws what"
+              + " the real service throws (new ResponseStatusException(HttpStatus.NOT_FOUND, ...)"
+              + " for a missing id), never a plain RuntimeException expected to become a 404;"
+              + " stub only what the test calls (Mockito fails on unused stubs).";
     };
   }
 
@@ -1689,6 +1692,12 @@ public class AppGenerator {
     ImportFixer.Fixes port = BuildRepairs.randomPortTests(files);
     changed.putAll(port.changed());
     notes.addAll(port.notes());
+    ImportFixer.Fixes dataSql = BuildRepairs.deferredDataSql(files);
+    changed.putAll(dataSql.changed());
+    notes.addAll(dataSql.notes());
+    ImportFixer.Fixes status = BuildRepairs.responseStatusHandler(files);
+    changed.putAll(status.changed());
+    notes.addAll(status.notes());
     return new ImportFixer.Fixes(changed, notes);
   }
 
