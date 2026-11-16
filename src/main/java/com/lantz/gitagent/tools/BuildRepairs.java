@@ -535,6 +535,167 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  // javac: "/abs/src/test/java/x/ATest.java:38: error: ')' or ',' expected"
+  private static final Pattern PAREN_EXPECTED =
+      Pattern.compile("(\\S+\\.java):(\\d+): error: '\\)' or ',' expected");
+
+  /**
+   * Closes the calls of a chained Java statement whose lines each should balance: in the statement
+   * holding a line javac reports "')' or ',' expected" for, a line that starts with {@code .} (a
+   * chained call, such as MockMvc's {@code .andExpect(…)}) and opens more parentheses than it
+   * closes gets the missing {@code )}, before a trailing {@code ;}. javac reports the statement's
+   * last line, not the one missing the parenthesis: in run 14 three repair rounds rewrote line 38
+   * of a test while lines 34 and 36 each lacked a {@code )}.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note per file
+   */
+  static ImportFixer.Fixes unbalancedChainCalls(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    Matcher m = PAREN_EXPECTED.matcher(buildOutput);
+    while (m.find()) {
+      String path = projectPath(m.group(1), files);
+      if (path == null) {
+        continue;
+      }
+      String content = changed.getOrDefault(path, files.get(path));
+      List<String> lines = new ArrayList<>(content.lines().toList());
+      int at = Integer.parseInt(m.group(2)) - 1;
+      if (at >= lines.size()) {
+        continue;
+      }
+      int from = at;
+      while (from > 0 && !endsStatement(lines.get(from - 1))) {
+        from--;
+      }
+      List<Integer> fixed = new ArrayList<>();
+      for (int i = from; i <= at; i++) {
+        String line = lines.get(i);
+        String t = line.strip();
+        int open = parenDelta(t);
+        if (!t.startsWith(".") || open <= 0 || t.matches(".*([(,+]|->|&&|\\|\\|)$")) {
+          continue;
+        }
+        String closes = ")".repeat(open);
+        lines.set(
+            i,
+            t.endsWith(";")
+                ? line.substring(0, line.lastIndexOf(';')) + closes + ";"
+                : line.stripTrailing() + closes);
+        fixed.add(i + 1);
+      }
+      if (!fixed.isEmpty()) {
+        changed.put(path, String.join("\n", lines) + "\n");
+        notes.add(path + ": closed the calls on line(s) " + fixed);
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  private static boolean endsStatement(String line) {
+    String t = line.strip();
+    return t.isEmpty() || t.endsWith(";") || t.endsWith("{") || t.endsWith("}");
+  }
+
+  /** The project path a compiler's (possibly absolute) path names, or {@code null}. */
+  private static String projectPath(String reported, Map<String, String> files) {
+    for (String path : files.keySet()) {
+      if (files.get(path) != null && (reported.equals(path) || reported.endsWith("/" + path))) {
+        return path;
+      }
+    }
+    return null;
+  }
+
+  // Opening minus closing parentheses on a line of Java, outside string and char literals.
+  static int parenDelta(String line) {
+    int delta = 0;
+    char quote = 0;
+    boolean escaped = false;
+    for (int i = 0; i < line.length(); i++) {
+      char c = line.charAt(i);
+      if (escaped) {
+        escaped = false;
+      } else if (quote != 0) {
+        if (c == '\\') {
+          escaped = true;
+        } else if (c == quote) {
+          quote = 0;
+        }
+      } else if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (c == '/' && i + 1 < line.length() && line.charAt(i + 1) == '/') {
+        break;
+      } else if (c == '(') {
+        delta++;
+      } else if (c == ')') {
+        delta--;
+      }
+    }
+    return delta;
+  }
+
+  /** Matchers a coder invents for {@code jsonPath}, and Hamcrest's own. */
+  static final Map<String, String> HAMCREST_FOR =
+      Map.of(
+          "isString()", "instanceOf(String.class)",
+          "isList()", "instanceOf(java.util.List.class)",
+          "isMap()", "instanceOf(java.util.Map.class)",
+          "isNumber()", "instanceOf(Number.class)",
+          "isBoolean()", "instanceOf(Boolean.class)");
+
+  // javac's "symbol:   method isString()" under a "cannot find symbol" error.
+  private static final Pattern MISSING_MATCHER =
+      Pattern.compile("symbol:\\s+method (isString|isList|isMap|isNumber|isBoolean)\\(\\)");
+
+  /**
+   * Replaces matchers Hamcrest doesn't have ({@code isString()}, {@code isList()}, …) with {@code
+   * instanceOf(…)} in the Java tests that use them, when javac can't find one, and imports {@code
+   * instanceOf} if the test doesn't import all of {@code Matchers}. In run 14 three controller
+   * tests used them.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test
+   */
+  static ImportFixer.Fixes hamcrestMatchers(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput == null || !MISSING_MATCHER.matcher(buildOutput).find()) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java") || content == null) {
+        continue;
+      }
+      String fixed = content;
+      for (Map.Entry<String, String> r : HAMCREST_FOR.entrySet()) {
+        fixed = fixed.replaceAll("(?<![\\w.])" + Pattern.quote(r.getKey()), r.getValue());
+      }
+      if (fixed.equals(content)) {
+        continue;
+      }
+      if (!fixed.contains("org.hamcrest.Matchers.*")
+          && !fixed.contains("org.hamcrest.Matchers.instanceOf")) {
+        fixed =
+            fixed.replaceFirst(
+                "(?m)^(package [^;]+;\\R)",
+                "$1\nimport static org.hamcrest.Matchers.instanceOf;\n");
+      }
+      changed.put(e.getKey(), fixed);
+      notes.add(e.getKey() + ": Hamcrest instanceOf(...) for invented matchers");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   /** Failed tests listed per build, at most. */
   static final int MAX_FAILURES = 30;
 

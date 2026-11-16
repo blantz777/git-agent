@@ -343,6 +343,53 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("childrenPropLines: the component's file, through the renderer's import")
+    void childrenPropLines() {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put(
+          "src/App.tsx",
+          "import { MainLayout } from '@/components/layout/MainLayout';\n"
+              + "import Side from './Side';\n"
+              + "import { Ext } from 'ext';\n"
+              + "export function App() {\n"
+              + "  return (\n"
+              + "    <MainLayout>\n"
+              + "      <Side><Ext>x</Ext><Nope>y</Nope></Side>\n"
+              + "    </MainLayout>\n"
+              + "  );\n"
+              + "}\n");
+      files.put("src/components/layout/MainLayout.tsx", "export function MainLayout() {}\n");
+      files.put("src/Side/index.tsx", "export default function Side() {}\n");
+      String err =
+          "): error TS2559: Type '{ children: Element; }' has no properties in common with type"
+              + " 'IntrinsicAttributes'.\n";
+      String out =
+          "src/App.tsx(6,5"
+              + err
+              + "src/App.tsx(7,7"
+              + err
+              + "src/App.tsx(7,13"
+              + err
+              + "src/App.tsx(7,28"
+              + err
+              + "src/App.tsx(7,1"
+              + err
+              + "src/App.tsx(70,1"
+              + err
+              + "src/App.tsx(1,500"
+              + err
+              + "src/Gone.tsx(1,1"
+              + err;
+      assertThat(AppGenerator.childrenPropLines(out, files))
+          .isEqualTo(
+              "\n990. src/components/layout/MainLayout.tsx — MainLayout (rendered with children in"
+                  + " src/App.tsx): add a children: React.ReactNode prop and render {children} in it"
+                  + "\n991. src/Side/index.tsx — Side (rendered with children in src/App.tsx): add a"
+                  + " children: React.ReactNode prop and render {children} in it");
+      assertThat(AppGenerator.childrenPropLines(null, files)).isEmpty();
+    }
+
+    @Test
     @DisplayName("tidyExports: one default export, each name exported once")
     void tidyExports() {
       String page =

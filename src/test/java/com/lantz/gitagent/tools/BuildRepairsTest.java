@@ -326,4 +326,61 @@ class BuildRepairsTest {
             "  @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)\n");
     assertThat(BuildRepairs.randomPortTests(files).changed()).isEmpty();
   }
+
+  @Test
+  void unbalancedChainCalls_closesEarlierLines() {
+    String test =
+        "class T {\n"
+            + "  void t() throws Exception {\n"
+            + "    mvc.perform(get(\"/a\"))\n"
+            + "        .andExpect(jsonPath(\"$[0].id\", is(anyOf(isA(Long.class))))\n"
+            + "        .andExpect(jsonPath(\"$(\", isString()))\n"
+            + "        .andExpect(content().string(\n"
+            + "            \"x\"))\n"
+            + "        .andExpect(jsonPath(\"$[0].level\", is(1));\n"
+            + "  }\n"
+            + "}\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/T.java", test);
+    files.put("src/test/java/Other.java", null);
+    String out =
+        "/abs/repo/src/test/java/T.java:8: error: ')' or ',' expected\n"
+            + "/abs/repo/src/test/java/Gone.java:8: error: ')' or ',' expected\n"
+            + "/abs/repo/src/test/java/T.java:99: error: ')' or ',' expected\n";
+    ImportFixer.Fixes fixes = BuildRepairs.unbalancedChainCalls(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/T.java");
+    assertThat(files.get("src/test/java/T.java"))
+        .contains(".andExpect(jsonPath(\"$[0].id\", is(anyOf(isA(Long.class)))))\n")
+        .contains(".andExpect(jsonPath(\"$(\", isString()))\n")
+        .contains(".andExpect(content().string(\n")
+        .contains(".andExpect(jsonPath(\"$[0].level\", is(1)));\n");
+    assertThat(fixes.notes()).singleElement().asString().contains("[4, 8]");
+    assertThat(BuildRepairs.unbalancedChainCalls(null, files).changed()).isEmpty();
+    assertThat(BuildRepairs.parenDelta("a('(', \"\\\")\") // )")).isEqualTo(0);
+  }
+
+  @Test
+  void hamcrestMatchers() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/test/java/A.java",
+        "package a;\nimport static org.hamcrest.Matchers.*;\nx(isString(), isList(), my.isMap());\n");
+    files.put("src/test/java/B.java", "package b;\n\nclass B { Object m = isNumber(); }\n");
+    files.put("src/test/java/C.java", "package c;\nclass C {}\n");
+    files.put("src/test/java/D.java", null);
+    files.put("x.ts", "isString()");
+    String out = "A.java:3: error: cannot find symbol\n  symbol:   method isString()\n";
+    ImportFixer.Fixes fixes = BuildRepairs.hamcrestMatchers(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/A.java", "src/test/java/B.java");
+    assertThat(files.get("src/test/java/A.java"))
+        .isEqualTo(
+            "package a;\nimport static org.hamcrest.Matchers.*;\n"
+                + "x(instanceOf(String.class), instanceOf(java.util.List.class), my.isMap());\n");
+    assertThat(files.get("src/test/java/B.java"))
+        .isEqualTo(
+            "package b;\n\nimport static org.hamcrest.Matchers.instanceOf;\n\n"
+                + "class B { Object m = instanceOf(Number.class); }\n");
+    assertThat(BuildRepairs.hamcrestMatchers("other", files).changed()).isEmpty();
+    assertThat(BuildRepairs.hamcrestMatchers(null, files).changed()).isEmpty();
+  }
 }

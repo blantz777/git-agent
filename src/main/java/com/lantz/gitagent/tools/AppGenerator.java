@@ -388,7 +388,10 @@ public class AppGenerator {
               + ". Controllers return DTOs, not JPA entities with lazy relations. Every class"
               + " you use is a file in the plan. Tests use JUnit 5 and spring-boot-starter-test;"
               + " MockMvc tests use the Spring-configured ObjectMapper (@Autowired), not new"
-              + " ObjectMapper().";
+              + " ObjectMapper(). jsonPath matchers are Hamcrest's: is(...), hasSize(...),"
+              + " instanceOf(String.class), closeTo(1.5, 0.001) for decimals; there is no"
+              + " isString(), isList() or offset(). Keep each chained .andExpect(...) on one line"
+              + " with its parentheses closed.";
     };
   }
 
@@ -1583,6 +1586,7 @@ public class AppGenerator {
                           result.output()))
                   + missingClassLines(result.output(), spec.javaPackage(), files)
                   + missingMethodLines(result.output(), files)
+                  + childrenPropLines(result.output(), files)
                   + namedFileLines(result.output(), files);
       List<Action> actions =
           focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
@@ -1676,6 +1680,12 @@ public class AppGenerator {
     ImportFixer.Fixes npm = BuildRepairs.unknownPackages(buildOutput, files);
     changed.putAll(npm.changed());
     notes.addAll(npm.notes());
+    ImportFixer.Fixes parens = BuildRepairs.unbalancedChainCalls(buildOutput, files);
+    changed.putAll(parens.changed());
+    notes.addAll(parens.notes());
+    ImportFixer.Fixes matchers = BuildRepairs.hamcrestMatchers(buildOutput, files);
+    changed.putAll(matchers.changed());
+    notes.addAll(matchers.notes());
     ImportFixer.Fixes port = BuildRepairs.randomPortTests(files);
     changed.putAll(port.changed());
     notes.addAll(port.notes());
@@ -1853,6 +1863,97 @@ public class AppGenerator {
           .append(" (or, if one doesn't belong here, the caller must change)");
     }
     return sb.toString();
+  }
+
+  // tsc: "src/App.tsx(123,8): error TS2559: Type '{ children: Element; }' has no properties in
+  // common with type 'IntrinsicAttributes'."
+  private static final Pattern CHILDREN_REJECTED =
+      Pattern.compile(
+          "([\\w./-]+\\.[jt]sx)\\((\\d+),(\\d+)\\): error TS2559: Type '\\{ children: [^']*\\}' has no"
+              + " properties in common with type 'IntrinsicAttributes'");
+
+  /**
+   * Plan lines for a component rendered with children it doesn't take (TS2559 on {@code children}
+   * at a JSX tag): the error names the file that renders it, but the fix is the component's own
+   * file, found through the renderer's import. In run 14 five repair rounds rewrote {@code App.tsx}
+   * around {@code <MainLayout>}, whose {@code MainLayout()} took no props.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files
+   * @return lines {@code "N. path — accept and render children"}, each on a new line, or {@code ""}
+   */
+  static String childrenPropLines(String buildOutput, Map<String, String> files) {
+    if (buildOutput == null) {
+      return "";
+    }
+    Map<String, String> components = new LinkedHashMap<>();
+    Matcher m = CHILDREN_REJECTED.matcher(buildOutput);
+    while (m.find()) {
+      String renderer = m.group(1);
+      String content = files.get(renderer);
+      if (content == null) {
+        continue;
+      }
+      List<String> lines = content.lines().toList();
+      int row = Integer.parseInt(m.group(2)) - 1;
+      int col = Integer.parseInt(m.group(3)) - 1;
+      if (row >= lines.size() || col >= lines.get(row).length()) {
+        continue;
+      }
+      Matcher tag = Pattern.compile("<?([A-Z][\\w$]*)").matcher(lines.get(row).substring(col));
+      if (!tag.lookingAt()) {
+        continue;
+      }
+      String name = tag.group(1);
+      String file = importedFile(renderer, content, name, files);
+      if (file != null) {
+        components.putIfAbsent(file, name + " (rendered with children in " + renderer + ")");
+      }
+    }
+    StringBuilder sb = new StringBuilder();
+    int n = 990;
+    for (Map.Entry<String, String> e : components.entrySet()) {
+      sb.append('\n')
+          .append(n++)
+          .append(". ")
+          .append(e.getKey())
+          .append(" — ")
+          .append(e.getValue())
+          .append(": add a children: React.ReactNode prop and render {children} in it");
+    }
+    return sb.toString();
+  }
+
+  /** The project file {@code renderer} imports {@code name} from, or {@code null}. */
+  static String importedFile(
+      String renderer, String content, String name, Map<String, String> files) {
+    Matcher imp =
+        Pattern.compile(
+                "import\\s+(?:[\\w$]+\\s*,\\s*)?(?:\\{[^}]*\\b"
+                    + Pattern.quote(name)
+                    + "\\b[^}]*\\}|"
+                    + Pattern.quote(name)
+                    + ")\\s+from\\s+['\"]([^'\"]+)['\"]")
+            .matcher(content);
+    if (!imp.find()) {
+      return null;
+    }
+    String spec = imp.group(1);
+    String base;
+    if (spec.startsWith("@/")) {
+      base = "src/" + spec.substring(2);
+    } else if (spec.startsWith(".")) {
+      String dir = renderer.contains("/") ? renderer.substring(0, renderer.lastIndexOf('/')) : "";
+      base = java.nio.file.Path.of(dir, spec).normalize().toString();
+    } else {
+      return null;
+    }
+    for (String ext : List.of("", ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts")) {
+      if (files.containsKey(base + ext)) {
+        return base + ext;
+      }
+    }
+    return null;
   }
 
   /**
