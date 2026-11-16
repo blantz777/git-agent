@@ -3,6 +3,7 @@ package com.lantz.gitagent.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -158,5 +159,82 @@ class ImportFixerTest {
     assertThat(fixer.fix(out, files, tmp.toFile(), null).changed())
         .containsKey("src/main/java/com/example/shop/Svc.java");
     assertThat(jar).doesNotExist();
+  }
+
+  private static String missing(String path, int line, String kind, String name) {
+    return path
+        + ":"
+        + line
+        + ": error: cannot find symbol\n        x\n        ^\n  symbol:   "
+        + kind
+        + " "
+        + name
+        + "\n  location: class FooTest\n";
+  }
+
+  @Test
+  void missingImports_appJdkAndLibraries(@TempDir Path dir) throws IOException {
+    Path lib =
+        jarIn(
+            dir,
+            "spring.jar",
+            "org/springframework/web/server/ResponseStatusException.class",
+            "a/Twice.class",
+            "b/Twice.class");
+    String test = "src/test/java/p/service/FooTest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/repository/DeptRepository.java", "package p.repository;");
+    files.put("src/main/java/p/a/Dup.java", "package p.a;");
+    files.put("src/main/java/p/b/Dup.java", "package p.b;");
+    files.put("src/main/java/p/service/Same.java", "package p.service;");
+    files.put(test, "package p.service;\n\nimport java.util.List;\n\nclass FooTest {}\n");
+    files.put("src/test/java/p/BarTest.java", "class BarTest {}");
+    files.put("src/test/java/p/HasTest.java", "package p;\nimport x.Optional;\nclass HasTest {}");
+    String out =
+        missing(test, 3, "class", "DeptRepository")
+            + missing(test, 4, "variable", "Optional")
+            + missing(test, 5, "class", "ResponseStatusException")
+            + missing(test, 6, "class", "Dup")
+            + missing(test, 7, "class", "Twice")
+            + missing(test, 8, "class", "Nowhere")
+            + missing(test, 9, "class", "Same")
+            + missing(test, 10, "variable", "MAX_VALUE")
+            + missing("src/test/java/p/BarTest.java", 1, "class", "LocalDate")
+            + missing("src/test/java/p/HasTest.java", 1, "variable", "Optional")
+            + missing("src/test/java/p/GoneTest.java", 1, "class", "LocalDate");
+    AtomicInteger calls = new AtomicInteger();
+    ImportFixer fixer =
+        new ImportFixer(
+            d -> {
+              calls.incrementAndGet();
+              return List.of(lib.toFile());
+            });
+    ImportFixer.Fixes fixes = fixer.fix(out, files, dir.toFile(), "p");
+    assertThat(fixes.changed()).containsOnlyKeys(test, "src/test/java/p/BarTest.java");
+    assertThat(files.get(test))
+        .isEqualTo(
+            "package p.service;\n\nimport java.util.List;\nimport p.repository.DeptRepository;\n"
+                + "import java.util.Optional;\n"
+                + "import org.springframework.web.server.ResponseStatusException;\n\n"
+                + "class FooTest {}\n");
+    assertThat(files.get("src/test/java/p/BarTest.java"))
+        .isEqualTo("import java.time.LocalDate;\n\nclass BarTest {}");
+    assertThat(calls).hasValue(1);
+    assertThat(fixer.missingImports(null, files, dir.toFile()).changed()).isEmpty();
+    assertThat(ImportFixer.jdkPackage("Nowhere")).isNull();
+    assertThat(ImportFixer.withImports("package q;\nclass A {}", List.of("import a.B;")))
+        .isEqualTo("package q;\n\nimport a.B;\nclass A {}");
+  }
+
+  private static Path jarIn(Path dir, String name, String... entries) throws IOException {
+    Path jar = dir.resolve(name);
+    try (java.util.zip.ZipOutputStream zip =
+        new java.util.zip.ZipOutputStream(Files.newOutputStream(jar))) {
+      for (String e : entries) {
+        zip.putNextEntry(new java.util.zip.ZipEntry(e));
+        zip.closeEntry();
+      }
+    }
+    return jar;
   }
 }

@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -401,6 +402,102 @@ final class MockitoRepairs {
         .filter(p -> files.get(p) != null)
         .findFirst()
         .orElse(null);
+  }
+
+  // javac: "FooTest.java:146: error: 'void' type not allowed here" (when(mock.voidMethod(…))).
+  private static final Pattern VOID_STUB =
+      Pattern.compile("(\\S+\\.java):(\\d+): error: 'void' type not allowed here");
+
+  private static final Pattern MOCK_METHOD_CALL =
+      Pattern.compile("\\s*(\\w+)\\.(\\w+)\\((.*)\\)\\s*", Pattern.DOTALL);
+
+  private static final Pattern THEN =
+      Pattern.compile(
+          "\\s*\\.(thenThrow|thenReturn|thenAnswer)\\((.*)\\)\\s*;\\s*", Pattern.DOTALL);
+
+  /**
+   * Rewrites a stub of a void method, {@code when(mock.m(a)).thenThrow(e);}, which javac rejects,
+   * as {@code doThrow(e).when(mock).m(a);} ({@code doNothing()} for {@code thenReturn}) (run 21: a
+   * controller test stubbed the service's void delete).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test
+   */
+  static ImportFixer.Fixes voidStubs(String buildOutput, Map<String, String> files) {
+    Map<String, TreeSet<Integer>> byFile = new TreeMap<>();
+    Matcher m = VOID_STUB.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      for (String path : files.keySet()) {
+        if ((m.group(1).equals(path) || m.group(1).endsWith("/" + path))
+            && files.get(path) != null) {
+          byFile.computeIfAbsent(path, k -> new TreeSet<>()).add(Integer.parseInt(m.group(2)));
+        }
+      }
+    }
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, TreeSet<Integer>> f : byFile.entrySet()) {
+      List<String> lines = new ArrayList<>(Arrays.asList(files.get(f.getKey()).split("\n", -1)));
+      Set<String> used = new TreeSet<>();
+      for (int line : f.getValue().descendingSet()) {
+        String verb = rewriteVoidStub(lines, line - 1);
+        if (verb != null) {
+          used.add(verb);
+        }
+      }
+      if (used.isEmpty()) {
+        continue;
+      }
+      String fixed = String.join("\n", lines);
+      for (String verb : used) {
+        fixed = withStaticImport(fixed, "org.mockito.Mockito", verb);
+      }
+      files.put(f.getKey(), fixed);
+      changed.put(f.getKey(), fixed);
+      notes.add(f.getKey() + ": void methods stubbed with " + String.join("/", used) + "()");
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Rewrites the when(…) statement at idx; the do… verb used, or null.
+  private static String rewriteVoidStub(List<String> lines, int idx) {
+    if (idx < 0 || idx >= lines.size()) {
+      return null;
+    }
+    int end = statementEnd(lines, idx);
+    String line = lines.get(idx);
+    int when = line.indexOf("when(");
+    if (end < 0 || when < 0 || !line.substring(0, when).isBlank()) {
+      return null;
+    }
+    String text = String.join("\n", lines.subList(idx, end + 1));
+    int close = matchingParen(text, when + 4);
+    if (close < 0) {
+      return null;
+    }
+    Matcher call = MOCK_METHOD_CALL.matcher(text.substring(when + 5, close));
+    Matcher then = THEN.matcher(text.substring(close + 1));
+    if (!call.matches() || !then.matches()) {
+      return null;
+    }
+    boolean throwing = "thenThrow".equals(then.group(1));
+    String verb = throwing ? "doThrow" : "doNothing";
+    String stub =
+        line.substring(0, when)
+            + verb
+            + "("
+            + (throwing ? then.group(2) : "")
+            + ").when("
+            + call.group(1)
+            + ")."
+            + call.group(2)
+            + "("
+            + call.group(3)
+            + ");";
+    lines.subList(idx, end + 1).clear();
+    lines.add(idx, stub);
+    return verb;
   }
 
   // Whether the method named is a test (annotated @Test, @ParameterizedTest, @RepeatedTest …).

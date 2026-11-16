@@ -1752,6 +1752,9 @@ public class AppGenerator {
     ImportFixer.Fixes stubs = MockitoRepairs.unnecessaryStubs(buildOutput, files);
     changed.putAll(stubs.changed());
     notes.addAll(stubs.notes());
+    ImportFixer.Fixes voids = MockitoRepairs.voidStubs(buildOutput, files);
+    changed.putAll(voids.changed());
+    notes.addAll(voids.notes());
     ImportFixer.Fixes inject = MockitoRepairs.injectMocksInitializers(files);
     changed.putAll(inject.changed());
     notes.addAll(inject.notes());
@@ -2105,7 +2108,22 @@ public class AppGenerator {
         }
         String fn = def.group(1);
         String file = importedFile(caller, content, fn, files);
-        if (file != null && declaresReturn(files.get(file), fn, actual)) {
+        String hookFile = "void".equals(actual) ? hookFile(caller, content, fn, files) : null;
+        if (hookFile != null) {
+          // Run 21: a hook's fetchRecord set state and returned nothing; the page awaited it.
+          callees.putIfAbsent(
+              hookFile,
+              fn
+                  + " returns nothing (void), but "
+                  + caller
+                  + " line "
+                  + (row + 1)
+                  + " uses its result as "
+                  + wanted
+                  + ": make "
+                  + fn
+                  + " also return the value it loads (keep setting its state)");
+        } else if (file != null && declaresReturn(files.get(file), fn, actual)) {
           callees.putIfAbsent(
               file,
               fn
@@ -2134,6 +2152,20 @@ public class AppGenerator {
           .append(e.getValue());
     }
     return sb.toString();
+  }
+
+  /**
+   * The file of the hook {@code fn} is destructured from in {@code content} ({@code const { fn } =
+   * useThing(…)}), or {@code null}.
+   */
+  static String hookFile(String caller, String content, String fn, Map<String, String> files) {
+    Matcher m =
+        Pattern.compile(
+                "(?:const|let)\\s*\\{[^}]*\\b"
+                    + Pattern.quote(fn)
+                    + "\\b[^}]*\\}\\s*=\\s*(use[A-Z][\\w$]*)\\s*\\(")
+            .matcher(content);
+    return m.find() ? importedFile(caller, content, m.group(1), files) : null;
   }
 
   /** Whether {@code fn}'s declaration in {@code content} names {@code type} as its return. */

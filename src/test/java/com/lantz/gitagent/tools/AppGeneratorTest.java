@@ -400,6 +400,33 @@ class AppGeneratorTest {
     }
 
     @Test
+    void returnTypeLinesForVoidHookFunctions() {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put(
+          "src/pages/Edit.tsx",
+          "import { useRecords } from '../hooks/useRecords';\n"
+              + "const { records, fetchRecord } = useRecords();\n"
+              + "  const record = await fetchRecord(id);\n"
+              + "  setRecord(record);\n"
+              + "  const other = await notAHook(id);\n"
+              + "  setOther(other);\n");
+      files.put(
+          "src/hooks/useRecords.ts",
+          "export function useRecords() {\n  const fetchRecord = async (id: number) => {};\n}\n");
+      String out =
+          "src/pages/Edit.tsx(4,13): error TS2345: Argument of type 'void' is not assignable to"
+              + " parameter of type 'SetStateAction<Rec | null>'.\n"
+              + "src/pages/Edit.tsx(6,12): error TS2345: Argument of type 'void' is not assignable to"
+              + " parameter of type 'SetStateAction<Other>'.\n";
+      assertThat(AppGenerator.returnTypeLines(out, files))
+          .isEqualTo(
+              "\n980. src/hooks/useRecords.ts — fetchRecord returns nothing (void), but"
+                  + " src/pages/Edit.tsx line 4 uses its result as Rec | null: make fetchRecord"
+                  + " also return the value it loads (keep setting its state)");
+      assertThat(AppGenerator.hookFile("src/pages/Edit.tsx", "const x = 1;", "f", files)).isNull();
+    }
+
+    @Test
     void declaresReturn() {
       assertThat(AppGenerator.declaresReturn(null, "f", "A")).isFalse();
       assertThat(AppGenerator.declaresReturn("function f(): A {", "f", "A")).isTrue();

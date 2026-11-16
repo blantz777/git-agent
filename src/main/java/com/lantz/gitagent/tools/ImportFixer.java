@@ -90,6 +90,147 @@ class ImportFixer {
    * @return the changed files (path → new content) and, per fix, a note {@code "a.b.C → x.y.C"}
    */
   Fixes fix(String buildOutput, Map<String, String> files, File repoDir, String javaPackage) {
+    Fixes wrong = wrongImports(buildOutput, files, repoDir, javaPackage);
+    Fixes missing = missingImports(buildOutput, files, repoDir);
+    Map<String, String> changed = new LinkedHashMap<>(wrong.changed());
+    changed.putAll(missing.changed());
+    List<String> notes = new ArrayList<>(wrong.notes());
+    notes.addAll(missing.notes());
+    return new Fixes(changed, notes);
+  }
+
+  // javac: "Foo.java:32: error: cannot find symbol", the source line, the caret, then
+  // "symbol:   class Bar" (or "variable Optional" for Optional.of) and "location: class Foo".
+  private static final Pattern MISSING =
+      Pattern.compile(
+          "(\\S+\\.java):\\d+: error: cannot find symbol\\R[^\\n]*\\R[^\\n]*\\R\\s*symbol:\\s+"
+              + "(?:class|variable) ([A-Z]\\w*[a-z]\\w*)\\R\\s*location: (?:class|interface|enum|record) ");
+
+  /** JDK packages a class used without an import is looked for in. */
+  static final List<String> JDK_PACKAGES =
+      List.of(
+          "java.util",
+          "java.time",
+          "java.math",
+          "java.util.stream",
+          "java.util.function",
+          "java.util.concurrent",
+          "java.io",
+          "java.nio.file",
+          "java.net");
+
+  /**
+   * Adds the import a class used without one needs: one of the app's own classes if exactly one has
+   * that name, else a class of {@link #JDK_PACKAGES}, else the one library class of that name (run
+   * 21: a service test lacked the imports of {@code Optional}, two repositories and {@code
+   * ResponseStatusException}, and rounds created a {@code ResponseStatusException} class instead).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @param repoDir the repo, for its classpath
+   * @return the changed files and a note per import
+   */
+  Fixes missingImports(String buildOutput, Map<String, String> files, File repoDir) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Map<String, Set<String>> wanted = new LinkedHashMap<>();
+    Matcher m = MISSING.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      for (String path : files.keySet()) {
+        if (m.group(1).equals(path) || m.group(1).endsWith("/" + path)) {
+          wanted.computeIfAbsent(path, k -> new LinkedHashSet<>()).add(m.group(2));
+        }
+      }
+    }
+    if (wanted.isEmpty()) {
+      return new Fixes(changed, notes);
+    }
+    List<BadImport> names = new ArrayList<>();
+    wanted.forEach((path, set) -> set.forEach(n -> names.add(new BadImport(path, "", n))));
+    Map<String, Set<String>> app = index(names, files, List.of());
+    Map<String, Set<String>> libraries = null;
+    for (Map.Entry<String, Set<String>> w : wanted.entrySet()) {
+      String content = files.get(w.getKey());
+      if (content == null) {
+        continue;
+      }
+      String own = packageOf(content);
+      List<String> imports = new ArrayList<>();
+      for (String name : w.getValue()) {
+        if (Pattern.compile("(?m)^import\\s+[\\w.]+\\." + name + "\\s*;").matcher(content).find()) {
+          continue;
+        }
+        Set<String> pkgs = new LinkedHashSet<>(app.getOrDefault(name, Set.of()));
+        pkgs.remove(own);
+        String pkg = pkgs.size() == 1 ? pkgs.iterator().next() : null;
+        if (pkgs.isEmpty()) {
+          pkg = jdkPackage(name);
+          if (pkg == null) {
+            if (libraries == null) {
+              libraries = index(names, Map.of(), classpath.apply(repoDir));
+            }
+            pkg = pick(libraries.getOrDefault(name, Set.of()));
+          }
+        }
+        if (pkg != null) {
+          imports.add("import " + pkg + "." + name + ";");
+        }
+      }
+      if (imports.isEmpty()) {
+        continue;
+      }
+      String fixed = withImports(content, imports);
+      files.put(w.getKey(), fixed);
+      changed.put(w.getKey(), fixed);
+      notes.add(w.getKey() + ": added " + String.join(" ", imports));
+    }
+    return new Fixes(changed, notes);
+  }
+
+  // The one JDK_PACKAGES package with a public class of that name, or null.
+  static String jdkPackage(String name) {
+    String found = null;
+    for (String pkg : JDK_PACKAGES) {
+      try {
+        Class.forName(pkg + "." + name, false, ClassLoader.getPlatformClassLoader());
+        if (found != null) {
+          return null;
+        }
+        found = pkg;
+      } catch (ClassNotFoundException | LinkageError e) {
+        // not in this package
+      }
+    }
+    return found;
+  }
+
+  private static final Pattern PACKAGE = Pattern.compile("(?m)^package\\s+([\\w.]+)\\s*;");
+
+  private static String packageOf(String content) {
+    Matcher p = PACKAGE.matcher(content);
+    return p.find() ? p.group(1) : "";
+  }
+
+  // The imports after the last import line, else after the package line.
+  static String withImports(String content, List<String> imports) {
+    Matcher last = Pattern.compile("(?m)^import\\s[^\\n]*;[ \\t]*$").matcher(content);
+    int at = -1;
+    while (last.find()) {
+      at = last.end();
+    }
+    String block = String.join("\n", imports);
+    if (at >= 0) {
+      return content.substring(0, at) + "\n" + block + content.substring(at);
+    }
+    Matcher p = PACKAGE.matcher(content);
+    if (p.find()) {
+      return content.substring(0, p.end()) + "\n\n" + block + content.substring(p.end());
+    }
+    return block + "\n\n" + content;
+  }
+
+  private Fixes wrongImports(
+      String buildOutput, Map<String, String> files, File repoDir, String javaPackage) {
     List<BadImport> bad = badImports(buildOutput, files);
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();

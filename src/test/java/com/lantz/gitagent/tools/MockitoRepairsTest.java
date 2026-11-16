@@ -339,4 +339,50 @@ class MockitoRepairsTest {
         .contains("verify(repo).flush();")
         .doesNotContain("import static");
   }
+
+  @Test
+  void voidStubs() {
+    String test =
+        String.join(
+            "\n",
+            "package p;", // 1
+            "", // 2
+            "import static org.mockito.Mockito.when;", // 3
+            "class FooTest {", // 4
+            "  void a() {", // 5
+            "    when(service.delete(999L))", // 6
+            "        .thenThrow(new Nope(HttpStatus.NOT_FOUND, \"x\"));", // 7
+            "    when(service.clear()).thenReturn(null);", // 8
+            "    when(service.find(1L)).thenCallRealMethod();", // 9
+            "    x = when(service.find(1L)).thenReturn(null);", // 10
+            "  }", // 11
+            "}");
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/FooTest.java", test);
+    files.put("src/test/java/p/Null.java", null);
+    String out =
+        "/abs/src/test/java/p/FooTest.java:6: error: 'void' type not allowed here\n"
+            + "/abs/src/test/java/p/FooTest.java:8: error: 'void' type not allowed here\n"
+            + "/abs/src/test/java/p/FooTest.java:9: error: 'void' type not allowed here\n"
+            + "/abs/src/test/java/p/FooTest.java:10: error: 'void' type not allowed here\n"
+            + "/abs/src/test/java/p/FooTest.java:99: error: 'void' type not allowed here\n"
+            + "/abs/src/test/java/p/Null.java:1: error: 'void' type not allowed here\n";
+    ImportFixer.Fixes fixes = MockitoRepairs.voidStubs(out, files);
+    assertThat(files.get("src/test/java/p/FooTest.java"))
+        .contains(
+            "    doThrow(new Nope(HttpStatus.NOT_FOUND, \"x\")).when(service).delete(999L);\n"
+                + "    doNothing().when(service).clear();\n"
+                + "    when(service.find(1L)).thenCallRealMethod();\n"
+                + "    x = when(service.find(1L)).thenReturn(null);")
+        .contains("import static org.mockito.Mockito.doThrow;")
+        .contains("import static org.mockito.Mockito.doNothing;");
+    assertThat(fixes.notes()).hasSize(1);
+    assertThat(MockitoRepairs.voidStubs(null, files).changed()).isEmpty();
+    files.put("src/test/java/p/B.java", "class B {\n    when(a.b(;\n}");
+    assertThat(
+            MockitoRepairs.voidStubs(
+                    "src/test/java/p/B.java:2: error: 'void' type not allowed here", files)
+                .changed())
+        .isEmpty();
+  }
 }
