@@ -132,4 +132,15 @@ class LlmTextTest {
     String py = "```python\nx = 1\n```\n```python\nfrom os import path\n```";
     assertThat(LlmText.codeJoined(py)).isEqualTo("from os import path\n\nx = 1\n");
   }
+
+  @Test
+  void code_toolCallMarkup_isRemoved() {
+    String raw =
+        "<invoke name=\"write\">\n<parameter name=\"content\">{\n  \"a\": 1\n}\n</parameter>\n"
+            + "</invoke>\n";
+    assertThat(LlmText.code(raw)).isEqualTo("{\n  \"a\": 1\n}\n");
+    assertThat(LlmText.code("{\"a\": 1}\n  </parameter>  \n</function_calls>"))
+        .isEqualTo("{\"a\": 1}\n");
+    assertThat(LlmText.code("<div>parameter</div>\n")).isEqualTo("<div>parameter</div>\n");
+  }
 }

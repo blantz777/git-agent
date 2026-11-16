@@ -303,6 +303,92 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("generationOrder, Java: entities, repositories, services, controllers, seeder")
+    void generationOrderJava() {
+      String p = "src/main/java/com/x/";
+      assertThat(
+              AppGenerator.generationOrder(
+                  List.of(
+                      p + "XApplication.java",
+                      p + "config/Cors.java",
+                      p + "controller/DeptController.java",
+                      p + "dto/DeptDto.java",
+                      p + "entity/Dept.java",
+                      p + "exception/Nope.java",
+                      p + "misc/Thing.java",
+                      p + "repository/DeptRepository.java",
+                      p + "seed/Seeder.java",
+                      p + "service/DeptService.java",
+                      p + "service/DeptServiceImpl.java",
+                      "src/main/resources/application.properties",
+                      "src/main/kotlin/com/x/model/K.kt",
+                      "src/test/java/com/x/DeptTest.java",
+                      "build.gradle")))
+          .containsExactly(
+              "src/main/resources/application.properties",
+              "build.gradle",
+              p + "dto/DeptDto.java",
+              p + "entity/Dept.java",
+              "src/main/kotlin/com/x/model/K.kt",
+              p + "config/Cors.java",
+              p + "exception/Nope.java",
+              p + "repository/DeptRepository.java",
+              p + "service/DeptService.java",
+              p + "service/DeptServiceImpl.java",
+              p + "controller/DeptController.java",
+              p + "misc/Thing.java",
+              p + "seed/Seeder.java",
+              p + "XApplication.java",
+              "src/test/java/com/x/DeptTest.java");
+    }
+
+    @Test
+    @DisplayName("TS: the keys a hook returns")
+    void hookReturns() {
+      String hook =
+          "import { useState } from 'react';\n"
+              + "export function useDept(id: number) {\n"
+              + "  const [d, setD] = useState(null);\n"
+              + "  if (!id) {\n"
+              + "    return { d: null };\n"
+              + "  }\n"
+              + "  const remove = async () => {\n"
+              + "    await api.remove(id);\n"
+              + "  };\n"
+              + "  return {\n"
+              + "    d,\n"
+              + "    loading: false,\n"
+              + "    remove,\n"
+              + "    refresh() {\n"
+              + "      load();\n"
+              + "    },\n"
+              + "    ...rest,\n"
+              + "  };\n"
+              + "}\n"
+              + "export const useList = (\n"
+              + "  page: number,\n"
+              + ") => {\n"
+              + "  return { items, total };\n"
+              + "};\n"
+              + "export function f(): void;\n"
+              + "export const g = () => {\n"
+              + "  return null;\n"
+              + "};\n"
+              + "export default function Page() {\n"
+              + "  return (<div />);\n"
+              + "}\n";
+      assertThat(AppGenerator.outline("src/hooks/useDept.ts", hook))
+          .isEqualTo(
+              "export function useDept(id: number)\n"
+                  + "  returns { d, loading, remove, refresh, ...rest }\n"
+                  + "export const useList\n"
+                  + "  returns { items, total }\n"
+                  + "export function f(): void;\n"
+                  + "export const g = () =>\n"
+                  + "export default function Page()");
+    }
+
+    @Test
     @DisplayName("generationOrder: used files first, App and entry point late, tests last")
     void generationOrder() {
       assertThat(
@@ -325,7 +411,6 @@ class AppGeneratorTest {
                       "src/index.ts")))
           .containsExactly(
               "package.json",
-              "src/main/java/p/A.java",
               "src/types/models.ts",
               "src/index.css",
               "src/Makefile",
@@ -334,6 +419,7 @@ class AppGeneratorTest {
               "src/store/s.ts",
               "src/components/Btn.tsx",
               "src/pages/Home.tsx",
+              "src/main/java/p/A.java",
               "src/App.tsx",
               "src/main.tsx",
               "src/index.ts",

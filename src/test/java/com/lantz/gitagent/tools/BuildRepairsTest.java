@@ -163,4 +163,97 @@ class BuildRepairsTest {
     assertThat(BuildRepairs.testingLibraryDom("other error", noDev).changed()).isEmpty();
     assertThat(BuildRepairs.testingLibraryDom(null, noDev).changed()).isEmpty();
   }
+
+  @Test
+  void missingPackages_added() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "package.json",
+        "{\"dependencies\": {\"@mui/material\": \"^6.1.0\", \"react\": \"^18\"},"
+            + " \"devDependencies\": {\"@types/x\": \"^1\"}}");
+    String out =
+        "src/A.tsx(1,8): error TS2307: Cannot find module '@mui/icons-material/Delete' or its"
+            + " corresponding type declarations.\n"
+            + "src/A.tsx(2,8): error TS2307: Cannot find module '@mui/icons-material' or its\n"
+            + "src/B.tsx(2,8): error TS2307: Cannot find module 'axios' or its\n"
+            + "src/B.tsx(3,8): error TS2307: Cannot find module 'left-pad' or its\n"
+            + "src/B.tsx(4,8): error TS2307: Cannot find module '@types/x' or its\n"
+            + "src/B.tsx(4,8): error TS2307: Cannot find module '@other/y' or its\n"
+            + "src/B.tsx(5,8): error TS2307: Cannot find module './local' or its\n"
+            + "src/B.tsx(6,8): error TS2307: Cannot find module '@/alias' or its\n"
+            + "src/B.tsx(7,8): error TS2307: Cannot find module 'react' or its\n"
+            + "src/B.tsx(8,8): error TS2307: Cannot find module 'node:fs' or its\n";
+    ImportFixer.Fixes fixes = BuildRepairs.missingPackages(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("package.json");
+    assertThat(files.get("package.json"))
+        .contains("\"@mui/icons-material\" : \"^6.1.0\"")
+        .contains("\"axios\" : \"" + BuildRepairs.KNOWN_VERSIONS.get("axios") + "\"")
+        .contains("\"left-pad\" : \"latest\"")
+        .contains("\"@other/y\" : \"latest\"")
+        .doesNotContain("local")
+        .doesNotContain("alias")
+        .doesNotContain("\"node\"");
+    assertThat(fixes.notes()).singleElement().asString().contains("@mui/icons-material ^6.1.0");
+    assertThat(BuildRepairs.missingPackages(out, files).changed()).isEmpty();
+  }
+
+  @Test
+  void missingPackages_cases() {
+    String out = "x(1,1): error TS2307: Cannot find module 'axios' or its";
+    Map<String, String> devScope =
+        new LinkedHashMap<>(Map.of("package.json", "{\"devDependencies\": {\"@mui/a\": \"^5\"}}"));
+    BuildRepairs.missingPackages(
+        "x(1,1): error TS2307: Cannot find module '@mui/b' or its", devScope);
+    assertThat(devScope.get("package.json")).contains("\"@mui/b\" : \"^5\"");
+    assertThat(BuildRepairs.missingPackages(out, new LinkedHashMap<>()).changed()).isEmpty();
+    Map<String, String> ok = new LinkedHashMap<>(Map.of("package.json", "{}"));
+    assertThat(BuildRepairs.missingPackages(null, ok).changed()).isEmpty();
+    assertThat(BuildRepairs.missingPackages("no errors", ok).changed()).isEmpty();
+    Map<String, String> bad = new LinkedHashMap<>(Map.of("package.json", "{ nope"));
+    assertThat(BuildRepairs.missingPackages(out, bad).changed()).isEmpty();
+    Map<String, String> array = new LinkedHashMap<>(Map.of("package.json", "[]"));
+    assertThat(BuildRepairs.missingPackages(out, array).changed()).isEmpty();
+  }
+
+  @Test
+  void missingNamedImports_added() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("package.json", "{\"dependencies\": {\"react-router-dom\": \"^6\"}}");
+    files.put("src/A.tsx", "import React from 'react';\nexport const A = 1;\n");
+    files.put("src/B.tsx", "import { useEffect } from \"react\";\nimport x from './x';\n");
+    files.put("src/C.tsx", "export const C = 1;\n");
+    String out =
+        "src/A.tsx(3,1): error TS2304: Cannot find name 'useState'.\n"
+            + "src/A.tsx(4,1): error TS2304: Cannot find name 'useState'.\n"
+            + "src/A.tsx(5,1): error TS2304: Cannot find name 'useNavigate'.\n"
+            + "src/B.tsx(3,1): error TS2304: Cannot find name 'useMemo'.\n"
+            + "src/C.tsx(3,1): error TS2304: Cannot find name 'useRef'.\n"
+            + "src/C.tsx(4,1): error TS2304: Cannot find name 'somethingElse'.\n"
+            + "src/Gone.tsx(4,1): error TS2304: Cannot find name 'useRef'.\n";
+    ImportFixer.Fixes fixes = BuildRepairs.missingNamedImports(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/A.tsx", "src/B.tsx", "src/C.tsx");
+    assertThat(files.get("src/A.tsx"))
+        .startsWith("import { useNavigate } from 'react-router-dom';\n")
+        .contains("import React, { useState } from 'react';");
+    assertThat(files.get("src/B.tsx")).startsWith("import { useEffect, useMemo } from \"react\";");
+    assertThat(files.get("src/C.tsx")).startsWith("import { useRef } from 'react';\n");
+    assertThat(fixes.notes()).hasSize(3);
+  }
+
+  @Test
+  void missingNamedImports_cases() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/A.tsx", "export const A = 1;\n");
+    String router = "src/A.tsx(5,1): error TS2304: Cannot find name 'Link'.";
+    assertThat(BuildRepairs.missingNamedImports(router, files).changed()).isEmpty();
+    assertThat(BuildRepairs.missingNamedImports(null, files).changed()).isEmpty();
+    assertThat(BuildRepairs.withNamedImport("import {} from 'react';\n", "useId", "react"))
+        .isEqualTo("import { useId } from 'react';\n");
+    assertThat(
+            BuildRepairs.withNamedImport(
+                "import type { FC } from 'react';\nimport R, { a, } from 'react';\n",
+                "useId",
+                "react"))
+        .isEqualTo("import type { FC } from 'react';\nimport R, { a, useId } from 'react';\n");
+  }
 }

@@ -18,6 +18,16 @@ public final class LlmText {
   private static final Pattern THINK_BLOCK =
       Pattern.compile("<think>.*?</think>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
 
+  // A tool call the model wrote out instead of answering plainly: whole-line tags, and an opening
+  // parameter tag in front of the first line of the content. In run 12 a repair's package.json
+  // ended in "</parameter>\n</invoke>" and npm couldn't parse it.
+  private static final Pattern TOOL_CALL_LINE =
+      Pattern.compile(
+          "(?m)^[ \\t]*</?(function_calls|invoke|parameter|tool_call|antml:[\\w]+)\\b[^>\\n]*>[ \\t]*\\R?");
+
+  private static final Pattern TOOL_CALL_PREFIX =
+      Pattern.compile("(?m)^[ \\t]*<parameter\\b[^>\\n]*>");
+
   private static final Pattern FENCE_LINE = Pattern.compile("^\\s*```[\\w.+#-]*\\s*$");
 
   private LlmText() {}
@@ -44,6 +54,8 @@ public final class LlmText {
     if (open >= 0) {
       text = text.substring(0, open);
     }
+    text = TOOL_CALL_LINE.matcher(text).replaceAll("");
+    text = TOOL_CALL_PREFIX.matcher(text).replaceAll("");
     return text.strip();
   }
 

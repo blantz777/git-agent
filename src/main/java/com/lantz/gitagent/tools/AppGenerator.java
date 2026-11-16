@@ -347,7 +347,9 @@ public class AppGenerator {
               + " modules unless the description names a UI library. devDependencies hold only what"
               + " the build and the tests need: no linters or formatters; with @testing-library/react"
               + " 16 also list its peer @testing-library/dom (screen, waitFor and within come from"
-              + " it). The Vite dev server runs on"
+              + " it). Interfaces and type aliases exist only at compile time: never use one as a"
+              + " value (no instanceof, no new); a catch variable is unknown, so narrow it before"
+              + " reading a field. The Vite dev server runs on"
               + " port 5173 and proxies /api to the backend at http://localhost:"
               + port
               + ".";
@@ -772,6 +774,25 @@ public class AppGenerator {
           "((async|static|readonly|public|private|protected|get|set|abstract)\\s+)*"
               + "[\\w$'\"\\[]+[\\]'\"]?\\??\\s*[:(<].*|\\w+\\s*(=.*)?,?");
 
+  // An exported function (a hook, a helper), arrow functions included; its body isn't listed, only
+  // the keys of the object it returns.
+  private static final Pattern EXPORTED_FUNCTION =
+      Pattern.compile(
+          "export\\s+(default\\s+)?(async\\s+)?function\\b.*"
+              + "|export\\s+(const|let)\\s+[\\w$]+\\s*(:[^=]*)?=\\s*(async\\s*)?(\\(|[\\w$]+\\s*=>|function\\b).*");
+
+  // The key a line of a returned object literal starts with: "loading,", "refresh: load,",
+  // "remove(id) {", "...state,".
+  private static final Pattern RETURNED_KEY =
+      Pattern.compile("(\\.\\.\\.)?[\\w$]+(?=\\s*([,:(]|$))");
+
+  private static void addReturnedKey(List<String> keys, String part) {
+    Matcher m = RETURNED_KEY.matcher(part.strip());
+    if (m.lookingAt()) {
+      keys.add(m.group());
+    }
+  }
+
   // A top-level type a file declares without exporting it: a component's props.
   private static final Pattern LOCAL_TYPE = Pattern.compile("(interface|type|enum)\\s+\\w+.*");
 
@@ -789,6 +810,10 @@ public class AppGenerator {
     List<String> out = new ArrayList<>();
     int depth = 0;
     boolean members = false;
+    boolean fn = false;
+    boolean inReturn = false;
+    List<String> returned = new ArrayList<>();
+    List<String> lastReturn = new ArrayList<>();
     for (String raw : content.lines().toList()) {
       String line = raw.strip();
       int start = depth;
@@ -805,7 +830,46 @@ public class AppGenerator {
           out.add(line.replaceAll("[\\s{=(]+$", ""));
         }
         members = top && depth > 0 && MEMBER_BLOCK.matcher(line).matches();
-      } else if (start == 1 && members && MEMBER_START.matcher(line).matches()) {
+        if (top) {
+          fn = !members && EXPORTED_FUNCTION.matcher(line).matches();
+          lastReturn = new ArrayList<>();
+        }
+        if (fn && depth == 0 && line.endsWith(";")) {
+          fn = false;
+        }
+      } else if (fn && start == 1 && line.startsWith("return {")) {
+        returned = new ArrayList<>();
+        String rest = line.substring("return {".length());
+        if (depth == 1) {
+          int close = rest.lastIndexOf('}');
+          for (String part : (close >= 0 ? rest.substring(0, close) : rest).split(",")) {
+            addReturnedKey(returned, part);
+          }
+          lastReturn = returned;
+        } else {
+          addReturnedKey(returned, rest);
+          inReturn = true;
+        }
+      } else if (inReturn && start == 2) {
+        addReturnedKey(returned, line);
+      }
+      if (inReturn && start >= 2 && depth <= 1) {
+        lastReturn = returned;
+        inReturn = false;
+      }
+      if (fn && start > 0 && depth == 0) {
+        if (!lastReturn.isEmpty()) {
+          String keys = String.join(", ", lastReturn);
+          out.add(
+              "  returns { " + (keys.length() > 300 ? keys.substring(0, 300) + "…" : keys) + " }");
+        }
+        fn = false;
+        lastReturn = new ArrayList<>();
+      }
+      if (start == 0) {
+        continue;
+      }
+      if (start == 1 && members && MEMBER_START.matcher(line).matches()) {
         String member = line.replaceAll("\\s*(\\{|=>\\s*\\{?|=)\\s*$", "");
         out.add("  " + (member.length() > 160 ? member.substring(0, 160) + "…" : member));
       }
@@ -916,6 +980,9 @@ public class AppGenerator {
     if (isTestFile(path)) {
       return 9;
     }
+    if (path.startsWith("src/main/java/") || path.startsWith("src/main/kotlin/")) {
+      return jvmRank(path);
+    }
     if (!path.startsWith("src/") || path.startsWith("src/main/")) {
       return 0;
     }
@@ -937,6 +1004,45 @@ public class AppGenerator {
           2;
       case "hooks", "context", "contexts", "store", "state" -> 3;
       case "components", "ui" -> 4;
+      default -> 5;
+    };
+  }
+
+  /**
+   * Ranks a Java or Kotlin source by its package's last folder: entities, DTOs and enums, then
+   * repositories, exceptions, config and utilities, then services (an interface before its {@code
+   * Impl}, which the stable sort keeps from the plan's alphabetical order), then controllers, then
+   * seeders, then the application class. In run 12 the plan listed every package alphabetically, so
+   * the controllers came before the services they call and guessed every method name ({@code
+   * getAllDepartments} for {@code listAll}), and the seeder guessed the entities' constructors.
+   */
+  private static int jvmRank(String path) {
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    String stem = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+    if (stem.endsWith("Application")) {
+      return 8;
+    }
+    String dir = path.substring(0, path.lastIndexOf('/'));
+    String pkg = dir.substring(dir.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+    return switch (pkg) {
+      case "entity", "entities", "model", "models", "domain", "dto", "dtos", "enums", "types" -> 1;
+      case "repository",
+          "repositories",
+          "repo",
+          "exception",
+          "exceptions",
+          "config",
+          "configuration",
+          "util",
+          "utils",
+          "mapper",
+          "mappers",
+          "security" ->
+          2;
+      case "service", "services", "impl" -> 3;
+      case "controller", "controllers", "web", "rest", "api", "resource", "resources", "handler" ->
+          4;
+      case "seed", "seeder", "bootstrap", "init", "data", "loader" -> 6;
       default -> 5;
     };
   }
@@ -1467,6 +1573,12 @@ public class AppGenerator {
     ImportFixer.Fixes peers = BuildRepairs.testingLibraryDom(buildOutput, files);
     changed.putAll(peers.changed());
     notes.addAll(peers.notes());
+    ImportFixer.Fixes packages = BuildRepairs.missingPackages(buildOutput, files);
+    changed.putAll(packages.changed());
+    notes.addAll(packages.notes());
+    ImportFixer.Fixes named = BuildRepairs.missingNamedImports(buildOutput, files);
+    changed.putAll(named.changed());
+    notes.addAll(named.notes());
     return new ImportFixer.Fixes(changed, notes);
   }
 

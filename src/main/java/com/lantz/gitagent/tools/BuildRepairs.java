@@ -16,6 +16,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
@@ -160,6 +161,248 @@ final class BuildRepairs {
     }
     files.putAll(changed);
     return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // tsc: "src/x.tsx(24,8): error TS2307: Cannot find module '@mui/icons-material' or its …"
+  private static final Pattern MISSING_MODULE =
+      Pattern.compile("error TS2307: Cannot find module '((?:@[\\w.-]+/)?[A-Za-z][\\w.-]*)[^']*'");
+
+  // Node's own modules: never a package to add.
+  private static final Set<String> NODE_MODULES =
+      Set.of(
+          "node",
+          "fs",
+          "path",
+          "os",
+          "url",
+          "util",
+          "crypto",
+          "events",
+          "stream",
+          "http",
+          "https",
+          "child_process",
+          "buffer",
+          "process",
+          "assert",
+          "zlib",
+          "net",
+          "tty",
+          "readline");
+
+  /** Versions for packages generated code imports without listing them. */
+  static final Map<String, String> KNOWN_VERSIONS =
+      Map.of(
+          "react-router-dom", "^6.28.0",
+          "axios", "^1.7.9",
+          "@tanstack/react-query", "^5.62.0",
+          "date-fns", "^4.1.0",
+          "react-icons", "^5.4.0",
+          "lucide-react", "^0.468.0",
+          "clsx", "^2.1.1",
+          "uuid", "^11.0.3");
+
+  /**
+   * Adds each package tsc can't find (TS2307 on a bare module name, not a relative path or an
+   * alias) to {@code package.json}'s dependencies: at a known version, else at the version of a
+   * package of the same scope ({@code @mui/icons-material} goes with {@code @mui/material}), else
+   * {@code latest}. A package already listed is left alone (its types are the problem). In run 12
+   * four pages imported {@code @mui/icons-material}, which the plan's {@code package.json} didn't
+   * list, and three repair rounds never touched {@code package.json}.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; {@code package.json} is updated here
+   * @return the changed {@code package.json} and a note, or nothing
+   */
+  static ImportFixer.Fixes missingPackages(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    String pkg = files.get("package.json");
+    if (buildOutput == null || pkg == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    Matcher m = MISSING_MODULE.matcher(buildOutput);
+    List<String> wanted = new ArrayList<>();
+    while (m.find()) {
+      String name = m.group(1);
+      if (!NODE_MODULES.contains(name) && !wanted.contains(name)) {
+        wanted.add(name);
+      }
+    }
+    if (wanted.isEmpty()) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    try {
+      JsonNode root = JSONC.readTree(pkg);
+      if (!(root instanceof ObjectNode obj)) {
+        return new ImportFixer.Fixes(changed, notes);
+      }
+      ObjectNode deps =
+          obj.get("dependencies") instanceof ObjectNode d ? d : obj.putObject("dependencies");
+      JsonNode dev = obj.path("devDependencies");
+      List<String> added = new ArrayList<>();
+      for (String name : wanted) {
+        if (deps.has(name) || dev.has(name)) {
+          continue;
+        }
+        String version = versionFor(name, deps, dev);
+        deps.put(name, version);
+        added.add(name + " " + version);
+      }
+      if (!added.isEmpty()) {
+        changed.put("package.json", obj.toPrettyString() + "\n");
+        notes.add("package.json: added " + String.join(", ", added) + " (imported, not listed)");
+      }
+    } catch (JsonProcessingException e) {
+      log.debug("BuildRepairs: package.json isn't JSON: {}", e.getMessage());
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  private static String versionFor(String name, JsonNode deps, JsonNode dev) {
+    String known = KNOWN_VERSIONS.get(name);
+    if (known != null) {
+      return known;
+    }
+    if (name.startsWith("@")) {
+      String scope = name.substring(0, name.indexOf('/') + 1);
+      for (JsonNode listed : List.of(deps, dev)) {
+        Iterator<String> names = listed.fieldNames();
+        while (names.hasNext()) {
+          String other = names.next();
+          if (other.startsWith(scope)) {
+            return listed.get(other).asText();
+          }
+        }
+      }
+    }
+    return "latest";
+  }
+
+  // tsc: "src/pages/List.tsx(48,27): error TS2304: Cannot find name 'useState'."
+  private static final Pattern MISSING_NAME =
+      Pattern.compile(
+          "([\\w./-]+\\.[jt]sx?)\\(\\d+,\\d+\\): error TS2304: Cannot find name '([\\w$]+)'");
+
+  /** Names generated code uses without importing, and the module each comes from. */
+  static final Map<String, String> NAMED_EXPORTS = namedExports();
+
+  private static Map<String, String> namedExports() {
+    Map<String, String> m = new LinkedHashMap<>();
+    for (String hook :
+        List.of(
+            "useState",
+            "useEffect",
+            "useCallback",
+            "useMemo",
+            "useRef",
+            "useContext",
+            "useReducer",
+            "useLayoutEffect",
+            "useId",
+            "useTransition",
+            "useDeferredValue",
+            "createContext",
+            "Fragment")) {
+      m.put(hook, "react");
+    }
+    for (String name :
+        List.of(
+            "useNavigate",
+            "useParams",
+            "useLocation",
+            "useSearchParams",
+            "Link",
+            "NavLink",
+            "Navigate",
+            "Routes",
+            "Route",
+            "Outlet",
+            "BrowserRouter")) {
+      m.put(name, "react-router-dom");
+    }
+    return Map.copyOf(m);
+  }
+
+  /**
+   * Adds a missing named import (TS2304) of a React hook or a React Router component to the file
+   * that uses it, into its existing import from that module or as a new import line. React Router
+   * names are added only when {@code package.json} lists {@code react-router-dom}. In run 12 a page
+   * used {@code useState} five times without importing it.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note per file
+   */
+  static ImportFixer.Fixes missingNamedImports(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    String pkg = files.getOrDefault("package.json", "");
+    Map<String, List<String>> perFile = new LinkedHashMap<>();
+    Matcher m = MISSING_NAME.matcher(buildOutput);
+    while (m.find()) {
+      String module = NAMED_EXPORTS.get(m.group(2));
+      if (module == null
+          || !files.containsKey(m.group(1))
+          || ("react-router-dom".equals(module) && !pkg.contains("\"react-router-dom\""))) {
+        continue;
+      }
+      List<String> names = perFile.computeIfAbsent(m.group(1), k -> new ArrayList<>());
+      if (!names.contains(m.group(2))) {
+        names.add(m.group(2));
+      }
+    }
+    for (Map.Entry<String, List<String>> e : perFile.entrySet()) {
+      String content = files.get(e.getKey());
+      for (String name : e.getValue()) {
+        content = withNamedImport(content, name, NAMED_EXPORTS.get(name));
+      }
+      if (!content.equals(files.get(e.getKey()))) {
+        changed.put(e.getKey(), content);
+        notes.add(e.getKey() + ": imported " + String.join(", ", e.getValue()));
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /**
+   * Returns {@code content} with {@code name} imported from {@code module}: added to the braces of
+   * its value import from that module ({@code import React, { useEffect } from 'react'}), after a
+   * default-only import ({@code import React from 'react'}), or as a new first line.
+   *
+   * @param content the file
+   * @param name the name to import
+   * @param module the module it comes from
+   * @return the file with the import
+   */
+  static String withNamedImport(String content, String name, String module) {
+    String from = "from\\s+['\"]" + Pattern.quote(module) + "['\"]";
+    Matcher braces =
+        Pattern.compile("(?m)^import\\s+(?!type\\b)([\\w$]+\\s*,\\s*)?\\{([^}]*)\\}\\s*" + from)
+            .matcher(content);
+    if (braces.find()) {
+      String inner = braces.group(2).strip();
+      String list = inner.isEmpty() ? name : inner.replaceAll(",\\s*$", "") + ", " + name;
+      return content.substring(0, braces.start(2))
+          + " "
+          + list
+          + " "
+          + content.substring(braces.end(2));
+    }
+    Matcher def = Pattern.compile("(?m)^import\\s+([\\w$]+)(\\s+" + from + ")").matcher(content);
+    if (def.find()) {
+      return content.substring(0, def.end(1))
+          + ", { "
+          + name
+          + " }"
+          + content.substring(def.end(1));
+    }
+    return "import { " + name + " } from '" + module + "';\n" + content;
   }
 
   /** Failed tests listed per build, at most. */
