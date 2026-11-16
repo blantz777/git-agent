@@ -390,11 +390,16 @@ class CreateAppToolTest {
     void perFileGeneration() throws Exception {
       String plan =
           "1. package.json — manifest\n2. src/App.tsx: component\n3. public/logo.png — logo\n"
-              + "4. src/empty.ts — coder returns nothing";
+              + "4. src/empty.ts — coder returns nothing\n5. src/late.ts — empty, then written";
+      java.util.concurrent.atomic.AtomicInteger lateAsks =
+          new java.util.concurrent.atomic.AtomicInteger();
       CreateAppTool t =
           tool(
               plan,
               p -> {
+                if (p.contains("Now write the complete content of: src/late.ts")) {
+                  return lateAsks.incrementAndGet() == 1 ? "" : "export const late = 1;";
+                }
                 if (p.contains("Now write the complete content of: package.json")) {
                   return "```json\n{ \"name\": \"todo\" }\n```";
                 }
@@ -413,12 +418,16 @@ class CreateAppToolTest {
           .isEqualTo("export const App = () => null;\n");
       assertThat(new File(repo, "public/logo.png")).doesNotExist();
       assertThat(new File(repo, "src/empty.ts")).doesNotExist();
+      assertThat(Files.readString(repo.toPath().resolve("src/late.ts")))
+          .isEqualTo("export const late = 1;\n");
+      assertThat(lateAsks).hasValue(2);
       assertThat(git.run(repo, "log", "--format=%s"))
           .isEqualTo("chore: initial scaffold — A todo app [git-agent]\n");
       assertThat(git.run(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()).isEqualTo("main");
       assertThat(git.run(repo, "status", "--porcelain")).isEmpty();
 
-      assertThat(coderPrompts).hasSize(3); // logo.png never sent to the coder
+      // logo.png never sent to the coder; empty.ts and late.ts asked twice
+      assertThat(coderPrompts).hasSize(6);
       assertThat(coderPrompts.get(0)).doesNotContain("Declarations of the other files");
       assertThat(coderPrompts.get(1))
           .contains("Declarations of the other files")
@@ -433,7 +442,7 @@ class CreateAppToolTest {
           .startsWith("# App scaffolded: todo")
           .contains("## todo (React (Vite + TypeScript))")
           .contains("**Local path:** `" + repo.getAbsolutePath() + "`")
-          .contains("**Files written:** 2")
+          .contains("**Files written:** 3")
           .contains("**Backend port:** 8180")
           .contains("**Build check:** skipped (disabled by git-agent.create-app.build-enabled)")
           .contains("npm install && npm run dev")

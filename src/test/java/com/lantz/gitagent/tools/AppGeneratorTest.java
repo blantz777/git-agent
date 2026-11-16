@@ -648,6 +648,40 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("missingClassLines: a class missing from the user's own package (location: class)")
+    void missingClassesInClass() {
+      String miss = "  symbol:   class %s\n  location: class %s\n";
+      String out =
+          String.format(miss, "FooServiceImpl", "FooServiceTest")
+              + String.format(miss, "FooServiceImpl", "com.example.shop.service.FooServiceTest")
+              + String.format(miss, "TestData", "FooServiceTest")
+              + String.format(miss, "BarService", "FooServiceTest")
+              + String.format(miss, "BazController", "NoFileTest")
+              + String.format(miss, "BazController", "NoPackageTest")
+              + String.format(miss, "BazController", "OtherTest")
+              + String.format(miss, "QuxMapper", "NullTest");
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put(
+          "src/test/java/com/example/shop/service/FooServiceTest.java",
+          "package com.example.shop.service;\nclass FooServiceTest {}");
+      files.put("src/main/java/com/example/shop/service/Services.java", "interface BarService {}");
+      files.put("src/test/java/x/NoPackageTest.java", "class NoPackageTest {}");
+      files.put("src/test/java/other/OtherTest.java", "package other;\nclass OtherTest {}");
+      files.put("src/test/java/x/NullTest.java", null);
+      files.put("notes.txt", "class QuxMapper");
+      String lines = AppGenerator.missingClassLines(out, "com.example.shop", files);
+      assertThat(AppGenerator.parseActions(lines, "shop-api"))
+          .containsExactly(
+              new Action("src/main/java/com/example/shop/service/FooServiceImpl.java", false));
+      assertThat(lines).startsWith("\n900. ").contains("create class FooServiceImpl");
+      assertThat(AppGenerator.packageOf("com.example.shop.service.FooServiceTest", files))
+          .isEqualTo("com.example.shop.service");
+      assertThat(AppGenerator.definesClass(files, "QuxMapper")).isFalse();
+      assertThat(AppGenerator.definesClass(files, "BarService")).isTrue();
+      assertThat(AppGenerator.definesClass(files, "Services")).isTrue();
+    }
+
+    @Test
     @DisplayName("namedFileLines: a fix line per project file (with a folder) the build names")
     void namedFiles() {
       Map<String, String> files = new java.util.LinkedHashMap<>();

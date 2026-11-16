@@ -1576,7 +1576,13 @@ public class AppGenerator {
         break;
       }
       Set<String> failing = errorFiles(result.output(), files);
-      boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
+      String missingClasses = missingClassLines(result.output(), spec.javaPackage(), files);
+      // Run 18: tests used SalaryRecordServiceImpl, which the coder never wrote; five tests-only
+      // rounds rewrote the tests. A missing class of the app's is code to write, not a test fix.
+      boolean testsOnly =
+          !failing.isEmpty()
+              && failing.stream().allMatch(AppGenerator::isTestFile)
+              && missingClasses.isEmpty();
       String diagnosis =
           testsOnly
               ? testRepairLines(failing)
@@ -1589,7 +1595,7 @@ public class AppGenerator {
                           String.join("\n", files.keySet()),
                           command,
                           result.output()))
-                  + missingClassLines(result.output(), spec.javaPackage(), files)
+                  + missingClasses
                   + missingMethodLines(result.output(), files)
                   + childrenPropLines(result.output(), files)
                   + returnTypeLines(result.output(), files)
@@ -1804,6 +1810,47 @@ public class AppGenerator {
   private static final Pattern MISSING_CLASS =
       Pattern.compile("symbol:\\s+class\\s+(\\w+)\\s*\\n\\s*location:\\s+package\\s+([\\w.]+)");
 
+  // javac, for a class used unqualified in the same package: "symbol: class X / location: class
+  // T".
+  private static final Pattern MISSING_CLASS_IN_CLASS =
+      Pattern.compile(
+          "symbol:\\s+class\\s+(\\w+)\\s*\\n\\s*location:\\s+(?:class|interface|enum|record)\\s+"
+              + "([\\w.]+)");
+
+  // Names an app's own classes have; a test's invented helper (TestData, Fixtures) has none.
+  private static final Pattern MAIN_CLASS_NAME =
+      Pattern.compile(
+          "(Impl|Service|Controller|Repository|Entity|Dto|DTO|Request|Response|Exception|Mapper"
+              + "|Config|Configuration|Handler|Advice|Validator)$");
+
+  private static final Pattern PACKAGE_DECL = Pattern.compile("(?m)^package\\s+([\\w.]+)\\s*;");
+
+  /** The package of class {@code name} (simple or qualified), from its file, or {@code null}. */
+  static String packageOf(String name, Map<String, String> files) {
+    String simple = name.substring(name.lastIndexOf('.') + 1);
+    for (Map.Entry<String, String> f : files.entrySet()) {
+      if (f.getKey().endsWith("/" + simple + ".java") && f.getValue() != null) {
+        Matcher p = PACKAGE_DECL.matcher(f.getValue());
+        return p.find() ? p.group(1) : null;
+      }
+    }
+    return null;
+  }
+
+  /** Whether a Java file is named after, or declares, class {@code name}. */
+  static boolean definesClass(Map<String, String> files, String name) {
+    Pattern decl =
+        Pattern.compile("\\b(?:class|interface|enum|record)\\s+" + Pattern.quote(name) + "\\b");
+    for (Map.Entry<String, String> f : files.entrySet()) {
+      if (f.getKey().endsWith(".java")
+          && (f.getKey().endsWith("/" + name + ".java")
+              || (f.getValue() != null && decl.matcher(f.getValue()).find()))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Plan lines creating each class javac reports missing from one of the app's own packages
    * ("symbol: class X / location: package P"). The planner kept missing them: in run 4 three rounds
@@ -1821,6 +1868,24 @@ public class AppGenerator {
       return "";
     }
     Set<String> paths = new LinkedHashSet<>();
+    Matcher in = MISSING_CLASS_IN_CLASS.matcher(buildOutput);
+    while (in.find()) {
+      String name = in.group(1);
+      String pkg = packageOf(in.group(2), files);
+      if (pkg != null
+          && MAIN_CLASS_NAME.matcher(name).find()
+          && (pkg.equals(javaPackage) || pkg.startsWith(javaPackage + "."))
+          && !definesClass(files, name)) {
+        String path = "src/main/java/" + pkg.replace('.', '/') + "/" + name + ".java";
+        paths.add(
+            path
+                + " — create class "
+                + name
+                + " in package "
+                + pkg
+                + ": the build uses it but no file defines it");
+      }
+    }
     Matcher m = MISSING_CLASS.matcher(buildOutput);
     while (m.find()) {
       String pkg = m.group(2);

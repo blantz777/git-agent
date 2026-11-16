@@ -397,6 +397,14 @@ public class CreateAppTool {
             generator.writeFile(
                 spec, plan, files, path, "Now write the complete content of: " + path, null);
         if (content.isBlank()) {
+          // Run 18: one empty answer left SalaryRecordServiceImpl unwritten and five repair
+          // rounds couldn't recover. Ask once more.
+          log.warn("CreateAppTool: empty answer for {}/{}; asking again", repoName, path);
+          content =
+              generator.writeFile(
+                  spec, plan, files, path, "Now write the complete content of: " + path, null);
+        }
+        if (content.isBlank()) {
           skipped.add(path);
         } else {
           files.put(path, content);
