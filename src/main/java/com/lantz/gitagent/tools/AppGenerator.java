@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -541,7 +542,93 @@ public class AppGenerator {
             task,
             path);
     return checkedJson(
-        path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt))));
+        path,
+        tidyExports(
+            path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt)))));
+  }
+
+  // A whole-line "export default Name;" and "export { a, b as c };" (not a re-export "from").
+  private static final Pattern EXPORT_DEFAULT_NAME =
+      Pattern.compile("export\\s+default\\s+[\\w$]+\\s*;?");
+
+  private static final Pattern EXPORT_LIST = Pattern.compile("export\\s*\\{([^}]*)\\}\\s*;?");
+
+  private static final Pattern EXPORTED_DECLARATION =
+      Pattern.compile(
+          "export\\s+(?:declare\\s+)?(?:async\\s+)?(?:abstract\\s+)?"
+              + "(?:function\\*?|const|let|var|class|interface|type|enum)\\s+([\\w$]+).*");
+
+  /**
+   * Drops the redundant export statements a coder piles at the end of a TypeScript or JavaScript
+   * file: a second default export ({@code export default X;} or {@code export { X as default }}
+   * when the file already has one), and {@code export { X }} for a name already exported. In run 13
+   * most pages ended in {@code export default P; export { P }; export { P as default }; export { P
+   * as P };}, and tsc reported each (TS2528, TS2300, TS2323, TS2484): 31 of 60 error lines.
+   *
+   * @param path the file's path
+   * @param content its content
+   * @return the content without the redundant exports
+   */
+  static String tidyExports(String path, String content) {
+    if (!SCRIPT_EXTENSIONS.contains(extension(path)) || content.isBlank()) {
+      return content;
+    }
+    List<String> lines = content.lines().toList();
+    Set<String> exported = new HashSet<>();
+    boolean hasDefault = false;
+    for (String line : lines) {
+      String t = line.strip();
+      Matcher d = EXPORTED_DECLARATION.matcher(t);
+      if (d.matches()) {
+        exported.add(d.group(1));
+      }
+      hasDefault |= t.startsWith("export default ") && !EXPORT_DEFAULT_NAME.matcher(t).matches();
+    }
+    List<String> out = new ArrayList<>();
+    boolean changed = false;
+    for (String line : lines) {
+      String t = line.strip();
+      if (EXPORT_DEFAULT_NAME.matcher(t).matches()) {
+        if (hasDefault) {
+          changed = true;
+          continue;
+        }
+        hasDefault = true;
+      } else {
+        Matcher list = EXPORT_LIST.matcher(t);
+        if (list.matches()) {
+          List<String> kept = new ArrayList<>();
+          for (String entry : list.group(1).split(",")) {
+            String e = entry.strip();
+            if (e.isEmpty()) {
+              continue;
+            }
+            String[] parts = e.split("\\s+as\\s+");
+            String name = parts[parts.length - 1].strip();
+            boolean keep = "default".equals(name) ? !hasDefault : exported.add(name);
+            hasDefault |= "default".equals(name);
+            if (keep) {
+              kept.add(e);
+            }
+          }
+          String rebuilt = "export { " + String.join(", ", kept) + " };";
+          if (kept.isEmpty() || !rebuilt.equals(t)) {
+            changed = true;
+            if (kept.isEmpty()) {
+              continue;
+            }
+            out.add(rebuilt);
+            continue;
+          }
+        }
+      }
+      out.add(line);
+    }
+    if (!changed) {
+      return content;
+    }
+    String tidied = String.join("\n", out).strip();
+    return tidied.isEmpty() ? "" : tidied + "\n";
   }
 
   private static final ObjectMapper STRICT_JSON = new ObjectMapper();
@@ -1455,8 +1542,15 @@ public class AppGenerator {
     int round = 0;
     while (result.status() == BuildVerifier.Status.FAILED && round < cfg.getRepairRounds()) {
       round++;
-      ImportFixer.Fixes fixes = modelFreeFixes(spec, result.output(), files, repoDir);
-      if (!fixes.changed().isEmpty()) {
+      // Fixes without a model repeat while they find something: in run 13 a missing npm package
+      // hid a tsconfig reference to a missing file, and each took a round.
+      for (int pass = 0;
+          pass < MAX_MODEL_FREE_PASSES && result.status() == BuildVerifier.Status.FAILED;
+          pass++) {
+        ImportFixer.Fixes fixes = modelFreeFixes(spec, result.output(), files, repoDir);
+        if (fixes.changed().isEmpty()) {
+          break;
+        }
         writeFiles(fixes.changed(), repoDir);
         fixes.changed().keySet().forEach(p -> touchedAdd(touched, p));
         result = appBuild(spec, repoDir, command, files);
@@ -1469,9 +1563,9 @@ public class AppGenerator {
                 + "): "
                 + score.describe()
                 + firstErrors(score));
-        if (result.status() != BuildVerifier.Status.FAILED) {
-          break;
-        }
+      }
+      if (result.status() != BuildVerifier.Status.FAILED) {
+        break;
       }
       Set<String> failing = errorFiles(result.output(), files);
       boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
@@ -1579,6 +1673,12 @@ public class AppGenerator {
     ImportFixer.Fixes named = BuildRepairs.missingNamedImports(buildOutput, files);
     changed.putAll(named.changed());
     notes.addAll(named.notes());
+    ImportFixer.Fixes npm = BuildRepairs.unknownPackages(buildOutput, files);
+    changed.putAll(npm.changed());
+    notes.addAll(npm.notes());
+    ImportFixer.Fixes port = BuildRepairs.randomPortTests(files);
+    changed.putAll(port.changed());
+    notes.addAll(port.notes());
     return new ImportFixer.Fixes(changed, notes);
   }
 
@@ -1659,6 +1759,9 @@ public class AppGenerator {
 
   /** Files a repair round may rewrite; more are dropped, keeping new files and named ones first. */
   static final int MAX_REPAIR_FILES = 10;
+
+  /** Builds after fixes without a model, per round, at most. */
+  static final int MAX_MODEL_FREE_PASSES = 4;
 
   private static final Pattern MISSING_CLASS =
       Pattern.compile("symbol:\\s+class\\s+(\\w+)\\s*\\n\\s*location:\\s+package\\s+([\\w.]+)");

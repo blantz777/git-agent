@@ -343,6 +343,28 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("tidyExports: one default export, each name exported once")
+    void tidyExports() {
+      String page =
+          "export function P() {\n  return null;\n}\n\n"
+              + "export default P;\nexport { P };\nexport { P as default };\n"
+              + "export { P as P };\nexport { P, Q, R as S };\nexport default P;\n";
+      assertThat(AppGenerator.tidyExports("src/P.tsx", page))
+          .isEqualTo(
+              "export function P() {\n  return null;\n}\n\n"
+                  + "export default P;\nexport { Q, R as S };\n");
+      String declared = "export default function App() {}\nexport default App;\nexport { App };\n";
+      assertThat(AppGenerator.tidyExports("src/App.tsx", declared))
+          .isEqualTo("export default function App() {}\nexport { App };\n");
+      String fine = "const a = 1;\nexport { a };\nexport default a;\nexport { b } from './b';\n";
+      assertThat(AppGenerator.tidyExports("src/a.ts", fine)).isSameAs(fine);
+      assertThat(AppGenerator.tidyExports("src/a.ts", "export { , };\n")).isEmpty();
+      assertThat(AppGenerator.tidyExports("A.java", "export default P;\nexport default P;\n"))
+          .isEqualTo("export default P;\nexport default P;\n");
+      assertThat(AppGenerator.tidyExports("src/a.ts", " ")).isEqualTo(" ");
+    }
+
+    @Test
     @DisplayName("TS: the keys a hook returns")
     void hookReturns() {
       String hook =

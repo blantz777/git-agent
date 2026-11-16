@@ -385,7 +385,7 @@ public class GitAgentProperties {
     private String mobileBuildCommand =
         "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p .";
     private Duration buildTimeout = Duration.ofMinutes(20);
-    private int repairRounds = 3;
+    private int repairRounds = 5;
     private String extraPath = "/usr/local/bin:/opt/homebrew/bin";
 
     /**

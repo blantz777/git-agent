@@ -405,6 +405,136 @@ final class BuildRepairs {
     return "import { " + name + " } from '" + module + "';\n" + content;
   }
 
+  // npm: "npm error 404 Not Found - GET https://registry.npmjs.org/vitest-ui - Not found"
+  private static final Pattern NPM_404 =
+      Pattern.compile("404 Not Found - GET https?://\\S+?/((?:@[^/\\s]+(?:/|%2[fF]))?[^/\\s]+) - ");
+
+  // npm: "npm error notarget No matching version found for vite@^9.9.9."
+  private static final Pattern NPM_NOTARGET =
+      Pattern.compile(
+          "No matching version found for ((?:@[^@\\s/]+/)?[^@\\s]+)@(\\S+?)\\.?$",
+          Pattern.MULTILINE);
+
+  /** Packages a coder names that don't exist, and the real package. */
+  static final Map<String, String> PACKAGE_RENAMES =
+      Map.of(
+          "vitest-ui", "@vitest/ui",
+          "testing-library-react", "@testing-library/react",
+          "testing-library-jest-dom", "@testing-library/jest-dom",
+          "react-router", "react-router-dom");
+
+  /**
+   * Fixes {@code package.json} entries npm can't install: a package that doesn't exist (404) is
+   * renamed to the real one when it's a known misspelling, else removed; a version that doesn't
+   * exist (notarget) becomes {@code latest}. In run 13 the plan's {@code package.json} listed
+   * {@code vitest-ui} (it's {@code @vitest/ui}) and a whole repair round went to that.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; {@code package.json} is updated here
+   * @return the changed {@code package.json} and a note, or nothing
+   */
+  static ImportFixer.Fixes unknownPackages(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    String pkg = files.get("package.json");
+    if (buildOutput == null || pkg == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    Map<String, String> missing = new LinkedHashMap<>();
+    Matcher m = NPM_404.matcher(buildOutput);
+    while (m.find()) {
+      missing.put(m.group(1).replace("%2f", "/").replace("%2F", "/"), null);
+    }
+    Matcher v = NPM_NOTARGET.matcher(buildOutput);
+    while (v.find()) {
+      missing.put(v.group(1), v.group(2));
+    }
+    if (missing.isEmpty()) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    try {
+      JsonNode root = JSONC.readTree(pkg);
+      if (!(root instanceof ObjectNode obj)) {
+        return new ImportFixer.Fixes(changed, notes);
+      }
+      List<String> done = new ArrayList<>();
+      for (String section : List.of("dependencies", "devDependencies")) {
+        if (!(obj.get(section) instanceof ObjectNode deps)) {
+          continue;
+        }
+        for (Map.Entry<String, String> e : missing.entrySet()) {
+          String name = e.getKey();
+          if (!deps.has(name)) {
+            continue;
+          }
+          if (e.getValue() != null) {
+            if ("latest".equals(deps.get(name).asText())) {
+              continue;
+            }
+            deps.put(name, "latest");
+            done.add(name + " " + e.getValue() + " → latest (no such version)");
+            continue;
+          }
+          String version = deps.get(name).asText();
+          deps.remove(name);
+          String real = PACKAGE_RENAMES.get(name);
+          if (real == null) {
+            done.add("removed " + name + " (no such package)");
+          } else {
+            if (!deps.has(real)) {
+              deps.put(real, version.matches("[~^]?\\d.*") ? "latest" : version);
+            }
+            done.add(name + " → " + real + " (no such package)");
+          }
+        }
+      }
+      if (!done.isEmpty()) {
+        changed.put("package.json", obj.toPrettyString() + "\n");
+        notes.add("package.json: " + String.join(", ", done));
+      }
+    } catch (JsonProcessingException e) {
+      log.debug("BuildRepairs: package.json isn't JSON: {}", e.getMessage());
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // "@SpringBootTest" with no arguments (or empty ones) on its own line.
+  private static final Pattern BARE_SPRING_BOOT_TEST =
+      Pattern.compile("(?m)^(\\s*)@SpringBootTest(\\(\\s*\\))?\\s*$");
+
+  /**
+   * Starts the server on a random port for a Spring test that reads the port
+   * ({@code @LocalServerPort} or {@code ${local.server.port}}) under a bare
+   * {@code @SpringBootTest}, whose mock environment has no port: every test in it fails with "Could
+   * not resolve placeholder 'local.server.port'". Run 13's API compiled and failed only there.
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test
+   */
+  static ImportFixer.Fixes randomPortTests(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java")
+          || content == null
+          || !(content.contains("@LocalServerPort") || content.contains("local.server.port"))) {
+        continue;
+      }
+      Matcher m = BARE_SPRING_BOOT_TEST.matcher(content);
+      if (m.find()) {
+        changed.put(
+            e.getKey(),
+            m.replaceFirst(
+                "$1@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)"));
+        notes.add(e.getKey() + ": @SpringBootTest on a random port (the test reads the port)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   /** Failed tests listed per build, at most. */
   static final int MAX_FAILURES = 30;
 

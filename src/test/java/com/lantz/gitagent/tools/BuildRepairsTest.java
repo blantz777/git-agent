@@ -256,4 +256,74 @@ class BuildRepairsTest {
                 "react"))
         .isEqualTo("import type { FC } from 'react';\nimport R, { a, useId } from 'react';\n");
   }
+
+  @Test
+  void unknownPackages_renamedRemovedOrLatest() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "package.json",
+        "{\"dependencies\": {\"react\": \"^18\", \"nope-pkg\": \"^1\", \"vite\": \"^9.9.9\"},"
+            + " \"devDependencies\": {\"vitest-ui\": \"^1.6.0\", \"react-router\": \"next\","
+            + " \"react-router-dom\": \"^6\"}}");
+    String out =
+        "npm error 404 Not Found - GET https://registry.npmjs.org/vitest-ui - Not found\n"
+            + "npm error 404 Not Found - GET https://registry.npmjs.org/nope-pkg - Not found\n"
+            + "npm error 404 Not Found - GET https://registry.npmjs.org/react-router - Not found\n"
+            + "npm error 404 Not Found - GET https://registry.npmjs.org/@x%2fgone - Not found\n"
+            + "npm error notarget No matching version found for vite@^9.9.9.\n";
+    ImportFixer.Fixes fixes = BuildRepairs.unknownPackages(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("package.json");
+    assertThat(files.get("package.json"))
+        .contains("\"@vitest/ui\" : \"latest\"")
+        .contains("\"vite\" : \"latest\"")
+        .contains("\"react-router-dom\" : \"^6\"")
+        .doesNotContain("nope-pkg")
+        .doesNotContain("vitest-ui")
+        .doesNotContain("\"react-router\"");
+    assertThat(fixes.notes()).singleElement().asString().contains("removed nope-pkg");
+    assertThat(BuildRepairs.unknownPackages(out, files).changed()).isEmpty();
+  }
+
+  @Test
+  void unknownPackages_cases() {
+    String out =
+        "npm error 404 Not Found - GET https://registry.npmjs.org/testing-library-react - x";
+    Map<String, String> custom =
+        new LinkedHashMap<>(
+            Map.of("package.json", "{\"devDependencies\": {\"testing-library-react\": \"next\"}}"));
+    BuildRepairs.unknownPackages(out, custom);
+    assertThat(custom.get("package.json")).contains("\"@testing-library/react\" : \"next\"");
+    assertThat(BuildRepairs.unknownPackages(out, new LinkedHashMap<>()).changed()).isEmpty();
+    Map<String, String> ok = new LinkedHashMap<>(Map.of("package.json", "{}"));
+    assertThat(BuildRepairs.unknownPackages(null, ok).changed()).isEmpty();
+    assertThat(BuildRepairs.unknownPackages("fine", ok).changed()).isEmpty();
+    assertThat(BuildRepairs.unknownPackages(out, ok).changed()).isEmpty();
+    Map<String, String> bad = new LinkedHashMap<>(Map.of("package.json", "{ nope"));
+    assertThat(BuildRepairs.unknownPackages(out, bad).changed()).isEmpty();
+    Map<String, String> array = new LinkedHashMap<>(Map.of("package.json", "[]"));
+    assertThat(BuildRepairs.unknownPackages(out, array).changed()).isEmpty();
+  }
+
+  @Test
+  void randomPortTests() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/test/java/A.java", "@SpringBootTest\nclass A {\n  @LocalServerPort int port;\n}\n");
+    files.put(
+        "src/test/java/B.java",
+        "  @SpringBootTest()\nclass B {\n  @Value(\"${local.server.port}\") int port;\n}\n");
+    files.put("src/test/java/C.java", "@SpringBootTest(webEnvironment = X)\n@LocalServerPort\n");
+    files.put("src/test/java/D.java", "@SpringBootTest\nclass D {}\n");
+    files.put("x.ts", "@LocalServerPort\n@SpringBootTest\n");
+    files.put("src/test/java/E.java", null);
+    ImportFixer.Fixes fixes = BuildRepairs.randomPortTests(files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/A.java", "src/test/java/B.java");
+    assertThat(files.get("src/test/java/A.java"))
+        .startsWith(
+            "@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)\n");
+    assertThat(files.get("src/test/java/B.java"))
+        .startsWith(
+            "  @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)\n");
+    assertThat(BuildRepairs.randomPortTests(files).changed()).isEmpty();
+  }
 }
