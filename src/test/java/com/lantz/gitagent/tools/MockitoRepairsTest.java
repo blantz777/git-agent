@@ -257,4 +257,86 @@ class MockitoRepairsTest {
         .doesNotContain("961.");
     assertThat(MockitoRepairs.unstubbedLookupLines(null, files)).isEmpty();
   }
+
+  @Test
+  void injectMocksInitializers() {
+    String test =
+        "class FooTest {\n  @Mock private Repo repo;\n\n  @InjectMocks\n"
+            + "  private FooService service = new FooServiceImpl(repo, other);\n}\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/FooTest.java", test);
+    files.put("src/test/java/p/BarTest.java", "@InjectMocks private Bar bar;");
+    files.put("src/test/java/p/Null.java", null);
+    files.put("src/main/java/p/Foo.java", "@InjectMocks private A a = new B();");
+    ImportFixer.Fixes fixes = MockitoRepairs.injectMocksInitializers(files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/p/FooTest.java");
+    assertThat(files.get("src/test/java/p/FooTest.java"))
+        .contains("  @InjectMocks\n  private FooServiceImpl service;\n")
+        .doesNotContain("new FooServiceImpl");
+    assertThat(fixes.notes()).hasSize(1);
+  }
+
+  @Test
+  void unwantedVerifies() {
+    String test =
+        String.join(
+            "\n",
+            "package p;", // 1
+            "", // 2
+            "import static org.mockito.Mockito.*;", // 3
+            "", // 4
+            "class FooTest {", // 5
+            "  @Test", // 6
+            "  void testDelete() {", // 7
+            "    doNothing().when(repo).deleteById(1L);", // 8
+            "    service.delete(1L);", // 9
+            "    verify(repo, times(1)).deleteById(1L);", // 10
+            "    verify(repo).saveAll(list);", // 11
+            "  }", // 12
+            "}");
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/FooTest.java", test);
+    String output =
+        "FAILED a — verify at p.FooTest.testDelete(FooTest.java:10) wants repo.deleteById(…)"
+            + " but the code called repo.findById(1 arg), repo.delete(1 arg)\n"
+            + "FAILED b — verify at p.FooTest.testDelete(FooTest.java:11) wants repo.saveAll(…)"
+            + " but the code called repo.save(1 arg), repo.saveAllAndFlush(1 arg)\n"
+            + "FAILED c — verify at p.FooTest.x(FooTest.java:11) wants repo.saveAll(…)"
+            + " but the code called other.save(1 arg)\n"
+            + "FAILED d — verify at p.GoneTest.x(GoneTest.java:11) wants repo.saveAll(…)"
+            + " but the code called repo.save(1 arg)\n"
+            + "FAILED e — verify at p.FooTest.x(FooTest.java:2) wants repo.deleteById(…)"
+            + " but the code called repo.delete(1 arg)\n"
+            + "FAILED f — verify at p.FooTest.x(FooTest.java:99) wants repo.deleteById(…)"
+            + " but the code called repo.delete(1 arg)\n";
+    ImportFixer.Fixes fixes = MockitoRepairs.unwantedVerifies(output, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/p/FooTest.java");
+    assertThat(files.get("src/test/java/p/FooTest.java"))
+        .contains("    verify(repo, times(1)).delete(any());")
+        .contains("import static org.mockito.ArgumentMatchers.any;")
+        .contains("verify(repo).saveAll(list);")
+        .doesNotContain("doNothing()");
+    assertThat(fixes.notes()).hasSize(1);
+    assertThat(MockitoRepairs.unwantedVerifies(null, files).changed()).isEmpty();
+    files.put(
+        "src/test/java/p/ZTest.java",
+        "class ZTest {\n  void t() {\n    verify(repo).flushAll(;\n  }\n}");
+    assertThat(
+            MockitoRepairs.unwantedVerifies(
+                    "— verify at p.ZTest.t(ZTest.java:3) wants repo.flushAll(…) but the code called"
+                        + " repo.flush(0 args)",
+                    files)
+                .changed())
+        .isEmpty();
+    files.put(
+        "src/test/java/p/YTest.java",
+        "class YTest {\n  void t() {\n    verify(repo).flushAll();\n  }\n}");
+    MockitoRepairs.unwantedVerifies(
+        "— verify at p.YTest.t(YTest.java:3) wants repo.flushAll(…) but the code called"
+            + " repo.flush(0 args)",
+        files);
+    assertThat(files.get("src/test/java/p/YTest.java"))
+        .contains("verify(repo).flush();")
+        .doesNotContain("import static");
+  }
 }

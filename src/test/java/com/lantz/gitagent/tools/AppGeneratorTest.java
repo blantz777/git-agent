@@ -91,6 +91,20 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("closers after a script's last top-level brace are dropped")
+    void trailingClosers() {
+      String body =
+          "export default function A() {\n  return (\n    <div>\n      x\n    </div>\n  );\n}";
+      String junk = "\n</div>\n  );\n}\n</div>\n  );\n}\n";
+      assertThat(AppGenerator.singleFile("src/A.tsx", body + junk)).isEqualTo(body);
+      assertThat(AppGenerator.singleFile("src/A.tsx", body)).isEqualTo(body);
+      String routes = "export const r = [\n  {\n    a: 1,\n  },\n];";
+      assertThat(AppGenerator.singleFile("src/r.ts", routes)).isEqualTo(routes);
+      assertThat(AppGenerator.singleFile("A.java", "class A {\n}\n}\n"))
+          .isEqualTo("class A {\n}\n}");
+    }
+
+    @Test
     @DisplayName("a preface with no code after it is no file")
     void prefaceOnly() {
       String preface = "The call has 2 arguments. Here's the corrected file:";

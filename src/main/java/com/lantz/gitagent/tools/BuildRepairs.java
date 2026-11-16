@@ -1020,7 +1020,10 @@ final class BuildRepairs {
             .orElse("");
     // Run 15: "Failed to load ApplicationContext" hid its cause (a derived query on a field the
     // entity doesn't have) deep in the stack trace; the last "Caused by:" is the root.
-    String cause = rootCause(failure.getTextContent()) + unnecessaryStubs(failure.getTextContent());
+    String cause =
+        rootCause(failure.getTextContent())
+            + unnecessaryStubs(failure.getTextContent())
+            + unwantedCalls(failure.getTextContent());
     String simple = cls.substring(cls.lastIndexOf('.') + 1);
     return "FAILED "
         + where
@@ -1055,6 +1058,53 @@ final class BuildRepairs {
       sb.append(" — unnecessary stubbing at ").append(m.group(1));
     }
     return sb.toString();
+  }
+
+  // Mockito: "Wanted but not invoked:\nrepo.deleteById(1L);\n-> at
+  // com.x.FooTest.m(FooTest.java:9)".
+  private static final Pattern WANTED =
+      Pattern.compile(
+          "Wanted but not invoked:\\s*\\n(\\w+)\\.(\\w+)\\(.*?\\n-> at ([\\w.$]+\\([\\w$]+\\.java:\\d+\\))",
+          Pattern.DOTALL);
+
+  // One interaction: "repo.delete(\n    com.x.Department@68e24e7\n);" or "repo.findById(1L);".
+  private static final Pattern INTERACTION =
+      Pattern.compile("(?m)^(\\w+)\\.(\\w+)\\((.*?)\\);\\s*\\n-> at ", Pattern.DOTALL);
+
+  /**
+   * For Mockito's "Wanted but not invoked", the calls the code made on that mock instead, as {@code
+   * " — verify at frame wants mock.m(…) but the code called mock.a(1 arg), mock.b(0 args)"}, or
+   * {@code ""} (run 20: a test verified {@code deleteById} where the service called {@code
+   * delete}).
+   */
+  static String unwantedCalls(String trace) {
+    Matcher w = WANTED.matcher(trace);
+    int at = trace.indexOf("However, there were");
+    if (!w.find() || at < 0) {
+      return "";
+    }
+    String mock = w.group(1);
+    List<String> called = new ArrayList<>();
+    Matcher m = INTERACTION.matcher(trace);
+    m.region(at, trace.length());
+    while (m.find()) {
+      if (m.group(1).equals(mock)) {
+        String args = m.group(3).strip();
+        int n = args.isEmpty() ? 0 : args.split(",\\s*\\n").length;
+        called.add(mock + "." + m.group(2) + "(" + n + (n == 1 ? " arg)" : " args)"));
+      }
+    }
+    if (called.isEmpty()) {
+      return "";
+    }
+    return " — verify at "
+        + w.group(3)
+        + " wants "
+        + mock
+        + "."
+        + w.group(2)
+        + "(…) but the code called "
+        + String.join(", ", called);
   }
 
   // javac: "Foo.java:21: error: incompatible types: HttpStatusCode cannot be converted to

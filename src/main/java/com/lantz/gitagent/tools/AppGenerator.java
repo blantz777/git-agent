@@ -740,11 +740,39 @@ public class AppGenerator {
         kept.remove(0);
       }
     }
+    if (script) {
+      kept = withoutTrailingClosers(kept);
+    }
     String text = String.join("\n", kept).strip();
     // Run 19: a repair answer was only "… Here's the corrected file:" and no code, and it replaced
     // EmployeeForm.tsx. A Java or script file never ends in ":", so that is the preface alone.
     boolean source = java || script;
     return source && text.endsWith(":") && !text.contains("\n") ? "" : text;
+  }
+
+  // A line that only closes things: "</div>", ");", "}", ")}", "})", "];".
+  private static final Pattern CLOSER_LINE =
+      Pattern.compile("\\s*(</[\\w.]*>|\\)\\s*;?|\\}\\s*;?|\\)\\}|\\}\\)\\s*;?|\\]\\s*;?)\\s*");
+
+  /**
+   * A script's lines cut after the first top-level {@code }} (at column 0) of its closing run of
+   * closer lines: what follows closes nothing. Run 20: answers ended {@code "}"} and then {@code
+   * "</div>", " );", "}"} again, once or for thousands of lines until the token cap (TS1128,
+   * TS1109; three rounds undone).
+   */
+  static List<String> withoutTrailingClosers(List<String> lines) {
+    int tail = lines.size();
+    while (tail > 0
+        && (lines.get(tail - 1).isBlank() || CLOSER_LINE.matcher(lines.get(tail - 1)).matches())) {
+      tail--;
+    }
+    for (int i = tail; i < lines.size(); i++) {
+      String line = lines.get(i);
+      if ("}".equals(line) || "};".equals(line)) {
+        return lines.subList(0, i + 1);
+      }
+    }
+    return lines;
   }
 
   private static final Set<String> SCRIPT_EXTENSIONS = Set.of("ts", "tsx", "js", "jsx", "mjs");
@@ -1724,6 +1752,12 @@ public class AppGenerator {
     ImportFixer.Fixes stubs = MockitoRepairs.unnecessaryStubs(buildOutput, files);
     changed.putAll(stubs.changed());
     notes.addAll(stubs.notes());
+    ImportFixer.Fixes inject = MockitoRepairs.injectMocksInitializers(files);
+    changed.putAll(inject.changed());
+    notes.addAll(inject.notes());
+    ImportFixer.Fixes verifies = MockitoRepairs.unwantedVerifies(buildOutput, files);
+    changed.putAll(verifies.changed());
+    notes.addAll(verifies.notes());
     ImportFixer.Fixes args = MockitoRepairs.argumentMatchers(files);
     changed.putAll(args.changed());
     notes.addAll(args.notes());

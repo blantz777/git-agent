@@ -2,6 +2,7 @@ package com.lantz.gitagent.tools;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -244,6 +245,162 @@ final class MockitoRepairs {
               + ")");
     }
     return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // "@InjectMocks private FooService service = new FooServiceImpl(repo, other);": the initializer
+  // runs before Mockito creates the mocks, so it gets nulls, and Mockito leaves a set field alone.
+  private static final Pattern INJECT_MOCKS_INIT =
+      Pattern.compile(
+          "(@InjectMocks\\s+(?:(?:private|protected|public)\\s+)?)[\\w.<>]+(\\s+\\w+)\\s*=\\s*new\\s+"
+              + "([\\w.]+)\\s*\\([^;]*\\)\\s*;");
+
+  /**
+   * Drops the initializer of an {@code @InjectMocks} field and declares it as the class it
+   * constructed, so Mockito builds it with the mocks (run 20: all ten of {@code
+   * EmployeeServiceTest}'s tests failed on a null repository).
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test
+   */
+  static ImportFixer.Fixes injectMocksInitializers(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> f : new ArrayList<>(files.entrySet())) {
+      if (!f.getKey().startsWith("src/test/") || f.getValue() == null) {
+        continue;
+      }
+      Matcher m = INJECT_MOCKS_INIT.matcher(f.getValue());
+      if (!m.find()) {
+        continue;
+      }
+      String fixed = m.replaceAll("$1$3$2;");
+      files.put(f.getKey(), fixed);
+      changed.put(f.getKey(), fixed);
+      notes.add(f.getKey() + ": @InjectMocks field built by Mockito, not by an initializer");
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // " — verify at com.x.FooTest.m(FooTest.java:9) wants repo.deleteById(…) but the code called
+  // repo.findById(1 arg), repo.delete(1 arg)", added by BuildRepairs.unwantedCalls.
+  private static final Pattern UNWANTED =
+      Pattern.compile(
+          "verify at [\\w.$]+\\.[\\w$]+\\(([\\w$]+\\.java):(\\d+)\\) wants (\\w+)\\.(\\w+)\\(…\\)"
+              + " but the code called ((?:\\w+\\.\\w+\\(\\d+ args?\\)(?:, )?)+)");
+
+  private static final Pattern CALLED = Pattern.compile("(\\w+)\\.(\\w+)\\((\\d+) args?\\)");
+
+  /** Lines after Mockito's frame to look for the verified call in. */
+  static final int VERIFY_LINES = 3;
+
+  /**
+   * Where a test verifies a call the code never made but it made a near namesake ({@code
+   * deleteById} for {@code delete}, {@code save} for {@code saveAll}), verifies the namesake with
+   * {@code any()} arguments and drops the test's {@code doNothing()} stub of the unwanted one (run
+   * 20).
+   *
+   * @param buildOutput the failed build's output, with its "Failed tests" section
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per change
+   */
+  static ImportFixer.Fixes unwantedVerifies(String buildOutput, Map<String, String> files) {
+    // Per test, by frame line, last first: an edit then never moves a line still to be fixed.
+    Map<String, TreeMap<Integer, String[]>> byFile = new TreeMap<>();
+    Matcher m = UNWANTED.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String mock = m.group(3);
+      String wanted = m.group(4);
+      Map<String, Integer> near = new LinkedHashMap<>();
+      Matcher c = CALLED.matcher(m.group(5));
+      while (c.find()) {
+        String name = c.group(2);
+        if (c.group(1).equals(mock)
+            && !name.equals(wanted)
+            && (name.startsWith(wanted) || wanted.startsWith(name))) {
+          near.put(name, Integer.parseInt(c.group(3)));
+        }
+      }
+      String path = testPath(m.group(1), files);
+      if (near.size() == 1 && path != null) {
+        Map.Entry<String, Integer> to = near.entrySet().iterator().next();
+        byFile
+            .computeIfAbsent(path, k -> new TreeMap<>())
+            .put(
+                Integer.parseInt(m.group(2)),
+                new String[] {mock, wanted, to.getKey(), String.valueOf(to.getValue())});
+      }
+    }
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, TreeMap<Integer, String[]>> f : byFile.entrySet()) {
+      List<String> lines = new ArrayList<>(Arrays.asList(files.get(f.getKey()).split("\n", -1)));
+      boolean matchers = false;
+      int fixedCalls = 0;
+      for (Map.Entry<Integer, String[]> e : f.getValue().descendingMap().entrySet()) {
+        String[] v = e.getValue();
+        int args = Integer.parseInt(v[3]);
+        if (verifyNamesake(lines, e.getKey() - 1, v[0], v[1], v[2], args)) {
+          fixedCalls++;
+          matchers |= args > 0;
+        }
+      }
+      if (fixedCalls == 0) {
+        continue;
+      }
+      String fixed = String.join("\n", lines);
+      if (matchers) {
+        fixed = withStaticImport(fixed, "org.mockito.ArgumentMatchers", "any");
+      }
+      files.put(f.getKey(), fixed);
+      changed.put(f.getKey(), fixed);
+      notes.add(f.getKey() + ": verifies the calls the code makes (" + fixedCalls + ")");
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Rewrites ".wanted(…)" at or just after frame to ".name(any(), …)" and drops the method's
+  // doNothing() stub of wanted; false if the call isn't there.
+  private static boolean verifyNamesake(
+      List<String> lines, int frame, String mock, String wanted, String name, int args) {
+    String call = "." + wanted + "(";
+    int at = -1;
+    for (int i = frame; i >= 0 && i < Math.min(lines.size(), frame + VERIFY_LINES); i++) {
+      if (lines.get(i).contains(call)) {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0) {
+      return false;
+    }
+    String line = lines.get(at);
+    int start = line.indexOf(call);
+    int close = matchingParen(line, start + call.length() - 1);
+    if (close < 0) {
+      return false;
+    }
+    String matchers = String.join(", ", Collections.nCopies(args, "any()"));
+    lines.set(at, line.substring(0, start) + "." + name + "(" + matchers + line.substring(close));
+    String stub = "doNothing().when(" + mock + ")" + call;
+    for (int i = at - 1; i >= 0 && !lines.get(i).strip().startsWith("@"); i--) {
+      if (lines.get(i).strip().startsWith(stub)) {
+        int end = statementEnd(lines, i);
+        if (end >= 0) {
+          lines.subList(i, end + 1).clear();
+        }
+        break;
+      }
+    }
+    return true;
+  }
+
+  // The test file named, under src/test/java, or null.
+  private static String testPath(String fileName, Map<String, String> files) {
+    return files.keySet().stream()
+        .filter(p -> p.startsWith("src/test/") && p.endsWith("/" + fileName))
+        .filter(p -> files.get(p) != null)
+        .findFirst()
+        .orElse(null);
   }
 
   // Whether the method named is a test (annotated @Test, @ParameterizedTest, @RepeatedTest …).

@@ -568,6 +568,39 @@ class BuildRepairsTest {
   }
 
   @Test
+  void unwantedCalls() {
+    String trace =
+        "org.mockito.exceptions.verification.WantedButNotInvoked: \n"
+            + "Wanted but not invoked:\n"
+            + "repo.deleteById(1L);\n"
+            + "-> at p.FooTest.testDelete(FooTest.java:141)\n\n"
+            + "However, there were exactly 3 interactions with this mock:\n"
+            + "repo.findById(1L);\n"
+            + "-> at p.Foo.delete(Foo.java:60)\n\n"
+            + "repo.delete(\n    p.Department@68e24e7\n);\n"
+            + "-> at p.Foo.delete(Foo.java:62)\n\n"
+            + "repo.saveAll(\n    a,\n    b\n);\n"
+            + "-> at p.Foo.delete(Foo.java:63)\n\n"
+            + "repo.flush();\n"
+            + "-> at p.Foo.delete(Foo.java:64)\n";
+    assertThat(BuildRepairs.unwantedCalls(trace))
+        .isEqualTo(
+            " — verify at p.FooTest.testDelete(FooTest.java:141) wants repo.deleteById(…) but the"
+                + " code called repo.findById(1 arg), repo.delete(1 arg), repo.saveAll(2 args),"
+                + " repo.flush(0 args)");
+    assertThat(BuildRepairs.unwantedCalls("AssertionError")).isEmpty();
+    assertThat(BuildRepairs.unwantedCalls(trace.substring(0, trace.indexOf("However")))).isEmpty();
+    assertThat(
+            BuildRepairs.unwantedCalls(
+                trace
+                    .replace("repo.findById", "x.findById")
+                    .replace("repo.delete(", "x.delete(")
+                    .replace("repo.saveAll", "x.saveAll")
+                    .replace("repo.flush", "x.flush")))
+        .isEmpty();
+  }
+
+  @Test
   void unnecessaryStubsAndSummary() {
     String trace =
         "org.mockito.exceptions.misusing.UnnecessaryStubbingException: \n"
