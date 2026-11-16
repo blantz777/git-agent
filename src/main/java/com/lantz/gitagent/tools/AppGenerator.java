@@ -1582,28 +1582,9 @@ public class AppGenerator {
     int round = 0;
     while (result.status() == BuildVerifier.Status.FAILED && round < cfg.getRepairRounds()) {
       round++;
-      // Fixes without a model repeat while they find something: in run 13 a missing npm package
-      // hid a tsconfig reference to a missing file, and each took a round.
-      for (int pass = 0;
-          pass < MAX_MODEL_FREE_PASSES && result.status() == BuildVerifier.Status.FAILED;
-          pass++) {
-        ImportFixer.Fixes fixes = modelFreeFixes(spec, result.output(), files, repoDir);
-        if (fixes.changed().isEmpty()) {
-          break;
-        }
-        writeFiles(fixes.changed(), repoDir);
-        fixes.changed().keySet().forEach(p -> touchedAdd(touched, p));
-        result = appBuild(spec, repoDir, command, files);
-        score = BuildScore.of(result, files);
-        notes.add(
-            "round "
-                + round
-                + ", fixed without a model ("
-                + String.join("; ", fixes.notes())
-                + "): "
-                + score.describe()
-                + firstErrors(score));
-      }
+      result =
+          withoutModel(spec, repoDir, command, files, result, touched, notes, "round " + round);
+      score = BuildScore.of(result, files);
       if (result.status() != BuildVerifier.Status.FAILED) {
         break;
       }
@@ -1681,7 +1662,53 @@ public class AppGenerator {
         notes.add(what + score.describe() + firstErrors(score));
       }
     }
+    // Run 22: the last round's tests lacked @AutoConfigureMockMvc, which the fixes without a model
+    // add, but no round followed to run them.
+    if (round == cfg.getRepairRounds()) {
+      result =
+          withoutModel(
+              spec, repoDir, command, files, result, touched, notes, "after round " + round);
+    }
     return new BuildOutcome(result, round, touched, notes);
+  }
+
+  /**
+   * Runs the fixes without a model, rebuilding after each pass, while the build fails and they find
+   * something: in run 13 a missing npm package hid a tsconfig reference to a missing file, and each
+   * took a round.
+   *
+   * @return the last build's result
+   */
+  private BuildVerifier.Result withoutModel(
+      Spec spec,
+      File repoDir,
+      String command,
+      Map<String, String> files,
+      BuildVerifier.Result start,
+      List<String> touched,
+      List<String> notes,
+      String when) {
+    BuildVerifier.Result result = start;
+    for (int pass = 0;
+        pass < MAX_MODEL_FREE_PASSES && result.status() == BuildVerifier.Status.FAILED;
+        pass++) {
+      ImportFixer.Fixes fixes = modelFreeFixes(spec, result.output(), files, repoDir);
+      if (fixes.changed().isEmpty()) {
+        break;
+      }
+      writeFiles(fixes.changed(), repoDir);
+      fixes.changed().keySet().forEach(p -> touchedAdd(touched, p));
+      result = appBuild(spec, repoDir, command, files);
+      BuildScore score = BuildScore.of(result, files);
+      notes.add(
+          when
+              + ", fixed without a model ("
+              + String.join("; ", fixes.notes())
+              + "): "
+              + score.describe()
+              + firstErrors(score));
+    }
+    return result;
   }
 
   /** The app's build, with the failed tests added when its tests ran (Gradle apps). */
@@ -1710,6 +1737,9 @@ public class AppGenerator {
       changed.putAll(imports.changed());
       notes.addAll(imports.notes());
     }
+    ImportFixer.Fixes vite = BuildRepairs.viteClientTypes(buildOutput, files);
+    changed.putAll(vite.changed());
+    notes.addAll(vite.notes());
     ImportFixer.Fixes refs = BuildRepairs.tsconfigReferences(buildOutput, files);
     changed.putAll(refs.changed());
     notes.addAll(refs.notes());

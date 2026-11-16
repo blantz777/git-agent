@@ -215,6 +215,41 @@ class BuildRepairsTest {
   }
 
   @Test
+  void missingPackages_viteConfigImport() {
+    Map<String, String> files =
+        new LinkedHashMap<>(Map.of("package.json", "{\"devDependencies\": {\"vite\": \"^5\"}}"));
+    String out =
+        "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@vitejs/plugin-react' imported from"
+            + " /x/vite.config.ts.timestamp-1.mjs\n";
+    BuildRepairs.missingPackages(out, files);
+    assertThat(files.get("package.json")).contains("\"@vitejs/plugin-react\" : \"^4.3.4\"");
+  }
+
+  @Test
+  void viteClientTypes() {
+    String env =
+        "src/api/c.ts(10,30): error TS2339: Property 'env' does not exist on type 'ImportMeta'.";
+    String css =
+        "src/A.tsx(5,20): error TS2307: Cannot find module './A.css' or its corresponding type";
+    Map<String, String> none =
+        new LinkedHashMap<>(Map.of("package.json", "{\"devDependencies\": {\"vite\": \"^5\"}}"));
+    ImportFixer.Fixes added = BuildRepairs.viteClientTypes(env, none);
+    assertThat(none).containsEntry(BuildRepairs.VITE_ENV, BuildRepairs.VITE_REFERENCE + "\n");
+    assertThat(added.notes()).containsExactly("src/vite-env.d.ts: added (Vite client types)");
+    assertThat(BuildRepairs.viteClientTypes(env, none).changed()).isEmpty();
+    Map<String, String> other = new LinkedHashMap<>(none);
+    other.put(BuildRepairs.VITE_ENV, "declare module '*.css';\n");
+    BuildRepairs.viteClientTypes(css, other);
+    assertThat(other.get(BuildRepairs.VITE_ENV))
+        .isEqualTo(BuildRepairs.VITE_REFERENCE + "\ndeclare module '*.css';\n");
+    Map<String, String> notVite = new LinkedHashMap<>(Map.of("package.json", "{}"));
+    assertThat(BuildRepairs.viteClientTypes(env, notVite).changed()).isEmpty();
+    assertThat(BuildRepairs.viteClientTypes(env, new LinkedHashMap<>()).changed()).isEmpty();
+    assertThat(BuildRepairs.viteClientTypes(null, none).changed()).isEmpty();
+    assertThat(BuildRepairs.viteClientTypes("other", other).changed()).isEmpty();
+  }
+
+  @Test
   void missingPackages_cases() {
     String out = "x(1,1): error TS2307: Cannot find module 'axios' or its";
     Map<String, String> devScope =

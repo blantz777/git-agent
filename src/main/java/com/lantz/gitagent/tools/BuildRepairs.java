@@ -53,6 +53,48 @@ final class BuildRepairs {
           "((?:[\\w.-]+/)*tsconfig[\\w.-]*\\.json)\\(\\d+,\\d+\\): error TS6053: File '([^']+)'"
               + " not found");
 
+  // tsc, with no Vite client types: "error TS2339: Property 'env' does not exist on type
+  // 'ImportMeta'." or "error TS2307: Cannot find module './A.css' or its corresponding type …".
+  private static final Pattern NO_VITE_TYPES =
+      Pattern.compile(
+          "Property 'env' does not exist on type 'ImportMeta'"
+              + "|error TS2307: Cannot find module '[^']+\\.(?:css|scss|svg|png|jpe?g|gif|webp)'");
+
+  static final String VITE_ENV = "src/vite-env.d.ts";
+  static final String VITE_REFERENCE = "/// <reference types=\"vite/client\" />";
+
+  /**
+   * Gives a Vite app the Vite client types ({@code import.meta.env}, CSS and image imports): a
+   * {@code src/vite-env.d.ts} with the {@code vite/client} reference, or the reference put first in
+   * the one there. In run 22 the planner left the file out; tsc failed on {@code import.meta.env}
+   * and a CSS import, and the coder's {@code vite-env.d.ts} was 580 lines that didn't parse.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; the changed file is updated here
+   * @return the changed file and a note, or nothing
+   */
+  static ImportFixer.Fixes viteClientTypes(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    String pkg = files.get("package.json");
+    if (buildOutput == null
+        || pkg == null
+        || !pkg.contains("\"vite\"")
+        || !NO_VITE_TYPES.matcher(buildOutput).find()) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    String env = files.get(VITE_ENV);
+    if (env == null) {
+      changed.put(VITE_ENV, VITE_REFERENCE + "\n");
+      notes.add(VITE_ENV + ": added (Vite client types)");
+    } else if (!env.contains("vite/client")) {
+      changed.put(VITE_ENV, VITE_REFERENCE + "\n" + env);
+      notes.add(VITE_ENV + ": references the Vite client types");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   /**
    * Drops each {@code references} entry of a {@code tsconfig*.json} that points at a file tsc
    * reports missing (TS6053), and the {@code references} list if that empties it. In run 8 the web
@@ -164,8 +206,12 @@ final class BuildRepairs {
   }
 
   // tsc: "src/x.tsx(24,8): error TS2307: Cannot find module '@mui/icons-material' or its …"
+  // Node, loading vite.config.ts (run 22, after tsc passed): "Error [ERR_MODULE_NOT_FOUND]: Cannot
+  // find package '@vitejs/plugin-react' imported from …".
   private static final Pattern MISSING_MODULE =
-      Pattern.compile("error TS2307: Cannot find module '((?:@[\\w.-]+/)?[A-Za-z][\\w.-]*)[^']*'");
+      Pattern.compile(
+          "(?:error TS2307: Cannot find module|Cannot find package)"
+              + " '((?:@[\\w.-]+/)?[A-Za-z][\\w.-]*)[^']*'");
 
   // Node's own modules: never a package to add.
   private static final Set<String> NODE_MODULES =
@@ -200,7 +246,8 @@ final class BuildRepairs {
           "react-icons", "^5.4.0",
           "lucide-react", "^0.468.0",
           "clsx", "^2.1.1",
-          "uuid", "^11.0.3");
+          "uuid", "^11.0.3",
+          "@vitejs/plugin-react", "^4.3.4");
 
   /**
    * Adds each package tsc can't find (TS2307 on a bare module name, not a relative path or an

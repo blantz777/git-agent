@@ -1296,6 +1296,36 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("fixes without a model run once more after the last round")
+    void fixedAfterLastRound() throws Exception {
+      String src = "src/main/java/p/A.java";
+      Path file = repo.toPath().resolve(src);
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, "x");
+      files.put(src, "x");
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setBackendBuildCommand(
+              "grep -q AutoConfigureMockMvc "
+                  + src
+                  + " || { echo '"
+                  + src
+                  + ":1: error: x'; exit 1; }");
+      AppGenerator g =
+          generator(
+              p -> "1. " + src + " — fix",
+              p -> "package p;\n\n@SpringBootTest\nclass A {\n  @Autowired MockMvc mockMvc;\n}\n");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.BACKEND, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(out.rounds()).isEqualTo(1);
+      assertThat(Files.readString(file)).contains("AutoConfigureMockMvc\n@SpringBootTest");
+      assertThat(out.notes().get(out.notes().size() - 1))
+          .startsWith("after round 1, fixed without a model (" + src + ": @AutoConfigureMockMvc")
+          .endsWith("): passes");
+    }
+
+    @Test
     @DisplayName("testClasspath: none without a wrapper; CP lines from the init-script task")
     void testClasspath() throws Exception {
       AppGenerator g = generator(p -> "", p -> "");
