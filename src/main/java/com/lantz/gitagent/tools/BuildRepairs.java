@@ -798,6 +798,120 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  /**
+   * Adds {@code @AutoConfigureMockMvc} to a {@code @SpringBootTest} that autowires a {@code
+   * MockMvc} without it: the full context has no {@code MockMvc} bean, so every test in the class
+   * fails with "No qualifying bean of type 'org.springframework.test.web.servlet.MockMvc'" (run
+   * 16's application tests).
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test
+   */
+  static ImportFixer.Fixes autoConfiguredMockMvc(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java")
+          || content == null
+          || !content.contains("MockMvc ")
+          || content.contains("AutoConfigureMockMvc")
+          || content.contains("@WebMvcTest")) {
+        continue;
+      }
+      Matcher m = Pattern.compile("(?m)^([ \\t]*)@SpringBootTest\\b").matcher(content);
+      if (m.find()) {
+        changed.put(
+            e.getKey(),
+            content.substring(0, m.start())
+                + m.group(1)
+                + "@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc\n"
+                + content.substring(m.start()));
+        notes.add(e.getKey() + ": @AutoConfigureMockMvc (the test autowires MockMvc)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Spring: "Ambiguous mapping. Cannot map 'bean' method com.x.Extra#m(Long) to {GET [/a]}: There
+  // is already 'other' bean method com.x.Other#n(Long) mapped."
+  private static final Pattern AMBIGUOUS_MAPPING =
+      Pattern.compile("Ambiguous mapping\\. Cannot map '[^']+' method\\s+([\\w.$]+)#");
+
+  /**
+   * Removes a second, non-public controller class written into another class's file when Spring
+   * finds its mapping already taken: the context fails with "Ambiguous mapping" and every
+   * {@code @SpringBootTest} and {@code @WebMvcTest} with it. In run 16 {@code
+   * SalaryRecordController.java} also held an {@code EmployeeSalaryRecordController} repeating
+   * {@code EmployeeController}'s {@code GET /api/employees/{id}/salary-records}; the repair round
+   * that made it public in its own name failed to compile.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed file and a note
+   */
+  static ImportFixer.Fixes duplicateMappingClasses(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Matcher m = AMBIGUOUS_MAPPING.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String fqcn = m.group(1);
+      String simple = fqcn.substring(fqcn.lastIndexOf('.') + 1);
+      Pattern decl =
+          Pattern.compile(
+              "(?m)^(?:(?:final|abstract)\\s+)?class\\s+" + Pattern.quote(simple) + "\\b");
+      for (Map.Entry<String, String> e : files.entrySet()) {
+        String content = changed.getOrDefault(e.getKey(), e.getValue());
+        if (!e.getKey().endsWith(".java")
+            || e.getKey().endsWith("/" + simple + ".java")
+            || content == null) {
+          continue;
+        }
+        Matcher d = decl.matcher(content);
+        int open = d.find() ? content.indexOf('{', d.end()) : -1;
+        int close = open < 0 ? -1 : matchingBrace(content, open);
+        if (close < 0) {
+          continue;
+        }
+        int from = annotationsStart(content, d.start());
+        int to = content.indexOf('\n', close);
+        to = to < 0 ? content.length() : to + 1;
+        changed.put(e.getKey(), content.substring(0, from) + content.substring(to));
+        notes.add(
+            e.getKey() + ": removed " + simple + " (its mapping repeats another controller's)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /** The index of the {@code '}'} closing the brace at {@code open}, or -1; skips strings. */
+  static int matchingBrace(String content, int open) {
+    int depth = 0;
+    char quote = 0;
+    boolean escaped = false;
+    for (int i = open; i < content.length(); i++) {
+      char c = content.charAt(i);
+      if (escaped) {
+        escaped = false;
+      } else if (quote != 0) {
+        if (c == '\\') {
+          escaped = true;
+        } else if (c == quote) {
+          quote = 0;
+        }
+      } else if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (c == '{') {
+        depth++;
+      } else if (c == '}' && --depth == 0) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   // The start of the line at {@code lineStart}, moved up over the annotation lines above it.
   static int annotationsStart(String content, int lineStart) {
     int at = lineStart;
@@ -906,15 +1020,7 @@ final class BuildRepairs {
             .orElse("");
     // Run 15: "Failed to load ApplicationContext" hid its cause (a derived query on a field the
     // entity doesn't have) deep in the stack trace; the last "Caused by:" is the root.
-    String cause =
-        failure
-            .getTextContent()
-            .lines()
-            .map(String::strip)
-            .filter(l -> l.startsWith("Caused by: "))
-            .reduce((a, b) -> b)
-            .map(l -> " — root cause: " + cut(l.substring("Caused by: ".length())))
-            .orElse("");
+    String cause = rootCause(failure.getTextContent());
     String simple = cls.substring(cls.lastIndexOf('.') + 1);
     return "FAILED "
         + where
@@ -926,6 +1032,39 @@ final class BuildRepairs {
         + message
         + frame
         + cause;
+  }
+
+  /**
+   * Root causes shown per failed test, at most (Spring's span lines: run 16's named both beans).
+   */
+  static final int MAX_CAUSE = 600;
+
+  /**
+   * The last {@code Caused by:} of a stack trace with the lines its message continues on, as {@code
+   * " — root cause: …"}, or {@code ""}.
+   */
+  static String rootCause(String trace) {
+    List<String> lines = trace.lines().map(String::strip).toList();
+    int at = -1;
+    for (int i = 0; i < lines.size(); i++) {
+      if (lines.get(i).startsWith("Caused by: ")) {
+        at = i;
+      }
+    }
+    if (at < 0) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder(lines.get(at).substring("Caused by: ".length()));
+    for (int i = at + 1; i < lines.size(); i++) {
+      String l = lines.get(i);
+      if (l.startsWith("at ") || l.startsWith("... ") || l.isEmpty()) {
+        break;
+      }
+      sb.append(' ').append(l);
+    }
+    String text = sb.toString();
+    return " — root cause: "
+        + (text.length() > MAX_CAUSE ? text.substring(0, MAX_CAUSE) + "…" : text);
   }
 
   private static String cut(String text) {

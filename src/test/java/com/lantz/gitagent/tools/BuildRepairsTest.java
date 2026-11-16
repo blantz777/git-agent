@@ -494,4 +494,76 @@ class BuildRepairsTest {
     assertThat(first.get("src/main/java/p/Handler.java"))
         .startsWith("@ExceptionHandler(org.springframework.web.server.ResponseStatusException");
   }
+
+  @Test
+  void rootCause() {
+    assertThat(BuildRepairs.rootCause("no cause\n  at a.b(C.java:1)")).isEmpty();
+    assertThat(
+            BuildRepairs.rootCause(
+                "ISE\nCaused by: x.A: first\nCaused by: x.B: Ambiguous mapping. Cannot map\n"
+                    + "a.Extra#m(Long)\nto {GET [/a]}: already a.Other#n(Long) mapped.\n"
+                    + "\tat a.b(C.java:1)\n"))
+        .isEqualTo(
+            " — root cause: x.B: Ambiguous mapping. Cannot map a.Extra#m(Long) to {GET [/a]}:"
+                + " already a.Other#n(Long) mapped.");
+    assertThat(BuildRepairs.rootCause("Caused by: x.C: c\n... 12 more\nmore"))
+        .isEqualTo(" — root cause: x.C: c");
+    assertThat(BuildRepairs.rootCause("Caused by: x.D: d\n\nafter"))
+        .isEqualTo(" — root cause: x.D: d");
+    assertThat(BuildRepairs.rootCause("Caused by: " + "z".repeat(BuildRepairs.MAX_CAUSE + 5)))
+        .endsWith("…");
+  }
+
+  @Test
+  void duplicateMappingClasses() {
+    String salary =
+        "package p;\n\n"
+            + "@RestController\npublic class SalaryController {\n  String s = \"}{\\\"\";\n"
+            + "  char c = '}';\n}\n\n"
+            + "@RestController\n@RequestMapping(\"/api/employees\")\n"
+            + "class ExtraController {\n  @GetMapping(\"/{id}/x\")\n  void m() {}\n}\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/SalaryController.java", salary);
+    files.put("src/main/java/p/ExtraController.java", "class ExtraController {\n}\n");
+    files.put("src/main/java/p/Open.java", "class ExtraController {\n");
+    files.put("src/main/java/p/Null.java", null);
+    files.put("x.ts", "class ExtraController {}");
+    String out =
+        "FAILED T T.t(): Failed to load — root cause: x: Ambiguous mapping. Cannot map"
+            + " 'extraController' method p.ExtraController#m() to {GET [/api/employees/{id}/x]}";
+    ImportFixer.Fixes fixes = BuildRepairs.duplicateMappingClasses(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/main/java/p/SalaryController.java");
+    assertThat(files.get("src/main/java/p/SalaryController.java"))
+        .isEqualTo(salary.substring(0, salary.indexOf("@RestController\n@RequestMapping")))
+        .contains("public class SalaryController");
+    assertThat(BuildRepairs.duplicateMappingClasses(out, files).changed()).isEmpty();
+    assertThat(BuildRepairs.duplicateMappingClasses(null, files).changed()).isEmpty();
+
+    Map<String, String> last = new LinkedHashMap<>();
+    last.put("src/main/java/p/A.java", "class A {}\nclass ExtraController {}");
+    assertThat(BuildRepairs.duplicateMappingClasses(out, last).changed()).hasSize(1);
+    assertThat(last.get("src/main/java/p/A.java")).isEqualTo("class A {}\n");
+    assertThat(BuildRepairs.matchingBrace("{ \"{\" ", 0)).isEqualTo(-1);
+  }
+
+  @Test
+  void autoConfiguredMockMvc() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/test/java/p/AppTests.java",
+        "package p;\n\n@SpringBootTest\nclass AppTests {\n  @Autowired MockMvc mvc;\n}\n");
+    files.put("src/test/java/p/Done.java", "@AutoConfigureMockMvc\n@SpringBootTest\nMockMvc m;\n");
+    files.put("src/test/java/p/Web.java", "@WebMvcTest(A.class)\nclass W { MockMvc m; }\n");
+    files.put("src/test/java/p/Plain.java", "@SpringBootTest\nclass P {}\n");
+    files.put("src/test/java/p/NoBoot.java", "class N { MockMvc m; }\n");
+    files.put("src/test/java/p/Null.java", null);
+    files.put("a.ts", "@SpringBootTest MockMvc ");
+    ImportFixer.Fixes fixes = BuildRepairs.autoConfiguredMockMvc(files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/p/AppTests.java");
+    assertThat(files.get("src/test/java/p/AppTests.java"))
+        .contains(
+            "\n@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc\n"
+                + "@SpringBootTest\n");
+    assertThat(BuildRepairs.autoConfiguredMockMvc(files).changed()).isEmpty();
+  }
 }

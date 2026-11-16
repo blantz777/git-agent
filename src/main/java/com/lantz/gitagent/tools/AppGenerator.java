@@ -394,7 +394,9 @@ public class AppGenerator {
               + " with its parentheses closed. A controller test's mocked service throws what"
               + " the real service throws (new ResponseStatusException(HttpStatus.NOT_FOUND, ...)"
               + " for a missing id), never a plain RuntimeException expected to become a 404;"
-              + " stub only what the test calls (Mockito fails on unused stubs).";
+              + " stub only what the test calls (Mockito fails on unused stubs). A test checks a"
+              + " ResponseStatusException's status, not message text, and verifies the repository"
+              + " method the service really calls. One public class per file.";
     };
   }
 
@@ -1590,6 +1592,7 @@ public class AppGenerator {
                   + missingClassLines(result.output(), spec.javaPackage(), files)
                   + missingMethodLines(result.output(), files)
                   + childrenPropLines(result.output(), files)
+                  + returnTypeLines(result.output(), files)
                   + namedFileLines(result.output(), files);
       List<Action> actions =
           focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
@@ -1695,6 +1698,12 @@ public class AppGenerator {
     ImportFixer.Fixes dataSql = BuildRepairs.deferredDataSql(files);
     changed.putAll(dataSql.changed());
     notes.addAll(dataSql.notes());
+    ImportFixer.Fixes mockMvc = BuildRepairs.autoConfiguredMockMvc(files);
+    changed.putAll(mockMvc.changed());
+    notes.addAll(mockMvc.notes());
+    ImportFixer.Fixes mapping = BuildRepairs.duplicateMappingClasses(buildOutput, files);
+    changed.putAll(mapping.changed());
+    notes.addAll(mapping.notes());
     ImportFixer.Fixes status = BuildRepairs.responseStatusHandler(files);
     changed.putAll(status.changed());
     notes.addAll(status.notes());
@@ -1931,6 +1940,108 @@ public class AppGenerator {
           .append(": add a children: React.ReactNode prop and render {children} in it");
     }
     return sb.toString();
+  }
+
+  // tsc: "src/pages/P.tsx(56,20): error TS2345: Argument of type 'A[]' is not assignable to
+  // parameter of type 'SetStateAction<B[]>'." (or TS2322 "Type 'A' is not assignable to type 'B'").
+  private static final Pattern NOT_ASSIGNABLE =
+      Pattern.compile(
+          "([\\w./-]+\\.[jt]sx?)\\((\\d+),\\d+\\): error TS(?:2345|2322): (?:Argument of type|Type)"
+              + " '([^']+)' is not assignable to (?:parameter of )?type '([^']+)'");
+
+  private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_$][\\w$]*");
+
+  /**
+   * Plan lines for a function whose declared return type is the one a caller can't use: tsc reports
+   * the caller, where a value from {@code const x = await f(…)} doesn't fit, but when the imported
+   * {@code f} is declared to return exactly that type the fix is likely {@code f}'s file. In run 16
+   * four repair rounds rewrote {@code DepartmentDetailPage.tsx} while {@code
+   * getEmployeesByDepartment} in {@code departmentService.ts} was declared to return {@code
+   * DepartmentResponse[]}.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files
+   * @return lines {@code "N. path — check f's return type"}, each on a new line, or {@code ""}
+   */
+  static String returnTypeLines(String buildOutput, Map<String, String> files) {
+    if (buildOutput == null) {
+      return "";
+    }
+    Map<String, String> callees = new LinkedHashMap<>();
+    Matcher m = NOT_ASSIGNABLE.matcher(buildOutput);
+    while (m.find()) {
+      String caller = m.group(1);
+      String content = files.get(caller);
+      List<String> lines = content == null ? List.of() : content.lines().toList();
+      int row = Integer.parseInt(m.group(2)) - 1;
+      if (row >= lines.size()) {
+        continue;
+      }
+      String actual = m.group(3);
+      String wanted = m.group(4).replaceFirst("^SetStateAction<(.*)>$", "$1");
+      Matcher id = IDENTIFIER.matcher(lines.get(row));
+      while (id.find()) {
+        Matcher def =
+            Pattern.compile(
+                    "(?:const|let|var)\\s+"
+                        + Pattern.quote(id.group())
+                        + "\\s*=\\s*(?:await\\s+)?([A-Za-z_$][\\w$]*)\\s*\\(")
+                .matcher(content);
+        if (!def.find()) {
+          continue;
+        }
+        String fn = def.group(1);
+        String file = importedFile(caller, content, fn, files);
+        if (file != null && declaresReturn(files.get(file), fn, actual)) {
+          callees.putIfAbsent(
+              file,
+              fn
+                  + " is declared to return "
+                  + actual
+                  + ", but "
+                  + caller
+                  + " line "
+                  + (row + 1)
+                  + " needs "
+                  + wanted
+                  + ": if its name or URL means "
+                  + wanted
+                  + ", fix its return type here");
+        }
+      }
+    }
+    StringBuilder sb = new StringBuilder();
+    int n = 980;
+    for (Map.Entry<String, String> e : callees.entrySet()) {
+      sb.append('\n')
+          .append(n++)
+          .append(". ")
+          .append(e.getKey())
+          .append(" — ")
+          .append(e.getValue());
+    }
+    return sb.toString();
+  }
+
+  /** Whether {@code fn}'s declaration in {@code content} names {@code type} as its return. */
+  static boolean declaresReturn(String content, String fn, String type) {
+    if (content == null) {
+      return false;
+    }
+    Matcher decl =
+        Pattern.compile(
+                "(?:function\\s+"
+                    + Pattern.quote(fn)
+                    + "\\s*(?:<[^>]*>)?\\(|(?:const|let)\\s+"
+                    + Pattern.quote(fn)
+                    + "\\s*=\\s*(?:async\\s*)?\\()[^{]*?\\)\\s*:\\s*([^{=]+?)\\s*(?:\\{|=>)")
+            .matcher(content);
+    if (!decl.find()) {
+      return false;
+    }
+    String declared = decl.group(1).replaceAll("\\s+", "");
+    String bare = type.replaceAll("\\s+", "");
+    return declared.equals(bare) || declared.equals("Promise<" + bare + ">");
   }
 
   /** The project file {@code renderer} imports {@code name} from, or {@code null}. */

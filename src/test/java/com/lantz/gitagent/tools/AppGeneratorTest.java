@@ -343,6 +343,52 @@ class AppGeneratorTest {
     }
 
     @Test
+    void returnTypeLines() {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put(
+          "src/pages/P.tsx",
+          "import { getByDept, other } from '@/services/dept';\n"
+              + "const a = 1;\n"
+              + "  const list = await getByDept(id);\n"
+              + "  setEmployees(list);\n"
+              + "  const x = other();\n"
+              + "  setX(x);\n"
+              + "  const y = local();\n"
+              + "  setY(y);\n");
+      files.put(
+          "src/services/dept.ts",
+          "export async function getByDept(\n  id: number,\n): Promise<Dept[]> {\n  return [];\n}\n"
+              + "export const other = (): Other => ({});\n");
+      String out =
+          "src/pages/P.tsx(4,16): error TS2345: Argument of type 'Dept[]' is not assignable to"
+              + " parameter of type 'SetStateAction<Emp[]>'.\n"
+              + "src/pages/P.tsx(6,8): error TS2322: Type 'Other' is not assignable to type 'X'.\n"
+              + "src/pages/P.tsx(8,8): error TS2322: Type 'Y' is not assignable to type 'Z'.\n"
+              + "src/pages/P.tsx(99,1): error TS2322: Type 'Y' is not assignable to type 'Z'.\n"
+              + "src/pages/Gone.tsx(1,1): error TS2322: Type 'Y' is not assignable to type 'Z'.\n";
+      assertThat(AppGenerator.returnTypeLines(out, files))
+          .isEqualTo(
+              "\n980. src/services/dept.ts — getByDept is declared to return Dept[], but"
+                  + " src/pages/P.tsx line 4 needs Emp[]: if its name or URL means Emp[], fix its"
+                  + " return type here");
+      assertThat(AppGenerator.returnTypeLines(null, files)).isEmpty();
+      assertThat(AppGenerator.returnTypeLines("nothing", files)).isEmpty();
+    }
+
+    @Test
+    void declaresReturn() {
+      assertThat(AppGenerator.declaresReturn(null, "f", "A")).isFalse();
+      assertThat(AppGenerator.declaresReturn("function f(): A {", "f", "A")).isTrue();
+      assertThat(AppGenerator.declaresReturn("function f<T>(x: T): Promise<A> {", "f", "A"))
+          .isTrue();
+      assertThat(AppGenerator.declaresReturn("const f = async (): Promise<A[]> =>", "f", "A[]"))
+          .isTrue();
+      assertThat(AppGenerator.declaresReturn("function f(): B {", "f", "A")).isFalse();
+      assertThat(AppGenerator.declaresReturn("function f() {", "f", "A")).isFalse();
+      assertThat(AppGenerator.declaresReturn("function g(): A {", "f", "A")).isFalse();
+    }
+
+    @Test
     @DisplayName("childrenPropLines: the component's file, through the renderer's import")
     void childrenPropLines() {
       Map<String, String> files = new LinkedHashMap<>();
