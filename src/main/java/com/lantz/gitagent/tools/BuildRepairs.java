@@ -1008,7 +1008,7 @@ final class BuildRepairs {
     if (message.isBlank()) {
       message = failure.getAttribute("type");
     }
-    message = cut(message.lines().findFirst().orElse("").strip());
+    message = cut(summary(message));
     String frame =
         failure
             .getTextContent()
@@ -1020,7 +1020,7 @@ final class BuildRepairs {
             .orElse("");
     // Run 15: "Failed to load ApplicationContext" hid its cause (a derived query on a field the
     // entity doesn't have) deep in the stack trace; the last "Caused by:" is the root.
-    String cause = rootCause(failure.getTextContent());
+    String cause = rootCause(failure.getTextContent()) + unnecessaryStubs(failure.getTextContent());
     String simple = cls.substring(cls.lastIndexOf('.') + 1);
     return "FAILED "
         + where
@@ -1032,6 +1032,80 @@ final class BuildRepairs {
         + message
         + frame
         + cause;
+  }
+
+  // Mockito: "Following stubbings are unnecessary …:\n  1. -> at com.x.FooTest.m(FooTest.java:42)".
+  private static final Pattern STUB_FRAME =
+      Pattern.compile("-> at ([\\w.$]+\\([\\w$]+\\.java:\\d+\\))");
+
+  /** Unnecessary stubs named per failed test, at most. */
+  static final int MAX_STUBS = 5;
+
+  /**
+   * Where Mockito found unnecessary stubs, as {@code " — unnecessary stubbing at frame"} per stub,
+   * or {@code ""}: the message's first line names none (run 17: 13 of 36 failures).
+   */
+  static String unnecessaryStubs(String trace) {
+    if (!trace.contains("UnnecessaryStubbingException")) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder();
+    Matcher m = STUB_FRAME.matcher(trace);
+    for (int n = 0; n < MAX_STUBS && m.find(); n++) {
+      sb.append(" — unnecessary stubbing at ").append(m.group(1));
+    }
+    return sb.toString();
+  }
+
+  // javac: "Foo.java:21: error: incompatible types: HttpStatusCode cannot be converted to
+  // HttpStatus".
+  private static final Pattern STATUS_CODE_ERROR =
+      Pattern.compile(
+          "(\\S+\\.java):(\\d+): error: incompatible types: HttpStatusCode cannot be converted to"
+              + " HttpStatus\\b");
+
+  private static final Pattern GET_STATUS_CODE =
+      Pattern.compile("(\\w+(?:\\.\\w+\\(\\))*)\\.getStatusCode\\(\\)");
+
+  /**
+   * Converts a Spring 6 {@code getStatusCode()} (an {@code HttpStatusCode}) where an {@code
+   * HttpStatus} is wanted: {@code HttpStatus.valueOf(x.getStatusCode().value())}. Run 17's
+   * exception handler took a repair round to get it right and broke something else doing it.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note per line
+   */
+  static ImportFixer.Fixes httpStatusCodes(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Matcher m = STATUS_CODE_ERROR.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String path = projectPath(m.group(1), files);
+      if (path == null) {
+        continue;
+      }
+      String content = changed.getOrDefault(path, files.get(path));
+      String[] lines = content.split("\n", -1);
+      int idx = Integer.parseInt(m.group(2)) - 1;
+      if (idx >= lines.length || lines[idx].contains("valueOf(")) {
+        continue;
+      }
+      Matcher g = GET_STATUS_CODE.matcher(lines[idx]);
+      if (!g.find()) {
+        continue;
+      }
+      lines[idx] =
+          lines[idx].substring(0, g.start())
+              + "org.springframework.http.HttpStatus.valueOf("
+              + g.group()
+              + ".value())"
+              + lines[idx].substring(g.end());
+      changed.put(path, String.join("\n", lines));
+      notes.add(path + ": HttpStatus.valueOf(….getStatusCode().value())");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
   }
 
   /**
@@ -1065,6 +1139,25 @@ final class BuildRepairs {
     String text = sb.toString();
     return " — root cause: "
         + (text.length() > MAX_CAUSE ? text.substring(0, MAX_CAUSE) + "…" : text);
+  }
+
+  /**
+   * A failure message's first line; or, when that only introduces what follows (Mockito's "…
+   * WantedButNotInvoked:" then the wanted call and the calls made), its lines joined, without
+   * Mockito's "-> at" frames.
+   */
+  static String summary(String message) {
+    String first = message.lines().findFirst().orElse("").strip();
+    if (!first.isEmpty() && !first.endsWith(":")) {
+      return first;
+    }
+    return String.join(
+        " ",
+        message
+            .lines()
+            .map(String::strip)
+            .filter(l -> !l.isEmpty() && !l.startsWith("-> at ") && !l.startsWith("at "))
+            .toList());
   }
 
   private static String cut(String text) {

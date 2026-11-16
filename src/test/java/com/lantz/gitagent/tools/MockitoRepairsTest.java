@@ -1,0 +1,260 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class MockitoRepairsTest {
+
+  private static final String CONTROLLER_TEST = "src/test/java/p/FooControllerTest.java";
+
+  private static final String SERVICE_TEST = "src/test/java/p/FooServiceTest.java";
+
+  private static Map<String, String> requests() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/FooRequest.java", "package p;\npublic class FooRequest {}\n");
+    files.put(
+        "src/main/java/p/BarRequest.java", "package p;\npublic record BarRequest(String a) {}\n");
+    files.put(
+        "src/main/java/p/EqRequest.java",
+        "package p;\npublic class EqRequest {\n  public boolean equals(Object o) { return true; }\n}");
+    files.put("src/main/java/p/LombokRequest.java", "@Data\npublic class LombokRequest {}");
+    files.put("src/main/java/p/Null.java", null);
+    return files;
+  }
+
+  @Test
+  void argumentMatchers_mockMvcRequestsAndEq() {
+    Map<String, String> files = requests();
+    String test =
+        "package p;\n\nimport org.mockito.Mock;\nimport org.springframework.test.web.servlet.MockMvc;\n"
+            + "class FooControllerTest {\n"
+            + "  void a() {\n"
+            + "    FooRequest request = new FooRequest();\n"
+            + "    when(service.create(request)).thenReturn(x);\n"
+            + "    when(service.update(1L, request)).thenReturn(x);\n"
+            + "    verify(service, times(1)).update(1L, request);\n"
+            + "    when(service.patch(id, any(FooRequest.class))).thenReturn(x);\n"
+            + "    var bar = new BarRequest(\"a, b\");\n"
+            + "    when(service.bar(bar)).thenReturn(x);\n"
+            + "    EqRequest eq = new EqRequest();\n"
+            + "    when(service.eq(eq, \"(s)\")).thenReturn(x);\n"
+            + "    when(service.all()).thenReturn(x);\n"
+            + "    when(service.map(new HashMap<String, Long>(), anyLong())).thenReturn(x);\n"
+            + "    when(service.lambda(argThat(r -> r.size() > 1), 2)).thenReturn(x);\n"
+            + "    Unknown u = null;\n"
+            + "    when(service.unknown(u)).thenReturn(x);\n"
+            + "    when(service.literal(Foo.BAR)).thenReturn(x);\n"
+            + "  }\n}\n";
+    files.put(CONTROLLER_TEST, test);
+    files.put("src/test/java/p/Plain.java", "class Plain { void a() { when(s.m(1, any())); } }");
+    files.put("src/test/java/p/NullTest.java", null);
+    files.put("src/test/java/p/Other.kt", "org.mockito");
+    files.put("src/main/java/p/Main.java", "org.mockito when(s.m(1, any()))");
+    ImportFixer.Fixes fixes = MockitoRepairs.argumentMatchers(files);
+    assertThat(fixes.changed()).containsOnlyKeys(CONTROLLER_TEST);
+    assertThat(fixes.notes())
+        .containsExactly(
+            CONTROLLER_TEST
+                + ": mocked calls' arguments (any(…) for request objects read from JSON) (eq(…)"
+                + " beside matchers)");
+    assertThat(files.get(CONTROLLER_TEST))
+        .contains("import static org.mockito.ArgumentMatchers.any;\n")
+        .contains("import static org.mockito.ArgumentMatchers.eq;\n")
+        .contains("when(service.create(any(FooRequest.class)))")
+        .contains("when(service.update(eq(1L), any(FooRequest.class)))")
+        .contains("verify(service, times(1)).update(eq(1L), any(FooRequest.class));")
+        .contains("when(service.patch(eq(id), any(FooRequest.class)))")
+        .contains("when(service.bar(bar))")
+        .contains("when(service.eq(eq, \"(s)\"))")
+        .contains("when(service.map(new HashMap<String, Long>(), anyLong()))")
+        .contains("when(service.lambda(argThat(r -> r.size() > 1), eq(2)))")
+        .contains("when(service.unknown(u))")
+        .contains("when(service.literal(Foo.BAR))");
+    assertThat(MockitoRepairs.argumentMatchers(files).changed()).isEmpty();
+  }
+
+  @Test
+  void argumentMatchers_eqOnlyOutsideMockMvc_andKeepsImports() {
+    Map<String, String> files = requests();
+    String test =
+        "import org.mockito.Mock;\nimport static org.hamcrest.Matchers.eq;\n"
+            + "class S { void a() { FooRequest r = null; when(s.m(r, anyString())); } }";
+    files.put(SERVICE_TEST, test);
+    ImportFixer.Fixes fixes = MockitoRepairs.argumentMatchers(files);
+    assertThat(fixes.notes())
+        .containsExactly(SERVICE_TEST + ": mocked calls' arguments (eq(…) beside matchers)");
+    assertThat(files.get(SERVICE_TEST))
+        .contains("when(s.m(eq(r), anyString()))")
+        .doesNotContain("ArgumentMatchers.eq");
+  }
+
+  @Test
+  void requestType() {
+    Map<String, String> files = requests();
+    files.put("src/test/java/p/TestOnly.java", "class TestOnly {}");
+    files.put("src/main/java/p/LombokValue.java", "@Value class LombokValue {}");
+    files.put("src/main/java/p/Hashed.java", "@EqualsAndHashCode class Hashed {}");
+    assertThat(MockitoRepairs.requestType("r", "FooRequest r = x;", files)).isEqualTo("FooRequest");
+    assertThat(MockitoRepairs.requestType("r", "var r = new FooRequest();", files))
+        .isEqualTo("FooRequest");
+    assertThat(MockitoRepairs.requestType("r", "var r = make();", files)).isNull();
+    assertThat(MockitoRepairs.requestType("1L", "", files)).isNull();
+    assertThat(MockitoRepairs.requestType("r", "", files)).isNull();
+    assertThat(MockitoRepairs.requestType("r", "TestOnly r;", files)).isNull();
+    assertThat(MockitoRepairs.requestType("r", "LombokRequest r = x;", files)).isNull();
+    assertThat(MockitoRepairs.requestType("r", "LombokValue r = x;", files)).isNull();
+    assertThat(MockitoRepairs.requestType("r", "Hashed r = x;", files)).isNull();
+    assertThat(MockitoRepairs.requestType("r", "Null r = x;", files)).isNull();
+    assertThat(MockitoRepairs.requestType("r", "BarRequest r = x;", files)).isNull();
+  }
+
+  @Test
+  void unnecessaryStubs_deletesInTestsAndLenientInSetup() {
+    String test =
+        "package p;\n\nimport org.mockito.Mock;\n\nclass FooServiceTest {\n"
+            + "  @BeforeEach\n"
+            + "  void setUp() {\n"
+            + "    when(repo.findAll()).thenReturn(List.of());\n" // 8
+            + "    Mockito.doReturn(1).when(repo).count();\n" // 9
+            + "    given(repo.count()).willReturn(1L);\n" // 10
+            + "  }\n\n"
+            + "  @Test\n"
+            + "  @DisplayName(\"x\")\n"
+            + "  void creates() {\n"
+            + "    when(repo.save(any()))\n" // 16
+            + "        .thenReturn(\n"
+            + "            entity);\n"
+            + "    service.create();\n"
+            + "    assertThat(x).isNull(); // not a stub\n" // 20
+            + "  }\n}\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(SERVICE_TEST, test);
+    String out =
+        "FAILED x — unnecessary stubbing at p.FooServiceTest.creates(FooServiceTest.java:16)"
+            + " — unnecessary stubbing at p.FooServiceTest.setUp(FooServiceTest.java:8)"
+            + " — unnecessary stubbing at p.FooServiceTest.setUp(FooServiceTest.java:9)"
+            + " — unnecessary stubbing at p.FooServiceTest.setUp(FooServiceTest.java:10)"
+            + " — unnecessary stubbing at p.FooServiceTest.creates(FooServiceTest.java:20)"
+            + " — unnecessary stubbing at p.FooServiceTest.creates(FooServiceTest.java:99)"
+            + " — unnecessary stubbing at p.Missing.creates(Missing.java:1)"
+            + " — unnecessary stubbing at Top.t(Top.java:1)";
+    ImportFixer.Fixes fixes = MockitoRepairs.unnecessaryStubs(out, files);
+    assertThat(fixes.notes())
+        .containsExactly(
+            SERVICE_TEST + ": unnecessary stubs (1 removed, 2 in shared setup marked lenient())");
+    assertThat(files.get(SERVICE_TEST))
+        .contains("import org.mockito.Mock;\nimport static org.mockito.Mockito.lenient;\n")
+        .contains("    lenient().when(repo.findAll()).thenReturn(List.of());\n")
+        .contains("    Mockito.lenient().doReturn(1).when(repo).count();\n")
+        .contains("    given(repo.count()).willReturn(1L);\n")
+        .doesNotContain("repo.save")
+        .contains("  void creates() {\n    service.create();\n");
+    assertThat(MockitoRepairs.unnecessaryStubs(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void unnecessaryStubs_onlyQualifiedLenient_noImport() {
+    String test =
+        "class FooServiceTest {\n  void setUp() {\n    Mockito.when(a.b()).thenReturn(1);\n}}";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(SERVICE_TEST, test);
+    String out = "unnecessary stubbing at p.FooServiceTest.setUp(FooServiceTest.java:3)";
+    ImportFixer.Fixes fixes = MockitoRepairs.unnecessaryStubs(out, files);
+    assertThat(fixes.notes())
+        .containsExactly(SERVICE_TEST + ": unnecessary stubs (1 in shared setup marked lenient())");
+    assertThat(files.get(SERVICE_TEST))
+        .doesNotContain("import")
+        .contains("Mockito.lenient().when(a.b())");
+
+    Map<String, String> unended = new LinkedHashMap<>();
+    unended.put(SERVICE_TEST, "class T {\n  @Test\n  void t() {\n    when(a.b(\n");
+    String at = "unnecessary stubbing at p.FooServiceTest.t(FooServiceTest.java:4)";
+    assertThat(MockitoRepairs.unnecessaryStubs(at, unended).changed()).isEmpty();
+  }
+
+  @Test
+  void isTestMethod_andStatementEnd() {
+    String content = "class T {\n  @ParameterizedTest\n  void p() {}\n  void q() {}\n}";
+    assertThat(MockitoRepairs.isTestMethod(content, "p")).isTrue();
+    assertThat(MockitoRepairs.isTestMethod(content, "q")).isFalse();
+    assertThat(MockitoRepairs.isTestMethod(content, "missing")).isFalse();
+    List<String> lines = new ArrayList<>(List.of("when(a(", "b));", "x;"));
+    assertThat(MockitoRepairs.statementEnd(lines, 0)).isEqualTo(1);
+    List<String> many = new ArrayList<>();
+    for (int i = 0; i < MockitoRepairs.MAX_STUB_LINES + 2; i++) {
+      many.add("when(a(");
+    }
+    many.add(")));");
+    assertThat(MockitoRepairs.statementEnd(many, 0)).isEqualTo(-1);
+  }
+
+  @Test
+  void withStaticImport() {
+    assertThat(MockitoRepairs.withStaticImport("package p;\nclass A {}", "o.M", "eq"))
+        .isEqualTo("package p;\n\nimport static o.M.eq;\nclass A {}");
+    assertThat(MockitoRepairs.withStaticImport("class A {}", "o.M", "eq"))
+        .isEqualTo("import static o.M.eq;\nclass A {}");
+    String has = "import static x.Y.eq;\nclass A {}";
+    assertThat(MockitoRepairs.withStaticImport(has, "o.M", "eq")).isSameAs(has);
+  }
+
+  @Test
+  void matchingParenAndSplitArgs() {
+    assertThat(MockitoRepairs.matchingParen("(a, \")\", ')', \"\\\")\")", 0)).isEqualTo(19);
+    assertThat(MockitoRepairs.matchingParen("(a", 0)).isEqualTo(-1);
+    assertThat(MockitoRepairs.splitArgs("  ")).isEmpty();
+    assertThat(MockitoRepairs.splitArgs("a, f(b, c), \"d,\\\"e\", 'f', List.of(1, 2)[0], {1, 2}"))
+        .containsExactly("a", "f(b, c)", "\"d,\\\"e\"", "'f'", "List.of(1, 2)[0]", "{1, 2}");
+  }
+
+  @Test
+  void unstubbedLookupLines() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/main/java/p/FooServiceImpl.java",
+        "class FooServiceImpl {\n" // 1
+            + "  Foo get(Long id) {\n" // 2
+            + "    return repo.findById(id)\n" // 3
+            + "        .orElseThrow(() -> nf());\n" // 4
+            + "  }\n" // 5
+            + "  Foo held(Long id) {\n" // 6
+            + "    Optional<Role> roleOpt = roles.findById(owner.getRole().getId());\n" // 7
+            + "    Role role = roleOpt.orElseThrow(() -> nf());\n" // 8
+            + "    return x;\n" // 9
+            + "  }\n" // 10
+            + "  Foo none() { return other.orElseThrow(() -> nf()); }\n" // 11
+            + "}\n");
+    files.put(SERVICE_TEST, "class FooServiceTest {\n  @Mock Repo repo;\n  @Mock Roles roles;\n}");
+    files.put("src/test/java/p/NoMocksTest.java", "class NoMocksTest { Repo repo; }");
+    files.put("src/test/java/p/FooServiceImpl.java", "test copy");
+    String fail =
+        "FAILED %s FooServiceTest.%s(): org.springframework.web.server.ResponseStatusException:"
+            + " 404 NOT_FOUND \"x\" (at p.FooServiceImpl.lambda$get$0(%s:%d))\n";
+    String out =
+        String.format(fail, SERVICE_TEST, "gets", "FooServiceImpl.java", 4)
+            + String.format(fail, SERVICE_TEST, "getsAgain", "FooServiceImpl.java", 4)
+            + String.format(fail, SERVICE_TEST, "gets", "FooServiceImpl.java", 4)
+            + String.format(fail, SERVICE_TEST, "held", "FooServiceImpl.java", 8)
+            + String.format(fail, SERVICE_TEST, "none", "FooServiceImpl.java", 11)
+            + String.format(fail, SERVICE_TEST, "past", "FooServiceImpl.java", 99)
+            + String.format(fail, SERVICE_TEST, "unknownMain", "Gone.java", 4)
+            + String.format(fail, "src/test/java/p/Gone.java", "t", "FooServiceImpl.java", 4)
+            + String.format(
+                fail, "src/test/java/p/NoMocksTest.java", "t", "FooServiceImpl.java", 4);
+    String lines = MockitoRepairs.unstubbedLookupLines(out, files);
+    assertThat(lines)
+        .startsWith("\n960. " + SERVICE_TEST + " — these tests get a 404")
+        .contains(
+            "gets (repo.findById(id), FooServiceImpl.java:4); getsAgain (repo.findById(id),"
+                + " FooServiceImpl.java:4); held (roles.findById(owner.getRole().getId()),"
+                + " FooServiceImpl.java:8). Stub exactly that call")
+        .doesNotContain("none (")
+        .doesNotContain("961.");
+    assertThat(MockitoRepairs.unstubbedLookupLines(null, files)).isEmpty();
+  }
+}

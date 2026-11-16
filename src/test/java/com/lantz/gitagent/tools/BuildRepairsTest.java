@@ -566,4 +566,70 @@ class BuildRepairsTest {
                 + "@SpringBootTest\n");
     assertThat(BuildRepairs.autoConfiguredMockMvc(files).changed()).isEmpty();
   }
+
+  @Test
+  void unnecessaryStubsAndSummary() {
+    String trace =
+        "org.mockito.exceptions.misusing.UnnecessaryStubbingException: \n"
+            + "Unnecessary stubbings detected.\n"
+            + "  1. -> at p.FooTest.a(FooTest.java:12)\n"
+            + "  2. -> at p.FooTest.b(FooTest.java:20)\n"
+            + "\tat org.mockito.X.y(X.java:1)";
+    assertThat(BuildRepairs.unnecessaryStubs(trace))
+        .isEqualTo(
+            " — unnecessary stubbing at p.FooTest.a(FooTest.java:12) — unnecessary stubbing at"
+                + " p.FooTest.b(FooTest.java:20)");
+    assertThat(BuildRepairs.unnecessaryStubs("AssertionError")).isEmpty();
+    StringBuilder many = new StringBuilder("UnnecessaryStubbingException");
+    for (int i = 0; i < BuildRepairs.MAX_STUBS + 2; i++) {
+      many.append("\n -> at p.T.m(T.java:").append(i).append(')');
+    }
+    assertThat(BuildRepairs.unnecessaryStubs(many.toString()).split("unnecessary stubbing at"))
+        .hasSize(BuildRepairs.MAX_STUBS + 1);
+
+    assertThat(BuildRepairs.summary("expected 1\nbut was 2")).isEqualTo("expected 1");
+    assertThat(
+            BuildRepairs.summary(
+                "x.WantedButNotInvoked: \nWanted but not invoked:\nrepo.deleteById(1L);\n"
+                    + "-> at p.T.t(T.java:3)\n\tat p.U.u(U.java:1)\nHowever, there was 1:\n"
+                    + "repo.delete(x);"))
+        .isEqualTo(
+            "x.WantedButNotInvoked: Wanted but not invoked: repo.deleteById(1L); However, there"
+                + " was 1: repo.delete(x);");
+    assertThat(BuildRepairs.summary("")).isEmpty();
+  }
+
+  @Test
+  void httpStatusCodes() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String handler =
+        "class H {\n"
+            + "  ResponseEntity<?> h(ResponseStatusException ex) {\n"
+            + "    HttpStatus status = ex.getStatusCode();\n"
+            + "    HttpStatus other = HttpStatus.valueOf(ex.getStatusCode().value());\n"
+            + "    HttpStatus self = getStatusCode();\n"
+            + "  }\n}";
+    files.put("src/main/java/p/H.java", handler);
+    String err = ": error: incompatible types: HttpStatusCode cannot be converted to HttpStatus\n";
+    String out =
+        "/abs/repo/src/main/java/p/H.java:3"
+            + err
+            + "/abs/repo/src/main/java/p/H.java:4"
+            + err
+            + "/abs/repo/src/main/java/p/H.java:5"
+            + err
+            + "/abs/repo/src/main/java/p/H.java:99"
+            + err
+            + "/abs/repo/src/main/java/p/Gone.java:3"
+            + err;
+    ImportFixer.Fixes fixes = BuildRepairs.httpStatusCodes(out, files);
+    assertThat(fixes.notes())
+        .containsExactly("src/main/java/p/H.java: HttpStatus.valueOf(….getStatusCode().value())");
+    assertThat(files.get("src/main/java/p/H.java"))
+        .contains(
+            "HttpStatus status = org.springframework.http.HttpStatus.valueOf("
+                + "ex.getStatusCode().value());")
+        .contains("HttpStatus self = getStatusCode();");
+    assertThat(BuildRepairs.httpStatusCodes(null, files).changed()).isEmpty();
+  }
 }

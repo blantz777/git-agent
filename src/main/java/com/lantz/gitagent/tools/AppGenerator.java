@@ -1593,6 +1593,7 @@ public class AppGenerator {
                   + missingMethodLines(result.output(), files)
                   + childrenPropLines(result.output(), files)
                   + returnTypeLines(result.output(), files)
+                  + MockitoRepairs.unstubbedLookupLines(result.output(), files)
                   + namedFileLines(result.output(), files);
       List<Action> actions =
           focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
@@ -1707,6 +1708,15 @@ public class AppGenerator {
     ImportFixer.Fixes status = BuildRepairs.responseStatusHandler(files);
     changed.putAll(status.changed());
     notes.addAll(status.notes());
+    ImportFixer.Fixes statusCodes = BuildRepairs.httpStatusCodes(buildOutput, files);
+    changed.putAll(statusCodes.changed());
+    notes.addAll(statusCodes.notes());
+    ImportFixer.Fixes stubs = MockitoRepairs.unnecessaryStubs(buildOutput, files);
+    changed.putAll(stubs.changed());
+    notes.addAll(stubs.notes());
+    ImportFixer.Fixes args = MockitoRepairs.argumentMatchers(files);
+    changed.putAll(args.changed());
+    notes.addAll(args.notes());
     return new ImportFixer.Fixes(changed, notes);
   }
 
