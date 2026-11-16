@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -738,14 +739,13 @@ public class AppGenerator {
               .filter(AppGenerator::isJavaDeclaration)
               .map(l -> l.replaceAll("\\s*\\{\\s*$", ""))
               .toList();
-    } else if (Set.of("ts", "tsx", "js", "jsx", "mjs").contains(ext)) {
-      picked =
-          content
-              .lines()
-              .map(String::strip)
-              .filter(l -> l.startsWith("export "))
-              .map(l -> l.replaceAll("\\s*[{=]\\s*$", ""))
-              .toList();
+    } else if (SCRIPT_EXTENSIONS.contains(ext)) {
+      picked = scriptOutline(content);
+      return String.join(
+          "\n",
+          picked.size() > SCRIPT_OUTLINE_LINES ? picked.subList(0, SCRIPT_OUTLINE_LINES) : picked);
+    } else if ("css".equals(ext) || "scss".equals(ext)) {
+      picked = cssOutline(content);
     } else {
       picked = content.lines().limit(OUTLINE_LINES).toList();
     }
@@ -754,6 +754,113 @@ public class AppGenerator {
     }
     return String.join("\n", picked);
   }
+
+  /** Lines of a TypeScript or JavaScript file's outline (members make it longer than others). */
+  static final int SCRIPT_OUTLINE_LINES = 80;
+
+  // A top-level line that opens a block whose members are its API: an object literal, interface,
+  // type, class or enum (not a function's body, arrow functions included).
+  private static final Pattern MEMBER_BLOCK =
+      Pattern.compile(
+          "(export\\s+)?(default\\s+)?(declare\\s+)?(abstract\\s+)?"
+              + "((interface|type|class|enum)\\b.*|(const|let)\\b[^(]*=\\s*\\{\\s*)");
+
+  // The first line of a member: a property, method or accessor (not the rest of a multi-line one),
+  // or an enum constant.
+  private static final Pattern MEMBER_START =
+      Pattern.compile(
+          "((async|static|readonly|public|private|protected|get|set|abstract)\\s+)*"
+              + "[\\w$'\"\\[]+[\\]'\"]?\\??\\s*[:(<].*|\\w+\\s*(=.*)?,?");
+
+  // A top-level type a file declares without exporting it: a component's props.
+  private static final Pattern LOCAL_TYPE = Pattern.compile("(interface|type|enum)\\s+\\w+.*");
+
+  /**
+   * Returns a TypeScript or JavaScript file's outline: its top-level exports, the interfaces and
+   * types it declares (a component's props usually aren't exported), and the members of exported
+   * objects, interfaces, types, classes and enums, indented. In run 11 the outline gave only {@code
+   * export const employeeApi}, so every page guessed its methods ({@code getById}, {@code delete}
+   * for {@code get}, {@code remove}) and every page's props were guessed by {@code App.tsx}.
+   *
+   * @param content the file's content
+   * @return the outline lines
+   */
+  static List<String> scriptOutline(String content) {
+    List<String> out = new ArrayList<>();
+    int depth = 0;
+    boolean members = false;
+    for (String raw : content.lines().toList()) {
+      String line = raw.strip();
+      int start = depth;
+      depth = Math.max(0, depth + braceDelta(line));
+      if (line.isEmpty()
+          || line.startsWith("//")
+          || line.startsWith("*")
+          || line.startsWith("/*")) {
+        continue;
+      }
+      if (start == 0) {
+        boolean top = line.startsWith("export ") || LOCAL_TYPE.matcher(line).matches();
+        if (top) {
+          out.add(line.replaceAll("[\\s{=(]+$", ""));
+        }
+        members = top && depth > 0 && MEMBER_BLOCK.matcher(line).matches();
+      } else if (start == 1 && members && MEMBER_START.matcher(line).matches()) {
+        String member = line.replaceAll("\\s*(\\{|=>\\s*\\{?|=)\\s*$", "");
+        out.add("  " + (member.length() > 160 ? member.substring(0, 160) + "…" : member));
+      }
+      if (depth == 0 && members) {
+        out.add("}");
+        members = false;
+      }
+    }
+    return out;
+  }
+
+  // Opening minus closing braces on one line, outside string literals and line comments.
+  private static int braceDelta(String line) {
+    int delta = 0;
+    char quote = 0;
+    boolean escaped = false;
+    for (int i = 0; i < line.length(); i++) {
+      char c = line.charAt(i);
+      if (escaped) {
+        escaped = false;
+      } else if (quote != 0) {
+        if (c == '\\') {
+          escaped = true;
+        } else if (c == quote) {
+          quote = 0;
+        }
+      } else if (c == '"' || c == '\'' || c == '`') {
+        quote = c;
+      } else if (c == '/' && i + 1 < line.length() && line.charAt(i + 1) == '/') {
+        break;
+      } else if (c == '{') {
+        delta++;
+      } else if (c == '}') {
+        delta--;
+      }
+    }
+    return delta;
+  }
+
+  /**
+   * Returns a stylesheet's class names (what {@code styles.x} in a CSS module refers to), one line.
+   *
+   * @param content the stylesheet
+   * @return the outline lines: one line of class names, or none
+   */
+  static List<String> cssOutline(String content) {
+    Set<String> names = new LinkedHashSet<>();
+    Matcher m = CSS_CLASS.matcher(content.replaceAll("(?s)/\\*.*?\\*/", ""));
+    while (m.find()) {
+      names.add(m.group(1));
+    }
+    return names.isEmpty() ? List.of() : List.of("classes: ." + String.join(" .", names));
+  }
+
+  private static final Pattern CSS_CLASS = Pattern.compile("\\.(-?[A-Za-z_][\\w-]*)(?=[^{};]*\\{)");
 
   private static boolean isJavaDeclaration(String line) {
     if (line.startsWith("package ")
@@ -787,6 +894,51 @@ public class AppGenerator {
    */
   static boolean isBinary(String path) {
     return BINARY_EXTENSIONS.contains(extension(path));
+  }
+
+  /**
+   * Orders planned files so each is written after the files it uses: under {@code src/}, types and
+   * models, then API clients, services and utilities, hooks and state, shared components, pages,
+   * then {@code App} and the entry point ({@code main}, {@code index}); tests after everything.
+   * Other files keep the plan's order, first. In run 11 the plan had {@code App.tsx} sixth, before
+   * every page it renders, and the hooks last, after the pages using them: both were guessed.
+   *
+   * @param paths the planned paths
+   * @return the same paths, reordered (stable)
+   */
+  static List<String> generationOrder(List<String> paths) {
+    List<String> sorted = new ArrayList<>(paths);
+    sorted.sort(Comparator.comparingInt(AppGenerator::generationRank));
+    return sorted;
+  }
+
+  private static int generationRank(String path) {
+    if (isTestFile(path)) {
+      return 9;
+    }
+    if (!path.startsWith("src/") || path.startsWith("src/main/")) {
+      return 0;
+    }
+    String rest = path.substring(4);
+    int slash = rest.indexOf('/');
+    if (slash < 0) {
+      if (!SCRIPT_EXTENSIONS.contains(extension(rest))) {
+        return 1;
+      }
+      return switch (rest.substring(0, rest.indexOf('.'))) {
+        case "App" -> 7;
+        case "main", "index" -> 8;
+        default -> 1;
+      };
+    }
+    return switch (rest.substring(0, slash).toLowerCase(Locale.ROOT)) {
+      case "types", "models", "model", "interfaces" -> 1;
+      case "api", "services", "service", "client", "lib", "utils", "util", "config", "constants" ->
+          2;
+      case "hooks", "context", "contexts", "store", "state" -> 3;
+      case "components", "ui" -> 4;
+      default -> 5;
+    };
   }
 
   /**

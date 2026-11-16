@@ -281,7 +281,7 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   starts another file and is cut (a vitest test had been appended to a page); the import fixer moves an
   import of the app's own package only to another of its packages, never to a library class of the
   same name; and a method javac reports missing on one of the app's classes gets a repair line on that
-  class (`AppGenerator.missingMethodLines`). A build still failing is committed tagged `[does-not-compile]`, with the
+  class (`AppGenerator.missingMethodLines`). Run 11 added: a TypeScript file's declarations list the members of its exported objects, interfaces, types, classes and enums and its props interfaces, and a stylesheet's are its class names (`AppGenerator.scriptOutline`, `cssOutline`; the pages had guessed the API client's method names and `App.tsx` every page's props); files are written in dependency order, types → API clients and utilities → hooks → components → pages → `App` → entry point, tests last (`AppGenerator.generationOrder`); and a coder answer is capped at `ollama.coder-num-predict` tokens (12000), so a looping answer stops instead of running into the 10-minute timeout (run 11 lost 30 minutes to three). A build still failing is committed tagged `[does-not-compile]`, with the
   output in the report. npm runs with `--ignore-scripts`, since the packages are the model's
   choice; the build itself still runs generated code (Gradle scripts, Vite config), as every
   git-agent build check does.

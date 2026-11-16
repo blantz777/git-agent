@@ -202,13 +202,143 @@ class AppGeneratorTest {
     @Test
     @DisplayName("TypeScript: exports only; other files: first lines; capped")
     void otherKinds() {
-      String ts = "import x from 'y';\nexport function A() {\nexport const b =\nconst c = 1;\n";
+      String ts =
+          "import x from 'y';\nexport function A() {\n  return 1;\n}\nexport const b =\n"
+              + "const c = 1;\n";
       assertThat(AppGenerator.outline("src/a.tsx", ts))
           .isEqualTo("export function A()\nexport const b");
       assertThat(AppGenerator.outline("Makefile", "all:\n\techo")).isEqualTo("all:\n\techo");
-      String many = "export const a = 1;\n".repeat(AppGenerator.OUTLINE_LINES + 5);
-      assertThat(AppGenerator.outline("x.js", many).lines()).hasSize(AppGenerator.OUTLINE_LINES);
+      String many = "export const a = 1;\n".repeat(AppGenerator.SCRIPT_OUTLINE_LINES + 5);
+      assertThat(AppGenerator.outline("x.js", many).lines())
+          .hasSize(AppGenerator.SCRIPT_OUTLINE_LINES);
+      String css = "many\n".repeat(AppGenerator.OUTLINE_LINES + 5);
+      assertThat(AppGenerator.outline("x.txt", css).lines()).hasSize(AppGenerator.OUTLINE_LINES);
       assertThat(AppGenerator.outline("dir.d/file", "line")).isEqualTo("line");
+    }
+
+    @Test
+    @DisplayName("TypeScript: members of exported objects and types, local props types")
+    void scriptMembers() {
+      String client =
+          String.join(
+              "\n",
+              "import type { E } from './m';",
+              "// a comment {",
+              "export const employeeApi = {",
+              "  async list(): Promise<E[]> {",
+              "    const s = \"}\" + '{' + `x${1}`; // {",
+              "    return x;",
+              "  },",
+              "  /** doc */",
+              "  remove: (id: number) =>",
+              "    api.delete(id),",
+              "  get(id: number): Promise<E> {",
+              "    return y;",
+              "  },",
+              "  " + "veryLong".repeat(30) + ": 1,",
+              "};",
+              "interface ListProps {",
+              "  onAdd: () => void;",
+              "  items: E[];",
+              "}",
+              "export default function List({ onAdd }: ListProps) {",
+              "  return null;",
+              "}",
+              "export type Mode = 'a' | 'b';",
+              "export class Svc {",
+              "  run(): void {",
+              "    const o = {",
+              "      deep: 1,",
+              "    };",
+              "  }",
+              "}",
+              "export const Card = ({ title }: CardProps) => {",
+              "  const [open, setOpen] = useState(false);",
+              "};",
+              "function local() {",
+              "  return [",
+              "  ];",
+              "}");
+      List<String> lines = AppGenerator.outline("src/api/client.ts", client).lines().toList();
+      assertThat(lines)
+          .startsWith(
+              "export const employeeApi",
+              "  async list(): Promise<E[]>",
+              "  remove: (id: number)",
+              "  get(id: number): Promise<E>")
+          .contains(
+              "}",
+              "interface ListProps",
+              "  onAdd: () => void;",
+              "  items: E[];",
+              "export default function List({ onAdd }: ListProps)",
+              "export type Mode = 'a' | 'b';",
+              "export class Svc",
+              "  run(): void")
+          .contains("export const Card = ({ title }: CardProps) =>")
+          .noneMatch(l -> l.contains("deep") || l.contains("local") || l.contains("return"))
+          .noneMatch(l -> l.contains("useState"))
+          .noneMatch(l -> l.contains("api.delete") || l.contains("doc"));
+      assertThat(lines.stream().filter(l -> l.startsWith("  veryLong")).findFirst().orElseThrow())
+          .hasSize(163)
+          .endsWith("…");
+      // an extra closing brace doesn't go below the top level
+      assertThat(AppGenerator.outline("a.ts", "}\nexport const z = 1;"))
+          .isEqualTo("export const z = 1;");
+      assertThat(AppGenerator.outline("a.ts", "const s = '\\'{';\nexport const z = 1;"))
+          .isEqualTo("export const z = 1;");
+      assertThat(AppGenerator.outline("a.ts", "export const q = { a: 1 };\n"))
+          .isEqualTo("export const q = { a: 1 };");
+    }
+
+    @Test
+    @DisplayName("CSS: the class names, once each")
+    void cssClasses() {
+      String css =
+          "/* .commented { */\n.list, .item:hover {\n  color: red;\n}\n"
+              + ".item .badge-x {\n}\n@media (x) {\n  .list { a: b; }\n}\n.a1.b2 { }\n";
+      assertThat(AppGenerator.outline("src/A.module.css", css))
+          .isEqualTo("classes: .list .item .badge-x .a1 .b2");
+      assertThat(AppGenerator.outline("b.scss", "body { margin: 0.5em; }")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("generationOrder: used files first, App and entry point late, tests last")
+    void generationOrder() {
+      assertThat(
+              AppGenerator.generationOrder(
+                  List.of(
+                      "package.json",
+                      "src/main.tsx",
+                      "src/App.tsx",
+                      "src/App.test.tsx",
+                      "src/pages/Home.tsx",
+                      "src/hooks/useX.ts",
+                      "src/components/Btn.tsx",
+                      "src/api/client.ts",
+                      "src/types/models.ts",
+                      "src/index.css",
+                      "src/Makefile",
+                      "src/main/java/p/A.java",
+                      "src/test/java/p/ATest.java",
+                      "src/store/s.ts",
+                      "src/index.ts")))
+          .containsExactly(
+              "package.json",
+              "src/main/java/p/A.java",
+              "src/types/models.ts",
+              "src/index.css",
+              "src/Makefile",
+              "src/api/client.ts",
+              "src/hooks/useX.ts",
+              "src/store/s.ts",
+              "src/components/Btn.tsx",
+              "src/pages/Home.tsx",
+              "src/App.tsx",
+              "src/main.tsx",
+              "src/index.ts",
+              "src/App.test.tsx",
+              "src/test/java/p/ATest.java");
     }
 
     @Test

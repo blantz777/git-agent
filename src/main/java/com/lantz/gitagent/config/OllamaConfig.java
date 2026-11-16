@@ -49,6 +49,14 @@ public class OllamaConfig {
   @Value("${ollama.coder-num-ctx}")
   private int coderNumCtx;
 
+  /**
+   * Most tokens one coder answer may have. A file is a few thousand tokens; an answer that loops
+   * (repeating lines until the timeout) is cut here instead of costing the whole timeout and a
+   * retry: run 11 lost 30 minutes to three coder calls that ran into the 10-minute timeout.
+   */
+  @Value("${ollama.coder-num-predict:12000}")
+  private int coderNumPredict;
+
   @Value("${ollama.critic-model}")
   private String criticModel;
 
@@ -90,6 +98,7 @@ public class OllamaConfig {
         .baseUrl(baseUrl)
         .modelName(coderModel)
         .numCtx(coderNumCtx)
+        .numPredict(coderNumPredict)
         .timeout(timeout)
         .think(false)
         .truncate(false)

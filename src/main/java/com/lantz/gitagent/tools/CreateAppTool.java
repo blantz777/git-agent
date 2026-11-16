@@ -369,7 +369,7 @@ public class CreateAppTool {
     // Stage 2: Generate files — one call per planned file, or a single call as a fallback
     Map<String, String> files = new LinkedHashMap<>(generator.starterFiles(spec.type(), repoName));
     List<String> skipped = new ArrayList<>();
-    List<String> paths = AppGenerator.parsePlanPaths(plan, repoName);
+    List<String> paths = AppGenerator.generationOrder(AppGenerator.parsePlanPaths(plan, repoName));
     if (paths.isEmpty()) {
       log.warn("CreateAppTool: no file paths in plan — falling back to single-call generation");
       String generated =

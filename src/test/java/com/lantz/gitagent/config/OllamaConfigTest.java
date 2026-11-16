@@ -16,6 +16,7 @@ class OllamaConfigTest {
     ReflectionTestUtils.setField(c, "plannerNumCtx", 1024);
     ReflectionTestUtils.setField(c, "coderModel", "c");
     ReflectionTestUtils.setField(c, "coderNumCtx", 1024);
+    ReflectionTestUtils.setField(c, "coderNumPredict", 512);
     ReflectionTestUtils.setField(c, "criticModel", "k");
     ReflectionTestUtils.setField(c, "criticNumCtx", 1024);
     ReflectionTestUtils.setField(c, "timeout", Duration.ofSeconds(1));
