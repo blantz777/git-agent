@@ -71,7 +71,7 @@ public class OllamaConfig {
   @Value("${ollama.coder-repair-think:true}")
   private boolean coderRepairThink;
 
-  @Value("${ollama.coder-repair-num-predict:24000}")
+  @Value("${ollama.coder-repair-num-predict:12000}")
   private int coderRepairNumPredict;
 
   @Value("${ollama.escalation-base-url:http://defiant.blantz.net:11434}")
@@ -129,10 +129,12 @@ public class OllamaConfig {
    * Creates the coder model bean create_app's repair rounds rewrite files with: the coder's model
    * (or {@code ollama.coder-repair-model}, on the same host) and context, with thinking on ({@code
    * ollama.coder-repair-think}, default true) and room for it in the answer ({@code
-   * ollama.coder-repair-num-predict}, default 24000; Ollama counts thinking against {@code
+   * ollama.coder-repair-num-predict}, default 12000; Ollama counts thinking against {@code
    * num_predict}). A repair is "here's the error, fix the file", where reasoning should pay;
    * first-pass files stay on {@link #coderChatModel()} without it. Same {@code num_ctx}, so Ollama
-   * doesn't reload the model between the two.
+   * doesn't reload the model between the two. A failed call isn't retried: in run 26 four thinking
+   * repairs ran into the timeout and each retry did the same, 30 minutes a call; create_app falls
+   * back to the plain coder instead.
    *
    * @return a configured {@link OllamaChatModel} pointed at {@code ollama.base-url}
    */
@@ -147,6 +149,7 @@ public class OllamaConfig {
         .timeout(timeout)
         .think(coderRepairThink)
         .truncate(false)
+        .maxRetries(0)
         .build();
   }
 

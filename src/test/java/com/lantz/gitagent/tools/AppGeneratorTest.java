@@ -1326,6 +1326,34 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("a repair-coder call that fails (a timeout) falls back to the plain coder")
+    void failedRepairCallFallsBackToCoder() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "grep -q fixed src/a.ts || { echo 'src/a.ts(1,1): error TS1: bad'; exit 1; }");
+      AppGenerator g =
+          new AppGenerator(
+              git,
+              props,
+              new BuildVerifier(props),
+              GitFixture.model(p -> "1. src/a.ts — fix"),
+              GitFixture.model(p -> "const fixed = 2;"),
+              GitFixture.model(
+                  p -> {
+                    throw new IllegalStateException("request timed out");
+                  }),
+              GitFixture.model(p -> "escalation must not run"));
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(files.get("src/a.ts")).isEqualTo("const fixed = 2;");
+    }
+
+    @Test
     @DisplayName("withoutTrailingProse: markdown notes after the code go; code after it stays")
     void trailingProse() {
       List<String> notes = List.of("class A {", "}", "", "- **Note**: x", "## Why", "1. y");

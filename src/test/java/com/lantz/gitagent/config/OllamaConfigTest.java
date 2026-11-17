@@ -43,6 +43,9 @@ class OllamaConfigTest {
         .isEqualTo("qwen3-coder");
     ReflectionTestUtils.setField(other, "coderRepairModel", " ");
     assertThat(other.repairCoderChatModel().defaultRequestParameters().modelName()).isEqualTo("c");
+    // A timed-out repair isn't retried: the same long answer would time out again.
+    assertThat(ReflectionTestUtils.getField(other.repairCoderChatModel(), "maxRetries"))
+        .isEqualTo(0);
     OllamaConfig noThink = config(null);
     ReflectionTestUtils.setField(noThink, "coderRepairThink", false);
     assertThat(noThink.repairCoderChatModel().defaultRequestParameters().maxOutputTokens())

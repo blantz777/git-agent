@@ -611,7 +611,8 @@ public class AppGenerator {
    * git-agent.create-app.edit-min-lines} lines is fixed by edit blocks ({@link EditBlocks}): the
    * model writes only what changes, which is faster and can't damage the rest (runs 20–24: whole
    * rewrites came back with runaway closers, notes after the code, lost methods). When the answer
-   * has no edits that apply cleanly, the whole file is rewritten instead.
+   * has no edits that apply cleanly, the whole file is rewritten instead. When the repair coder's
+   * call fails (a timeout), the plain coder rewrites the file.
    *
    * @param spec the app
    * @param plan the plan
@@ -621,6 +622,20 @@ public class AppGenerator {
    * @return the fixed content, cleaned; blank if the coder produced nothing
    */
   String fixFile(Spec spec, String plan, Map<String, String> files, String path, String task) {
+    try {
+      return fixFileWithRepairCoder(spec, plan, files, path, task);
+    } catch (RuntimeException e) {
+      // A thinking repair can run into the timeout (run 26); the plain coder answers faster.
+      log.warn(
+          "AppGenerator: repair coder failed on {} ({}); rewriting it with the coder",
+          path,
+          e.getMessage());
+      return writeFile(spec, plan, files, path, task, files.get(path), coderModel);
+    }
+  }
+
+  private String fixFileWithRepairCoder(
+      Spec spec, String plan, Map<String, String> files, String path, String task) {
     String current = files.get(path);
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     if (current != null

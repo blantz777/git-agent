@@ -427,7 +427,7 @@ below is `${cluster.<key>:<fallback>}`, the fallback being used only for a stand
 | `ollama.planner-num-ctx` | `cluster.num-ctx.plan` | Planner context window (tokens) |
 | `ollama.coder-model` | `cluster.model.code` | Code gen, doc, tests, fix |
 | `ollama.coder-num-ctx` | `cluster.num-ctx.code` | Coder context window (tokens) |
-| `ollama.coder-repair-model` / `-think` / `-num-predict` | — (blank = coder model / `true` / `24000`) | create_app's repair coder (`repairCoderChatModel`): thinks before fixing; thinking counts against `num_predict` |
+| `ollama.coder-repair-model` / `-think` / `-num-predict` | — (blank = coder model / `true` / `12000`) | create_app's repair coder (`repairCoderChatModel`): thinks before fixing; thinking counts against `num_predict`. No retries; a failed call falls back to the plain coder |
 | `ollama.escalation-base-url` / `-model` / `-num-ctx` | `cluster.ollama.ultra128.url` / `cluster.model.brainiac` / `cluster.num-ctx.brainiac` | create_app's escalation model (`escalationChatModel`): diagnoses a round after one that made the build worse |
 | `ollama.critic-base-url` | `cluster.ollama.m2max.url` | Critic endpoint (critic node); blank = same as base-url |
 | `ollama.critic-model` | `cluster.model.critic` | Both critics use the same model |
