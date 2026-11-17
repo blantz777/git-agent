@@ -2052,6 +2052,9 @@ public class AppGenerator {
     ImportFixer.Fixes verifies = MockitoRepairs.unwantedVerifies(buildOutput, files);
     changed.putAll(verifies.changed());
     notes.addAll(verifies.notes());
+    ImportFixer.Fixes exists = MockitoRepairs.existenceStubs(buildOutput, files);
+    changed.putAll(exists.changed());
+    notes.addAll(exists.notes());
     ImportFixer.Fixes args = MockitoRepairs.argumentMatchers(files);
     changed.putAll(args.changed());
     notes.addAll(args.notes());

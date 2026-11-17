@@ -700,6 +700,104 @@ final class MockitoRepairs {
     return sb.toString();
   }
 
+  // A service test failing on a 404 thrown in a service method itself (not a lambda): "FAILED
+  // path Test.method(): …ResponseStatusException: 404 … (at
+  // pkg.FooServiceImpl.bars(Foo….java:94))".
+  private static final Pattern NOT_FOUND_IN_METHOD =
+      Pattern.compile(
+          "(?m)^FAILED (\\S+\\.java) \\w+\\.(\\w+)\\(\\): \\S*ResponseStatusException: 404 .*?\\(at"
+              + " [\\w.$]+\\.\\w+\\(([\\w$]+\\.java):(\\d+)\\)\\)");
+
+  // The guard a 404 follows: "if (!repo.existsById(id)) {".
+  private static final Pattern EXISTENCE_GUARD =
+      Pattern.compile("if\\s*\\(\\s*!\\s*(\\w+)\\.(exists\\w*)\\(");
+
+  /**
+   * Stubs an existence check a service test leaves out. A service that guards with {@code if
+   * (!repo.existsById(id)) throw 404} gets {@code false} from an unstubbed mock, so a test that
+   * stubbed only {@code findById} fails on the 404. The test gets {@code
+   * when(repo.existsById(any())).thenReturn(true)} as its first line (run 25's last failing test).
+   *
+   * @param buildOutput the failed build's output, with its "Failed tests" section
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test file
+   */
+  static ImportFixer.Fixes existenceStubs(String buildOutput, Map<String, String> files) {
+    Map<String, Integer> counts = new LinkedHashMap<>();
+    Matcher m = NOT_FOUND_IN_METHOD.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String test = m.group(1);
+      String main = mainFile(m.group(3), files);
+      if (files.get(test) == null || main == null) {
+        continue;
+      }
+      List<String> lines = files.get(main).lines().toList();
+      int row = Integer.parseInt(m.group(4));
+      if (row > lines.size()) {
+        continue;
+      }
+      Matcher g =
+          EXISTENCE_GUARD.matcher(
+              String.join("\n", lines.subList(Math.max(0, row - LOOKUP_LINES), row)));
+      String guard = null;
+      while (g.find()) {
+        guard = g.group(1) + "." + g.group(2);
+      }
+      String fixed = guard == null ? null : withExistenceStub(files.get(test), m.group(2), guard);
+      if (fixed != null) {
+        files.put(test, fixed);
+        counts.merge(test, 1, Integer::sum);
+      }
+    }
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    counts.forEach(
+        (test, n) -> {
+          String content =
+              withStaticImport(
+                  withStaticImport(files.get(test), "org.mockito.Mockito", "when"),
+                  "org.mockito.ArgumentMatchers",
+                  "any");
+          files.put(test, content);
+          changed.put(test, content);
+          notes.add(test + ": stubs the existence checks the code makes (" + n + ")");
+        });
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // The test with "when(guard(any())).thenReturn(true);" first in the method, or null when the
+  // mock isn't the test's, the method isn't there, or it already stubs the check.
+  private static String withExistenceStub(String content, String method, String guard) {
+    String mock = guard.substring(0, guard.indexOf('.'));
+    Matcher decl =
+        Pattern.compile(
+                "(?m)^([ \\t]*)void " + Pattern.quote(method) + "\\(\\)[^{\\n]*\\{[ \\t]*\\n")
+            .matcher(content);
+    if (!Pattern.compile("\\b" + Pattern.quote(mock) + "\\s*;").matcher(content).find()
+        || !decl.find()) {
+      return null;
+    }
+    int bodyEnd = matchingBrace(content, content.lastIndexOf('{', decl.end()));
+    if (bodyEnd < 0 || content.substring(decl.end(), bodyEnd).contains(guard + "(")) {
+      return null;
+    }
+    String stub = decl.group(1) + "  when(" + guard + "(any())).thenReturn(true);\n";
+    return content.substring(0, decl.end()) + stub + content.substring(decl.end());
+  }
+
+  private static int matchingBrace(String content, int open) {
+    int depth = 0;
+    for (int i = open; i < content.length(); i++) {
+      char c = content.charAt(i);
+      if (c == '{') {
+        depth++;
+      } else if (c == '}' && --depth == 0) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   private static String mainFile(String name, Map<String, String> files) {
     for (Map.Entry<String, String> f : files.entrySet()) {
       if (f.getKey().endsWith("/" + name)

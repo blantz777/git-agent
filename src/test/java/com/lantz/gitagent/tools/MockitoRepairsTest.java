@@ -259,6 +259,63 @@ class MockitoRepairsTest {
   }
 
   @Test
+  void existenceStubs() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/main/java/p/FooServiceImpl.java",
+        "class FooServiceImpl {\n" // 1
+            + "  List<Bar> bars(Long fooId) {\n" // 2
+            + "    if (!fooRepository.existsById(fooId)) {\n" // 3
+            + "      throw new ResponseStatusException(HttpStatus.NOT_FOUND, \"x\");\n" // 4
+            + "    }\n" // 5
+            + "    return List.of();\n" // 6
+            + "  }\n" // 7
+            + "  void plain(Long id) {\n" // 8
+            + "    throw new ResponseStatusException(HttpStatus.NOT_FOUND, \"y\");\n" // 9
+            + "  }\n" // 10
+            + "}\n");
+    files.put(
+        SERVICE_TEST,
+        "import static org.mockito.Mockito.when;\n"
+            + "class FooServiceTest {\n"
+            + "  @Mock FooRepository fooRepository;\n"
+            + "  @Test\n"
+            + "  void bars() {\n"
+            + "    when(fooRepository.findById(1L)).thenReturn(Optional.of(foo));\n"
+            + "    service.bars(1L);\n"
+            + "  }\n"
+            + "  @Test\n"
+            + "  void barsStubbed() {\n"
+            + "    when(fooRepository.existsById(1L)).thenReturn(false);\n"
+            + "  }\n"
+            + "}\n");
+    String fail =
+        "FAILED %s FooServiceTest.%s(): org.springframework.web.server.ResponseStatusException:"
+            + " 404 NOT_FOUND \"x\" (at p.FooServiceImpl.%s(FooServiceImpl.java:%d))\n";
+    String out =
+        String.format(fail, SERVICE_TEST, "bars", "bars", 4)
+            + String.format(fail, SERVICE_TEST, "bars", "bars", 4)
+            + String.format(fail, SERVICE_TEST, "barsStubbed", "bars", 4)
+            + String.format(fail, SERVICE_TEST, "missing", "bars", 4)
+            + String.format(fail, SERVICE_TEST, "bars", "plain", 9)
+            + String.format(fail, SERVICE_TEST, "bars", "bars", 99)
+            + String.format(fail, "src/test/java/p/Gone.java", "bars", "bars", 4);
+    ImportFixer.Fixes fixes = MockitoRepairs.existenceStubs(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(SERVICE_TEST);
+    assertThat(files.get(SERVICE_TEST))
+        .contains("import static org.mockito.ArgumentMatchers.any;")
+        .contains(
+            "  void bars() {\n"
+                + "    when(fooRepository.existsById(any())).thenReturn(true);\n"
+                + "    when(fooRepository.findById(1L))")
+        .containsOnlyOnce("existsById(any())")
+        .contains("when(fooRepository.existsById(1L)).thenReturn(false);");
+    assertThat(fixes.notes())
+        .containsExactly(SERVICE_TEST + ": stubs the existence checks the code makes (1)");
+    assertThat(MockitoRepairs.existenceStubs(null, files).changed()).isEmpty();
+  }
+
+  @Test
   void injectMocksInitializers() {
     String test =
         "class FooTest {\n  @Mock private Repo repo;\n\n  @InjectMocks\n"
