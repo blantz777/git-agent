@@ -1594,4 +1594,87 @@ class BuildRepairsTest {
             page + ": finds alerts and statuses by their text (they take no name from it)");
     assertThat(BuildRepairs.alertNames(null, files).changed()).isEmpty();
   }
+
+  @Test
+  void ambiguousTextQueries() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String page = "src/__tests__/EmployeeCreatePage.test.tsx";
+    files.put(
+        page,
+        "expect(screen.getByText('Create Employee')).toBeInTheDocument();\n"
+            + "const submitButton = screen.getByText('Create Employee');\n"
+            + "await user.click(screen.getByText(\"Create Employee\"));\n"
+            + "fireEvent.click(getByText('Create Employee'));\n"
+            + "expect(screen.getByText('Other')).toBeInTheDocument();\n");
+    String other = "src/__tests__/Other.test.tsx";
+    files.put(other, "screen.getByText('Save');\n");
+    String out =
+        " FAIL  src/__tests__/EmployeeCreatePage.test.tsx > Page > renders\n"
+            + "TestingLibraryElementError: Found multiple elements with the text: Create Employee\n"
+            + " FAIL  src/__tests__/EmployeeCreatePage.test.tsx > Page > submits\n"
+            + "TestingLibraryElementError: Found multiple elements with the text: Create Employee\n"
+            + " FAIL  src/__tests__/Other.test.tsx > Other > x\n"
+            + "TestingLibraryElementError: Found multiple elements with the role \"alert\"\n"
+            + " FAIL  src/__tests__/Gone.test.tsx > Gone > x\n"
+            + "TestingLibraryElementError: Found multiple elements with the text: Save\n";
+
+    ImportFixer.Fixes fixes = BuildRepairs.ambiguousTextQueries(out, files);
+
+    assertThat(fixes.changed()).containsOnlyKeys(page);
+    assertThat(files.get(page))
+        .isEqualTo(
+            "expect(screen.getAllByText('Create Employee')[0]).toBeInTheDocument();\n"
+                + "const submitButton = screen.getByRole('button', { name: 'Create Employee' });\n"
+                + "await user.click(screen.getByRole('button', { name: \"Create Employee\" }));\n"
+                + "fireEvent.click(getByRole('button', { name: 'Create Employee' }));\n"
+                + "expect(screen.getByText('Other')).toBeInTheDocument();\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            page + ": tells apart the elements that say \"Create Employee\" (the button by role)");
+    assertThat(files.get(other)).isEqualTo("screen.getByText('Save');\n");
+    assertThat(BuildRepairs.ambiguousTextQueries(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void run29And30Fixes_edgeCases() {
+    Map<String, String> hooks = new LinkedHashMap<>();
+    // An arrow hook that already imports useRef; a callback in a non-hook call's array stays.
+    hooks.put(
+        "src/hooks/usePoll.ts",
+        "import { useEffect, useRef } from 'react';\n"
+            + "export const usePoll = (onTick: () => void, wrap: (f: () => void) => void) => {\n"
+            + "  useEffect(() => {\n    onTick();\n  }, [onTick]);\n"
+            + "  helper(() => {\n    wrap(onTick);\n  }, [wrap]);\n};\n");
+    hooks.put("src/hooks/useNothing.ts", "export default function x(a: () => void) {}\n");
+    ImportFixer.Fixes h = BuildRepairs.unstableHookCallbacks(hooks);
+    assertThat(h.changed()).containsOnlyKeys("src/hooks/usePoll.ts");
+    assertThat(hooks.get("src/hooks/usePoll.ts"))
+        .startsWith("import { useEffect, useRef } from 'react';\n")
+        .contains("onTickRef.current();")
+        .contains("}, []);")
+        .contains("}, [wrap]);");
+
+    Map<String, String> routes = new LinkedHashMap<>();
+    routes.put(
+        "src/App.tsx",
+        "<Route path=\"/a/:id\" element={<APage />} />\n"
+            + "<Route path=\"/b/:id\" element={<BPage />} />\n"
+            + "<Route path=\"/c/:id\" element={<CPage />} />\n");
+    routes.put("src/pages/APage.tsx", "export function APage() { return null; }\n");
+    routes.put("src/pages/BPage.test.tsx", "function BPage() { useParams(); }\n");
+    routes.put("src/pages/CPage.tsx", "export const CPage = () => useParams();\n");
+    String test = "src/pages/X.test.tsx";
+    routes.put(test, "render(<MemoryRouter><APage /></MemoryRouter>);\n");
+    assertThat(BuildRepairs.routeParamsInTests(routes).changed()).isEmpty();
+
+    Map<String, String> tests = new LinkedHashMap<>();
+    tests.put(test, "screen.getByText('Other');\n");
+    String out =
+        " FAIL  src/pages/X.test.tsx > X > a\n"
+            + "Error: Unable to find role=\"alert\" and name `x`\n"
+            + " FAIL  src/pages/X.test.tsx > X > b\n"
+            + "Error: Found multiple elements with the text: Save\n";
+    assertThat(BuildRepairs.alertNames(out, tests).changed()).isEmpty();
+    assertThat(BuildRepairs.ambiguousTextQueries(out, tests).changed()).isEmpty();
+  }
 }

@@ -91,6 +91,47 @@ class BuildVerifierTest {
   }
 
   @Test
+  void longOutput_keepsTheFailureLinesBeforeTheTail() {
+    StringBuilder out = new StringBuilder();
+    out.append(" FAIL  src/a.test.tsx > A > shows the error\n")
+        .append("TestingLibraryElementError: Unable to find role=\"alert\"\n");
+    for (int i = 0; i < 300; i++) {
+      out.append("      <div>\n");
+    }
+    out.append("Error: No test suite found in file /w/app/src/b.test.tsx\n")
+        .append("src/c.ts(1,2): error TS2304: Cannot find name 'x'.\n")
+        .append("   × A > shows the error 12ms\n")
+        .append("     → expected 1 to be 2\n")
+        .append(" FAIL  src/a.test.tsx > A > shows the error\n");
+    for (int i = 0; i < 200; i++) {
+      out.append("      <span>\n");
+    }
+    out.append(" Tests  1 failed\n");
+
+    String kept = BuildVerifier.condense(out.toString());
+
+    assertThat(kept)
+        .startsWith(
+            " FAIL  src/a.test.tsx > A > shows the error\n"
+                + "TestingLibraryElementError: Unable to find role=\"alert\"\n"
+                + "Error: No test suite found in file /w/app/src/b.test.tsx\n"
+                + "src/c.ts(1,2): error TS2304: Cannot find name 'x'.\n"
+                + "   × A > shows the error 12ms\n"
+                + "     → expected 1 to be 2\n"
+                + "…\n")
+        .endsWith(" Tests  1 failed");
+    assertThat(kept.lines().count()).isEqualTo(6 + 1 + BuildVerifier.OUTPUT_TAIL_LINES);
+
+    StringBuilder many = new StringBuilder();
+    for (int i = 0; i < 500; i++) {
+      many.append("src/f").append(i).append(".ts(1,1): error TS1005: x\n");
+    }
+    assertThat(BuildVerifier.condense(many.toString()).lines().count())
+        .isEqualTo(BuildVerifier.KEY_LINES + 1 + BuildVerifier.OUTPUT_TAIL_LINES);
+    assertThat(BuildVerifier.condense("a\nb")).isEqualTo("a\nb");
+  }
+
+  @Test
   void missingTreeDir_failedCouldNotRun() {
     File missing = tmp.resolve("missing").toFile();
     BuildVerifier.Result r = verifier("true").verify(missing);

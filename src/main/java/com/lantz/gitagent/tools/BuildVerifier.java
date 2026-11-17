@@ -145,7 +145,7 @@ public class BuildVerifier {
     try {
       ProcessRunner.Result r =
           ProcessRunner.run(List.of("sh", "-c", command), treeDir, env, timeout);
-      String output = tail(r.stdoutText() + "\n" + r.stderr());
+      String output = condense(r.stdoutText() + "\n" + r.stderr());
       if (r.timedOut()) {
         return new Result(Status.FAILED, "Timed out after " + timeout + "\n" + output);
       }
@@ -215,12 +215,38 @@ public class BuildVerifier {
     return "\n\n---\n\n### Build output\n\n```\n" + result.output().strip() + "\n```\n";
   }
 
-  private static String tail(String text) {
-    List<String> lines = text.strip().lines().toList();
+  /** At most this many failure lines from before the tail are kept. */
+  static final int KEY_LINES = 60;
+
+  // A line that says what failed: compiler errors, vitest's FAIL headers, × results, → reasons,
+  // Gradle's FAILED tests.
+  private static final Pattern KEY_LINE =
+      Pattern.compile("(?i)error|^\\s*FAIL\\b|^\\s*[×✗]|^\\s*→|FAILED");
+
+  /**
+   * The end of a build's output, preceded by the lines before it that say what failed. A test run's
+   * last lines are often one Testing Library DOM dump, so the tail alone hid every failure's name
+   * and message from the repairs (run 30).
+   *
+   * @param text the whole output
+   * @return at most {@value #KEY_LINES} failure lines, then the last {@value #OUTPUT_TAIL_LINES}
+   */
+  static String condense(String text) {
+    List<String> lines = text.stripTrailing().lines().dropWhile(String::isBlank).toList();
     if (lines.size() <= OUTPUT_TAIL_LINES) {
       return String.join("\n", lines);
     }
-    return "…\n" + String.join("\n", lines.subList(lines.size() - OUTPUT_TAIL_LINES, lines.size()));
+    List<String> tail = lines.subList(lines.size() - OUTPUT_TAIL_LINES, lines.size());
+    List<String> key =
+        lines.subList(0, lines.size() - OUTPUT_TAIL_LINES).stream()
+            .filter(l -> KEY_LINE.matcher(l).find())
+            .distinct()
+            .limit(KEY_LINES)
+            .toList();
+    List<String> out = new ArrayList<>(key);
+    out.add("…");
+    out.addAll(tail);
+    return String.join("\n", out);
   }
 
   /**

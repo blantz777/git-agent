@@ -821,8 +821,10 @@ public class AppGenerator {
    * Cuts a coder answer down to one file: drops a leading {@code === FILE:} line, everything from a
    * later {@code === FILE:} or {@code === END ===} line, and a second copy of the file: in Java a
    * second {@code package} line; in TypeScript/JavaScript an {@code import} line after code, which
-   * starts another file (run 8 sent {@code EmployeesFormPage.tsx} twice, 80 duplicate-identifier
-   * errors; run 10 appended a vitest test to {@code SalaryRecordsPage.tsx}).
+   * starts another file (in a test, only an import it already has: tests import after their {@code
+   * vi.mock} calls, and run 30 lost four tests to that cut) (run 8 sent {@code
+   * EmployeesFormPage.tsx} twice, 80 duplicate-identifier errors; run 10 appended a vitest test to
+   * {@code SalaryRecordsPage.tsx}).
    *
    * @param path the file's path
    * @param content the coder's answer
@@ -838,13 +840,20 @@ public class AppGenerator {
     boolean script = SCRIPT_EXTENSIONS.contains(extension(path));
     boolean seenPackage = false;
     boolean seenCode = false;
+    // A test imports after its vi.mock calls, so there only a repeated import starts a copy.
+    boolean test = isTestFile(path);
+    Set<String> imports = new HashSet<>();
     for (int i = 0; i < lines.size(); i++) {
       String line = lines.get(i);
       String stripped = line.strip();
       boolean marker = stripped.startsWith(FILE_MARKER.strip()) || END_MARKER.equals(stripped);
+      boolean importLine = line.startsWith("import ");
       boolean secondCopy =
           (java && line.startsWith("package ") && seenPackage)
-              || (script && seenCode && line.startsWith("import "));
+              || (script && seenCode && importLine && (!test || imports.contains(line)));
+      if (importLine) {
+        imports.add(line);
+      }
       if (marker || secondCopy) {
         cut = i;
         break;
@@ -2043,7 +2052,8 @@ public class AppGenerator {
             BuildRepairs.emptyTestSuites(buildOutput, files),
             BuildRepairs.unstableHookCallbacks(files),
             BuildRepairs.routeParamsInTests(files),
-            BuildRepairs.alertNames(buildOutput, files))) {
+            BuildRepairs.alertNames(buildOutput, files),
+            BuildRepairs.ambiguousTextQueries(buildOutput, files))) {
       changed.putAll(f.changed());
       notes.addAll(f.notes());
     }
@@ -2951,13 +2961,18 @@ public class AppGenerator {
     }
   }
 
+  // Plain test output: no color codes, and Testing Library's DOM dump on a failed query cut from
+  // 7000 characters to 1500, so the failures themselves fit in the output the repairs read.
+  static final Map<String, String> QUIET_TEST_OUTPUT =
+      Map.of("NO_COLOR", "1", "FORCE_COLOR", "0", "COLORS", "false", "DEBUG_PRINT_LIMIT", "1500");
+
   private BuildVerifier.Result build(File repoDir, String command) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     String extra = cfg.getExtraPath() == null ? "" : cfg.getExtraPath().strip();
-    Map<String, String> env =
-        extra.isEmpty()
-            ? Map.of()
-            : Map.of("PATH", extra + File.pathSeparator + System.getenv().getOrDefault("PATH", ""));
+    Map<String, String> env = new LinkedHashMap<>(QUIET_TEST_OUTPUT);
+    if (!extra.isEmpty()) {
+      env.put("PATH", extra + File.pathSeparator + System.getenv().getOrDefault("PATH", ""));
+    }
     return verifier.run(repoDir, command, cfg.getBuildTimeout(), env);
   }
 }

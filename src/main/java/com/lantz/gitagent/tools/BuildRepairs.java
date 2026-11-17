@@ -1273,6 +1273,85 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  // vitest: " FAIL  tests/a.test.tsx > A > b" then "…Error: Found multiple elements with the text:
+  // X".
+  private static final Pattern AMBIGUOUS_TEXT_FAILURE =
+      Pattern.compile(
+          "(?m)^\\s*FAIL\\s+(\\S+)\\s+>.*\\n.*Found multiple elements with the text: (.+?)\\s*$");
+
+  // A line that clicks what it finds, or names it a button.
+  private static final Pattern BUTTON_USE =
+      Pattern.compile("(?i)click\\(|(?:button|submit|btn)\\w*\\s*=");
+
+  /**
+   * Tells apart the elements a test's {@code getByText('Create Employee')} found several of (the
+   * page heading and its submit button, run 30: seven tests): a query on a line that clicks or
+   * names a button becomes {@code getByRole('button', { name })}, any other {@code
+   * getAllByText(…)[0]}. Only in tests that failed that way, and only queries for exactly that
+   * string.
+   *
+   * @param buildOutput the build's output
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes ambiguousTextQueries(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Map<String, Set<String>> texts = new LinkedHashMap<>();
+    Matcher f = AMBIGUOUS_TEXT_FAILURE.matcher(buildOutput == null ? "" : buildOutput);
+    while (f.find()) {
+      texts.computeIfAbsent(f.group(1), k -> new LinkedHashSet<>()).add(f.group(2));
+    }
+    texts.forEach(
+        (path, found) -> {
+          String content = files.get(path);
+          if (content == null) {
+            return;
+          }
+          String next = content;
+          for (String text : found) {
+            String before = next;
+            next = disambiguated(next, text);
+            if (!next.equals(before)) {
+              notes.add(
+                  path
+                      + ": tells apart the elements that say \""
+                      + text
+                      + "\" (the button by role)");
+            }
+          }
+          if (!next.equals(content)) {
+            changed.put(path, next);
+          }
+        });
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Each getByText('text') rewritten by what its line does with the element.
+  private static String disambiguated(String content, String text) {
+    Pattern query = Pattern.compile("\\bgetByText\\((['\"])" + Pattern.quote(text) + "\\1\\)");
+    StringBuilder out = new StringBuilder();
+    for (String line : content.split("\n", -1)) {
+      Matcher q = query.matcher(line);
+      boolean button = BUTTON_USE.matcher(line).find();
+      StringBuilder l = new StringBuilder();
+      while (q.find()) {
+        String literal = q.group(1) + text + q.group(1);
+        q.appendReplacement(
+            l,
+            Matcher.quoteReplacement(
+                button
+                    ? "getByRole('button', { name: " + literal + " })"
+                    : "getAllByText(" + literal + ")[0]"));
+      }
+      q.appendTail(l);
+      out.append(l).append('\n');
+    }
+    out.setLength(out.length() - 1);
+    return out.toString();
+  }
+
   // A file's top-level type: "class FooTest {", "public final class FooTest extends …".
   private static final Pattern TOP_LEVEL_TYPE =
       Pattern.compile(

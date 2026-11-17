@@ -135,6 +135,20 @@ class AppGeneratorTest {
     }
 
     @Test
+    @DisplayName("a test's imports after its vi.mock calls are kept; a second copy is still cut")
+    void testImportsAfterMocks() {
+      String test =
+          "import { vi } from 'vitest';\n"
+              + "vi.mock('@/api/departmentApi', () => ({\n  listDepartments: vi.fn(),\n}));\n\n"
+              + "// Import the mocked function\n"
+              + "import { listDepartments } from '@/api/departmentApi';\n"
+              + "describe('x', () => {\n  it('y', () => {});\n});";
+      String path = "src/__tests__/DepartmentListPage.test.tsx";
+      assertThat(AppGenerator.singleFile(path, test)).isEqualTo(test);
+      assertThat(AppGenerator.singleFile(path, test + "\n" + test)).isEqualTo(test);
+    }
+
+    @Test
     @DisplayName("plain content is kept")
     void plain() {
       assertThat(AppGenerator.singleFile("a.ts", "export const a = 1;\n"))
