@@ -386,6 +386,57 @@ class CreateAppToolTest {
     }
 
     @Test
+    @DisplayName("layers are compiled and repaired as they're written; tests see the code")
+    void layeredGeneration() throws Exception {
+      props.getCreateApp().setBuildEnabled(true);
+      props.getCreateApp().setRepairRounds(0);
+      // "Compiles" unless a .ts file under src/ contains BAD; tsc-style error per such file.
+      props
+          .getCreateApp()
+          .setWebLayerCheckCommand(
+              "out=$(grep -rl BAD src --include=*.ts | sed 's/$/(1,1): error TS2304: bad/');"
+                  + " [ -z \"$out\" ] || { echo \"$out\"; exit 1; }");
+      props.getCreateApp().setWebBuildCommand("exit 0");
+      String plan =
+          "1. src/types/models.ts — types\n2. src/api/client.ts — client\n"
+              + "3. src/__tests__/client.test.ts — test";
+      CreateAppTool t =
+          tool(
+              plan,
+              p -> {
+                if (p.contains("Compiler errors for it")) {
+                  return "export const client = 1;";
+                }
+                if (p.contains("Now write the complete content of: src/api/client.ts")) {
+                  return "export const client = BAD;";
+                }
+                if (p.contains("The code this test covers")) {
+                  return "test('x', () => {});";
+                }
+                return "export type Model = { id: number };";
+              });
+      String report = t.createApp("A todo app", "todo", "react");
+      File repo = newDir("todo");
+      coderPrompts.forEach(
+          p ->
+              System.out.println(
+                  "DIAG PROMPT END: "
+                      + p.substring(Math.max(0, p.length() - 160)).replace('\n', ' ')));
+      System.out.println("DIAG REPORT: " + report.replace('\n', ' '));
+      assertThat(Files.readString(repo.toPath().resolve("src/api/client.ts")))
+          .isEqualTo("export const client = 1;\n");
+      assertThat(report)
+          .contains("**Layer checks**")
+          .contains(
+              "- repositories, clients and utilities: 1 error → 0 (rewrote src/api/client.ts)");
+      assertThat(coderPrompts)
+          .anyMatch(
+              p ->
+                  p.contains("The code this test covers")
+                      && p.contains("=== FILE: src/api/client.ts ==="));
+    }
+
+    @Test
     @DisplayName("per-file generation from the plan; binary and blank files skipped; committed")
     void perFileGeneration() throws Exception {
       String plan =
@@ -412,8 +463,10 @@ class CreateAppToolTest {
       String report = t.createApp("A todo app", " todo ", "react");
 
       File repo = newDir("todo");
+      // package.json is the scaffold's: the coder is never asked for it.
       assertThat(Files.readString(repo.toPath().resolve("package.json")))
-          .isEqualTo("{ \"name\": \"todo\" }\n");
+          .contains("\"name\": \"todo\"")
+          .contains("\"vite\"");
       assertThat(Files.readString(repo.toPath().resolve("src/App.tsx")))
           .isEqualTo("export const App = () => null;\n");
       assertThat(new File(repo, "public/logo.png")).doesNotExist();
@@ -426,15 +479,17 @@ class CreateAppToolTest {
       assertThat(git.run(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()).isEqualTo("main");
       assertThat(git.run(repo, "status", "--porcelain")).isEmpty();
 
-      // logo.png never sent to the coder; empty.ts and late.ts asked twice
-      assertThat(coderPrompts).hasSize(6);
-      assertThat(coderPrompts.get(0)).doesNotContain("Declarations of the other files");
-      assertThat(coderPrompts.get(1))
+      // package.json is scaffolded and logo.png binary: neither sent to the coder; empty.ts and
+      // late.ts asked twice
+      assertThat(coderPrompts).hasSize(5);
+      assertThat(coderPrompts).noneMatch(p -> p.contains("complete content of: package.json"));
+      assertThat(coderPrompts.get(0))
           .contains("Declarations of the other files")
           .contains("--- package.json")
           .contains("=== FILE: package.json ===")
           .contains("Tech stack: Vite 5 + React 18")
           .contains("proxies /api to the backend at http://localhost:8180")
+          .contains("Already written for you")
           .doesNotContain("API contract");
       assertThat(Files.readString(repo.toPath().resolve(".gitignore"))).contains("node_modules/");
       assertThat(new File(repo, "gradlew")).doesNotExist();
@@ -442,7 +497,7 @@ class CreateAppToolTest {
           .startsWith("# App scaffolded: todo")
           .contains("## todo (React (Vite + TypeScript))")
           .contains("**Local path:** `" + repo.getAbsolutePath() + "`")
-          .contains("**Files written:** 3")
+          .contains("**Files written:** 9")
           .contains("**Backend port:** 8180")
           .contains("**Build check:** skipped (disabled by git-agent.create-app.build-enabled)")
           .contains("npm install && npm run dev")
@@ -478,7 +533,7 @@ class CreateAppToolTest {
       assertThat(Files.readString(repo.toPath().resolve("a"))).isEqualTo("file a\n");
       assertThat(Files.readString(repo.toPath().resolve("empty.txt"))).isEqualTo("\n");
       assertThat(tmp.resolve("ws/new/escape.txt")).doesNotExist();
-      assertThat(report).contains("**Files written:** 4").doesNotContain("Not generated");
+      assertThat(report).contains("**Files written:** 8").doesNotContain("Not generated");
       assertThat(Files.readString(repo.toPath().resolve("gradlew"))).isNotEqualTo("fake\n");
       assertThat(git.run(repo, "ls-files")).doesNotContain("escape").contains("build.gradle.kts");
     }
@@ -505,6 +560,46 @@ class CreateAppToolTest {
           .contains("## shop-web (React")
           .contains("## shop-api (Spring Boot")
           .contains("ssh://git.example.test/shop-api.git");
+    }
+
+    @Test
+    @DisplayName("multiple types are generated at the same time; the report keeps their order")
+    void multipleTypesInParallel() {
+      java.util.concurrent.CountDownLatch apiStarted = new java.util.concurrent.CountDownLatch(1);
+      java.util.concurrent.atomic.AtomicBoolean overlapped =
+          new java.util.concurrent.atomic.AtomicBoolean();
+      CreateAppTool t =
+          tool(
+              "1. README.md — readme",
+              p -> {
+                if (p.contains("Repo name: shop-api")) {
+                  apiStarted.countDown();
+                } else {
+                  try {
+                    overlapped.set(apiStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                }
+                return "# readme";
+              });
+      String report = t.createApp("x", "shop", "react+backend");
+      assertThat(overlapped).isTrue();
+      assertThat(report.indexOf("## shop-web")).isLessThan(report.indexOf("## shop-api"));
+      props.getCreateApp().setParallelTypes(false);
+      assertThat(props.getCreateApp().isParallelTypes()).isFalse();
+    }
+
+    @Test
+    @DisplayName("one type failing fails the call")
+    void parallelFailure() {
+      CreateAppTool t =
+          tool(
+              "no paths here",
+              p -> p.contains("shop-api") ? "=== FILE: ../x ===\nx\n=== END ===" : "");
+      assertThatThrownBy(() -> t.createApp("x", "shop", "react+backend"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("no usable files");
     }
 
     @Test

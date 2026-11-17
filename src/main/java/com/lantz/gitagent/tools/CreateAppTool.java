@@ -8,9 +8,11 @@ import com.lantz.gitagent.util.LlmText;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -213,19 +215,21 @@ public class CreateAppTool {
     }
     result.append('\n');
 
+    List<AppGenerator.Spec> specs = new ArrayList<>();
     for (AppType type : types) {
       String repoName = repoName(name, type, multi);
-      log.info("CreateAppTool: scaffolding {} → {}", type.label, repoName);
-      AppGenerator.Spec spec =
+      specs.add(
           new AppGenerator.Spec(
               description,
               repoName,
               type,
               backendPort,
               contract,
-              AppGenerator.javaPackage(repoName));
-      ScaffoldResult scaffolded = scaffold(spec);
-      appendRepoReport(result, spec, scaffolded);
+              AppGenerator.javaPackage(repoName)));
+    }
+    List<ScaffoldResult> scaffolded = scaffoldAll(specs);
+    for (int i = 0; i < specs.size(); i++) {
+      appendRepoReport(result, specs.get(i), scaffolded.get(i));
     }
 
     return result.toString().strip();
@@ -343,7 +347,33 @@ public class CreateAppTool {
     return GitRef.resolveInside(new File(props.getWorkspace(), "new"), repoName);
   }
 
+  /**
+   * Scaffolds each repo, all at the same time when {@code git-agent.create-app.parallel-types} is
+   * on: while one app builds (npm, Gradle, layer checks), the other's files are written. The web
+   * app and the API share only the contract, which is written first.
+   */
+  private List<ScaffoldResult> scaffoldAll(List<AppGenerator.Spec> specs) {
+    if (specs.size() == 1 || !props.getCreateApp().isParallelTypes()) {
+      return specs.stream().map(this::scaffold).toList();
+    }
+    try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      List<java.util.concurrent.Future<ScaffoldResult>> futures =
+          specs.stream().map(spec -> pool.submit(() -> scaffold(spec))).toList();
+      List<ScaffoldResult> results = new ArrayList<>();
+      for (java.util.concurrent.Future<ScaffoldResult> future : futures) {
+        results.add(future.get());
+      }
+      return results;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while scaffolding", e);
+    } catch (java.util.concurrent.ExecutionException e) {
+      throw new IllegalStateException(e.getCause().getMessage(), e);
+    }
+  }
+
   private ScaffoldResult scaffold(AppGenerator.Spec spec) {
+    log.info("CreateAppTool: scaffolding {} → {}", spec.type().label, spec.repoName());
     String repoName = spec.repoName();
     File repoDir = repoDir(repoName);
     String contractBlock =
@@ -366,9 +396,17 @@ public class CreateAppTool {
                 generator.techNotes(spec.type(), spec.port(), spec.javaPackage()),
                 contractBlock));
 
-    // Stage 2: Generate files — one call per planned file, or a single call as a fallback
-    Map<String, String> files = new LinkedHashMap<>(generator.starterFiles(spec.type(), repoName));
+    // Stage 2: Write the scaffold, then generate the plan's files layer by layer, compiling and
+    // repairing each layer before the next (one call per planned file; a single call as fallback)
+    Map<String, String> files = new LinkedHashMap<>(generator.starterFiles(spec));
+    int scaffolded = files.size();
+    if (!repoDir.mkdirs()) {
+      throw new IllegalStateException("Cannot create " + repoDir);
+    }
+    AppGenerator.writeFiles(files, repoDir);
+    generator.addProvidedFiles(repoDir, spec.type(), spec.contract());
     List<String> skipped = new ArrayList<>();
+    List<String> layerNotes = new ArrayList<>();
     List<String> paths = AppGenerator.generationOrder(AppGenerator.parsePlanPaths(plan, repoName));
     if (paths.isEmpty()) {
       log.warn("CreateAppTool: no file paths in plan — falling back to single-call generation");
@@ -384,41 +422,50 @@ public class CreateAppTool {
       parseFiles(LlmText.prose(generated)).forEach(files::putIfAbsent);
       AppGenerator.PROVIDED.forEach(files::remove);
     } else {
+      List<String> todo = new ArrayList<>();
       for (String path : paths) {
-        if (AppGenerator.PROVIDED.contains(path) || files.containsKey(path)) {
+        if (AppGenerator.PROVIDED.contains(path)
+            || files.containsKey(path)
+            || generator.scaffolded(spec, path)) {
           continue;
         }
         if (isBinary(path)) {
           skipped.add(path);
-          continue;
+        } else {
+          todo.add(path);
         }
-        log.info("CreateAppTool: generating {}/{}", repoName, path);
-        String content =
-            generator.writeFile(
-                spec, plan, files, path, "Now write the complete content of: " + path, null);
-        if (content.isBlank()) {
-          // Run 18: one empty answer left SalaryRecordServiceImpl unwritten and five repair
-          // rounds couldn't recover. Ask once more.
-          log.warn("CreateAppTool: empty answer for {}/{}; asking again", repoName, path);
-          content =
-              generator.writeFile(
-                  spec, plan, files, path, "Now write the complete content of: " + path, null);
-        }
+      }
+      List<String> layer = new ArrayList<>();
+      for (int i = 0; i < todo.size(); i++) {
+        String path = todo.get(i);
+        String content = generate(spec, plan, files, path);
         if (content.isBlank()) {
           skipped.add(path);
         } else {
           files.put(path, content);
+          AppGenerator.writeFiles(Map.of(path, content), repoDir);
+          layer.add(path);
+        }
+        boolean layerEnds =
+            i == todo.size() - 1
+                || !AppGenerator.layerName(todo.get(i + 1)).equals(AppGenerator.layerName(path));
+        if (layerEnds && !layer.isEmpty()) {
+          Set<String> pending = new HashSet<>(todo.subList(i + 1, todo.size()));
+          layerNotes.addAll(
+              generator
+                  .checkLayer(spec, plan, repoDir, files, List.copyOf(layer), pending)
+                  .notes());
+          layer.clear();
         }
       }
     }
 
     // Stage 3: Write files
-    if (!repoDir.mkdirs()) {
-      throw new IllegalStateException("Cannot create " + repoDir);
-    }
     int written = AppGenerator.writeFiles(files, repoDir);
     log.info("CreateAppTool: wrote {} files to {}", written, repoDir);
-    if (written == 0) {
+    // The scaffold's files are always written; nothing beyond them means the coder produced
+    // nothing.
+    if (written <= scaffolded) {
       GitWorkspace.deleteTree(repoDir.toPath());
       throw new IllegalStateException(
           "The Coder produced no usable files for " + repoName + " — nothing was created");
@@ -441,7 +488,27 @@ public class CreateAppTool {
             + " [git-agent]"
             + (build.result().ok() ? "" : " [does-not-compile]"));
 
-    return new ScaffoldResult(repoDir.getAbsolutePath(), written, skipped, build);
+    return new ScaffoldResult(repoDir.getAbsolutePath(), written, skipped, layerNotes, build);
+  }
+
+  /**
+   * Writes one planned file: a test from the code it covers (written and compiled by now), any
+   * other file from the plan; asked once more when the answer is empty (run 18: one empty answer
+   * left SalaryRecordServiceImpl unwritten and five repair rounds couldn't recover).
+   */
+  private String generate(
+      AppGenerator.Spec spec, String plan, Map<String, String> files, String path) {
+    log.info("CreateAppTool: generating {}/{}", spec.repoName(), path);
+    String task =
+        AppGenerator.isTestFile(path)
+            ? AppGenerator.testTask(path, files)
+            : "Now write the complete content of: " + path;
+    String content = generator.writeFile(spec, plan, files, path, task, null);
+    if (content.isBlank()) {
+      log.warn("CreateAppTool: empty answer for {}/{}; asking again", spec.repoName(), path);
+      content = generator.writeFile(spec, plan, files, path, task, null);
+    }
+    return content;
   }
 
   private void appendRepoReport(
@@ -454,6 +521,11 @@ public class CreateAppTool {
       result.append("**Not generated (binary or failed):** ");
       scaffolded.skipped().forEach(f -> result.append('`').append(f).append("` "));
       result.append("  \n");
+    }
+    if (!scaffolded.layerNotes().isEmpty()) {
+      result.append("**Layer checks** (compiled and repaired as each layer was written):\n");
+      scaffolded.layerNotes().forEach(n -> result.append("- ").append(n).append('\n'));
+      result.append('\n');
     }
     result.append(scaffolded.build().report());
     result.append(BuildVerifier.failureSection(scaffolded.build().result()));
@@ -477,5 +549,9 @@ public class CreateAppTool {
   // ── Result type ───────────────────────────────────────────────────────────
 
   private record ScaffoldResult(
-      String path, int fileCount, List<String> skipped, AppGenerator.BuildOutcome build) {}
+      String path,
+      int fileCount,
+      List<String> skipped,
+      List<String> layerNotes,
+      AppGenerator.BuildOutcome build) {}
 }

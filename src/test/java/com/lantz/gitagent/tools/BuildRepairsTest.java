@@ -561,6 +561,34 @@ class BuildRepairsTest {
   }
 
   @Test
+  void namedAppExport() {
+    Map<String, String> fn =
+        new LinkedHashMap<>(
+            Map.of("src/App.tsx", "export default function App() {\n  return null;\n}\n"));
+    ImportFixer.Fixes fixes = BuildRepairs.namedAppExport(fn);
+    assertThat(fn.get("src/App.tsx"))
+        .isEqualTo("export function App() {\n  return null;\n}\n\nexport default App;\n");
+    assertThat(fixes.notes())
+        .containsExactly("src/App.tsx: exports App by name (src/main.tsx imports { App })");
+    Map<String, String> constant =
+        new LinkedHashMap<>(Map.of("src/App.tsx", "const App = () => null;\nexport default App;"));
+    BuildRepairs.namedAppExport(constant);
+    assertThat(constant.get("src/App.tsx"))
+        .isEqualTo("const App = () => null;\nexport default App;\nexport { App };\n");
+    for (String named :
+        new String[] {
+          "export function App() {}", "export const App = 1;", "export { App };", "x"
+        }) {
+      assertThat(
+              BuildRepairs.namedAppExport(new LinkedHashMap<>(Map.of("src/App.tsx", named)))
+                  .changed())
+          .as(named)
+          .isEmpty();
+    }
+    assertThat(BuildRepairs.namedAppExport(new LinkedHashMap<>()).changed()).isEmpty();
+  }
+
+  @Test
   void missingPackages_cases() {
     String out = "x(1,1): error TS2307: Cannot find module 'axios' or its";
     Map<String, String> devScope =

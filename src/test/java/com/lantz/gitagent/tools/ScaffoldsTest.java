@@ -1,0 +1,152 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class ScaffoldsTest {
+
+  private static final Scaffolds.Values VALUES =
+      new Scaffolds.Values("shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.0);
+
+  @Test
+  void backend_buildFilesAppAndConfig() {
+    Map<String, String> files = Scaffolds.files(AppType.BACKEND, VALUES);
+    assertThat(files)
+        .containsKeys(
+            "build.gradle.kts",
+            "settings.gradle.kts",
+            "src/main/resources/application.properties",
+            "src/main/java/com/example/shopapi/Application.java",
+            "src/main/java/com/example/shopapi/config/CorsConfig.java",
+            "src/test/java/com/example/shopapi/ApplicationTests.java");
+    assertThat(files.get("build.gradle.kts"))
+        .contains("id(\"org.springframework.boot\") version \"3.5.16\"")
+        .contains("id(\"io.spring.dependency-management\") version \"1.1.7\"")
+        .contains("JavaLanguageVersion.of(21)")
+        .doesNotContain("jacoco")
+        .doesNotContain("{{");
+    assertThat(files.get("settings.gradle.kts")).isEqualTo("rootProject.name = \"shop-api\"\n");
+    assertThat(files.get("src/main/resources/application.properties"))
+        .contains("server.port=8180")
+        .contains("spring.jpa.defer-datasource-initialization=true");
+    assertThat(files.get("src/main/java/com/example/shopapi/Application.java"))
+        .startsWith("package com.example.shopapi;")
+        .contains("@SpringBootApplication")
+        .contains("public class Application");
+    assertThat(files.get("src/main/java/com/example/shopapi/config/CorsConfig.java"))
+        .startsWith("package com.example.shopapi.config;")
+        .contains("http://localhost:5173");
+    files.values().forEach(content -> assertThat(content).doesNotContain("{{", "__package__"));
+  }
+
+  @Test
+  void backend_coverageGateWhenAMinimumIsSet() {
+    Scaffolds.Values gated =
+        new Scaffolds.Values("shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.8);
+    assertThat(Scaffolds.files(AppType.BACKEND, gated).get("build.gradle.kts"))
+        .contains("jacoco")
+        .contains("minimum = \"0.8\".toBigDecimal()")
+        .contains("tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }");
+  }
+
+  @Test
+  void react_configEntryAndTestSetup() throws Exception {
+    Map<String, String> files = Scaffolds.files(AppType.REACT, VALUES);
+    assertThat(files)
+        .containsOnlyKeys(
+            "package.json",
+            "tsconfig.json",
+            "vite.config.ts",
+            "index.html",
+            "src/main.tsx",
+            "src/vite-env.d.ts",
+            "src/setupTests.ts");
+    JsonNode pkg = new ObjectMapper().readTree(files.get("package.json"));
+    assertThat(pkg.path("name").asText()).isEqualTo("shop-api");
+    assertThat(pkg.path("dependencies").has("react")).isTrue();
+    assertThat(pkg.path("devDependencies").has("@vitejs/plugin-react")).isTrue();
+    assertThat(pkg.path("devDependencies").has("@testing-library/jest-dom")).isTrue();
+    assertThat(pkg.path("devDependencies").has("@types/node")).isTrue();
+    pkg.path("dependencies").forEach(v -> assertThat(v.asText()).doesNotContain("latest"));
+    JsonNode tsconfig = new ObjectMapper().readTree(files.get("tsconfig.json"));
+    assertThat(tsconfig.path("compilerOptions").path("baseUrl").asText()).isEqualTo(".");
+    assertThat(files.get("vite.config.ts"))
+        .contains("http://localhost:8180")
+        .contains("setupFiles: './src/setupTests.ts'");
+    assertThat(files.get("src/main.tsx")).contains("import { App } from './App';");
+    assertThat(files.get("src/vite-env.d.ts")).contains("vite/client");
+    assertThat(files.get("src/setupTests.ts")).contains("@testing-library/jest-dom/vitest");
+  }
+
+  @Test
+  void reactNative_none() {
+    assertThat(Scaffolds.files(AppType.REACT_NATIVE, VALUES)).isEmpty();
+    assertThat(Scaffolds.covers(AppType.REACT_NATIVE, VALUES, "package.json")).isFalse();
+    assertThat(Scaffolds.notes(AppType.REACT_NATIVE, VALUES)).isEmpty();
+  }
+
+  @Test
+  void covers_scaffoldPathsAndTheirStandIns() {
+    for (String path :
+        new String[] {
+          "build.gradle.kts",
+          "build.gradle",
+          "settings.gradle",
+          "src/main/resources/application.yml",
+          "src/main/resources/application.properties",
+          "src/main/java/com/example/shopapi/ShopApiApplication.java",
+          "src/main/java/com/example/shopapi/Application.java",
+          "src/test/java/com/example/shopapi/ShopApiApplicationTests.java"
+        }) {
+      assertThat(Scaffolds.covers(AppType.BACKEND, VALUES, path)).as(path).isTrue();
+    }
+    for (String path :
+        new String[] {
+          "src/main/java/com/example/shopapi/service/EmployeeService.java",
+          "src/main/java/com/example/shopapi/config/ApplicationConfig.java",
+          "src/main/resources/data.sql"
+        }) {
+      assertThat(Scaffolds.covers(AppType.BACKEND, VALUES, path)).as(path).isFalse();
+    }
+    for (String path :
+        new String[] {
+          "package.json",
+          "tsconfig.json",
+          "tsconfig.node.json",
+          "vite.config.ts",
+          "vitest.config.ts",
+          "index.html",
+          "src/main.tsx",
+          "src/vite-env.d.ts",
+          "src/setupTests.ts",
+          "src/test/setup.ts"
+        }) {
+      assertThat(Scaffolds.covers(AppType.REACT, VALUES, path)).as(path).isTrue();
+    }
+    assertThat(Scaffolds.covers(AppType.REACT, VALUES, "src/App.tsx")).isFalse();
+  }
+
+  @Test
+  void missingResource_fails() {
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> Scaffolds.read("nope/files.txt"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("nope/files.txt");
+  }
+
+  @Test
+  void notes_tellThePlannerWhatIsWritten() {
+    assertThat(Scaffolds.notes(AppType.BACKEND, VALUES))
+        .contains("com.example.shopapi.Application")
+        .contains("application.properties")
+        .contains("CorsConfig");
+    assertThat(Scaffolds.notes(AppType.REACT, VALUES))
+        .contains("src/main.tsx")
+        .contains("export function App")
+        .contains("BrowserRouter");
+  }
+}

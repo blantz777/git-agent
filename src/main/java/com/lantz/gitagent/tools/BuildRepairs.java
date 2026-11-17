@@ -517,6 +517,41 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  private static final Pattern NAMED_APP =
+      Pattern.compile("export\\s+(?:function|const|class)\\s+App\\b|export\\s*\\{[^}]*\\bApp\\b");
+
+  /**
+   * Gives {@code src/App.tsx} the named export the scaffold's {@code src/main.tsx} imports ({@code
+   * import { App } from './App'}) when the coder wrote only a default export: {@code export default
+   * function App} becomes {@code export function App} plus {@code export default App}, and a bare
+   * {@code export default App;} gains {@code export { App };}.
+   *
+   * @param files the project's files; a changed {@code App.tsx} is updated here
+   * @return the changed file and a note, or nothing
+   */
+  static ImportFixer.Fixes namedAppExport(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    String path = "src/App.tsx";
+    String content = files.get(path);
+    if (content != null && !NAMED_APP.matcher(content).find()) {
+      String fixed = null;
+      if (content.contains("export default function App")) {
+        fixed =
+            content.replace("export default function App", "export function App").stripTrailing()
+                + "\n\nexport default App;\n";
+      } else if (content.matches("(?s).*export\\s+default\\s+App\\s*;?.*")) {
+        fixed = content.stripTrailing() + "\nexport { App };\n";
+      }
+      if (fixed != null) {
+        changed.put(path, fixed);
+        notes.add(path + ": exports App by name (src/main.tsx imports { App })");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   // A top-level "void name;" line, which coders add to mark names used.
   private static final Pattern VOID_LINE = Pattern.compile("(?m)^void [\\w$.]+;[ \\t]*\\R?");
 

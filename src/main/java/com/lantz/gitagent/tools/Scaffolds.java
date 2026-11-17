@@ -1,0 +1,194 @@
+package com.lantz.gitagent.tools;
+
+import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * The known-good build and config files git-agent writes for a new app, so the coder writes only
+ * the app's own code. Runs 19–24 spent many repair rounds on coder-written {@code package.json},
+ * {@code tsconfig.json}, {@code vite.config.ts}, a missing {@code vite-env.d.ts} or test setup, and
+ * Spring config; each of those is fixed here instead.
+ *
+ * <p>The templates are resources under {@code scaffolds/<stack>/} (see its README), listed in
+ * {@code files.txt}, with {@code {{name}}} placeholders filled from {@link Values}.
+ */
+final class Scaffolds {
+
+  private static final String ROOT = "/scaffolds/";
+
+  /**
+   * What the templates are filled with.
+   *
+   * @param repoName the repo name
+   * @param port the backend port
+   * @param javaPackage the base Java package (backend)
+   * @param springBootVersion the Spring Boot plugin version
+   * @param dependencyManagementVersion the dependency-management plugin version
+   * @param javaVersion the Java toolchain version
+   * @param coverageMinimum the backend's JaCoCo line-coverage gate, 0 for none
+   */
+  record Values(
+      String repoName,
+      int port,
+      String javaPackage,
+      String springBootVersion,
+      String dependencyManagementVersion,
+      int javaVersion,
+      double coverageMinimum) {}
+
+  private Scaffolds() {}
+
+  /**
+   * The scaffold files for a stack, filled in.
+   *
+   * @param type the app type
+   * @param values what the placeholders become
+   * @return path → content, in {@code files.txt} order; empty for a stack without a scaffold
+   */
+  static Map<String, String> files(AppType type, Values values) {
+    Map<String, String> files = new LinkedHashMap<>();
+    String stack = stack(type);
+    if (stack == null) {
+      return files;
+    }
+    String packagePath = values.javaPackage().replace('.', '/');
+    for (String path : read(stack + "/files.txt").lines().map(String::strip).toList()) {
+      if (!path.isEmpty()) {
+        files.put(path.replace("__package__", packagePath), fill(read(stack + "/" + path), values));
+      }
+    }
+    return files;
+  }
+
+  /**
+   * Whether a planned file is one the scaffold writes, or a stand-in for one under another name (an
+   * {@code XxxApplication.java}, an {@code application.yml}, a {@code vitest.config.ts}): the coder
+   * skips those, so the app never has two application classes or two Vite configs.
+   *
+   * @param type the app type
+   * @param values the scaffold's values (for the Java package)
+   * @param path the planned path
+   * @return whether the scaffold covers it
+   */
+  static boolean covers(AppType type, Values values, String path) {
+    return switch (type) {
+      case BACKEND -> backendCovers(values.javaPackage().replace('.', '/'), path);
+      case REACT -> REACT_COVERED.matcher(path).matches();
+      case REACT_NATIVE -> false;
+    };
+  }
+
+  /**
+   * One paragraph for the planner and the coder: which files are already written and what they
+   * hold, so the plan leaves them out and the code fits them.
+   *
+   * @param type the app type
+   * @param values the scaffold's values
+   * @return the note, or empty for a stack without a scaffold
+   */
+  static String notes(AppType type, Values values) {
+    return switch (type) {
+      case BACKEND ->
+          "Already written for you (do not list or rewrite them): build.gradle.kts,"
+              + " settings.gradle.kts, src/main/resources/application.properties (server.port="
+              + values.port()
+              + ", in-memory H2, Hibernate creates the tables and a data.sql, if you write one,"
+              + " seeds them afterwards), the application class "
+              + values.javaPackage()
+              + ".Application, "
+              + values.javaPackage()
+              + ".config.CorsConfig (CORS for http://localhost:5173 on /api/**) and the test "
+              + values.javaPackage()
+              + ".ApplicationTests.";
+      case REACT ->
+          "Already written for you (do not list or rewrite them): package.json (react, react-dom,"
+              + " react-router-dom 6, vite, vitest, Testing Library with jest-dom, jsdom),"
+              + " tsconfig.json (strict, the @/ alias for src/, Vitest globals), vite.config.ts"
+              + " (the /api proxy, Vitest with jsdom and src/setupTests.ts), index.html,"
+              + " src/vite-env.d.ts, src/setupTests.ts and src/main.tsx, which renders <App /> from"
+              + " './App': so src/App.tsx must `export function App` and wrap its routes in"
+              + " BrowserRouter.";
+      case REACT_NATIVE -> "";
+    };
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  private static final Pattern REACT_COVERED =
+      Pattern.compile(
+          "package\\.json|tsconfig[\\w.-]*\\.json|vite(st)?\\.config\\.[cm]?[jt]s|index\\.html"
+              + "|src/main\\.[jt]sx?|src/vite-env\\.d\\.ts|src/setupTests\\.[jt]sx?"
+              + "|src/test/setup\\.[jt]sx?");
+
+  private static boolean backendCovers(String packagePath, String path) {
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+    return path.matches("(build|settings)\\.gradle(\\.kts)?")
+        || path.matches("src/main/resources/application\\.(properties|ya?ml)")
+        || ("src/main/java/" + packagePath).equals(dir) && name.endsWith("Application.java")
+        || ("src/test/java/" + packagePath).equals(dir)
+            && name.matches("\\w*ApplicationTests?\\.java")
+        || ("src/main/java/" + packagePath + "/config").equals(dir)
+            && "CorsConfig.java".equals(name);
+  }
+
+  private static String stack(AppType type) {
+    return switch (type) {
+      case BACKEND -> "backend";
+      case REACT -> "react";
+      case REACT_NATIVE -> null;
+    };
+  }
+
+  private static String fill(String template, Values v) {
+    boolean gated = v.coverageMinimum() > 0;
+    return template
+        .replace("{{repoName}}", v.repoName())
+        .replace("{{port}}", Integer.toString(v.port()))
+        .replace("{{javaPackage}}", v.javaPackage())
+        .replace("{{springBootVersion}}", v.springBootVersion())
+        .replace("{{dependencyManagementVersion}}", v.dependencyManagementVersion())
+        .replace("{{javaVersion}}", Integer.toString(v.javaVersion()))
+        .replace("{{jacocoPlugin}}", gated ? "\n    jacoco" : "")
+        .replace("{{coverageGate}}", gated ? coverageGate(v.coverageMinimum()) : "");
+  }
+
+  private static String coverageGate(double minimum) {
+    return """
+
+        tasks.test { finalizedBy(tasks.jacocoTestReport) }
+
+        tasks.jacocoTestCoverageVerification {
+            violationRules {
+                rule {
+                    limit {
+                        counter = "LINE"
+                        minimum = "%s".toBigDecimal()
+                    }
+                }
+            }
+        }
+
+        tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
+        """
+        .formatted(String.format(Locale.ROOT, "%s", minimum));
+  }
+
+  static String read(String resource) {
+    try (InputStream in = Scaffolds.class.getResourceAsStream(ROOT + resource)) {
+      if (in == null) {
+        throw new IllegalStateException("Missing scaffold resource " + ROOT + resource);
+      }
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+}

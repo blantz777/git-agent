@@ -160,10 +160,19 @@ public class AppGenerator {
           + "%s"
           + "%s"
           + "%s\n\n"
-          + "Output ONLY the complete content of %s: that one file, once, with no explanation, no "
+          + "%s";
+
+  // How a whole-file answer must look (FILE_PROMPT's closing).
+  private static final String WHOLE_FILE =
+      "Output ONLY the complete content of %s: that one file, once, with no explanation, no "
           + "markdown fences and no \"=== FILE\" or \"=== END\" markers. Use realistic, working "
           + "code consistent with the plan, the contract and the other files (the same class, "
           + "method, field, export and endpoint names), not placeholders or TODO stubs.";
+
+  // How an edit answer must look (FILE_PROMPT's closing for a repair by edits).
+  private static final String EDITS =
+      "Change only what the errors need in %s and keep the rest of it as it is.\n"
+          + EditBlocks.PROMPT_FORMAT;
 
   private static final String CONTRACT_PROMPT =
       "You are an API designer. Write the OpenAPI 3.0.3 contract, in YAML, for the REST API of "
@@ -228,6 +237,13 @@ public class AppGenerator {
           + " drop or rewrite a test of something that does not exist.\n\n"
           + "The code this test uses, as it is:\n\n%s\n"
           + "Write the complete corrected content of: %s";
+
+  private static final String TEST_TASK =
+      "The app's code below compiles. Write the tests for it: call the classes, methods,"
+          + " constructors and exports exactly as they are declared (names, parameter order and"
+          + " types), stub only what the code under test calls, and test only what exists.\n\n"
+          + "The code this test covers, as it is:\n\n%s\n"
+          + "Now write the complete content of: %s";
 
   // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -302,6 +318,7 @@ public class AppGenerator {
   private final OllamaChatModel plannerModel;
   private final OllamaChatModel coderModel;
   private final OllamaChatModel repairCoderModel;
+  private final OllamaChatModel escalationModel;
   private final ImportFixer importFixer;
 
   /**
@@ -319,11 +336,11 @@ public class AppGenerator {
       BuildVerifier verifier,
       OllamaChatModel plannerModel,
       OllamaChatModel coderModel) {
-    this(git, props, verifier, plannerModel, coderModel, coderModel);
+    this(git, props, verifier, plannerModel, coderModel, coderModel, plannerModel);
   }
 
   /**
-   * Creates the generator with a separate coder for repair rounds.
+   * Creates the generator with a separate coder for repair rounds and a model to escalate to.
    *
    * @param git runs git in generated repos
    * @param props git-agent configuration ({@code git-agent.create-app.*})
@@ -331,6 +348,7 @@ public class AppGenerator {
    * @param plannerModel designs plans, contracts and repairs
    * @param coderModel writes files
    * @param repairCoderModel rewrites files in repair rounds (thinking on)
+   * @param escalationModel diagnoses a round after one that made the build worse
    */
   @org.springframework.beans.factory.annotation.Autowired
   public AppGenerator(
@@ -339,13 +357,15 @@ public class AppGenerator {
       BuildVerifier verifier,
       @Qualifier("plannerChatModel") OllamaChatModel plannerModel,
       @Qualifier("coderChatModel") OllamaChatModel coderModel,
-      @Qualifier("repairCoderChatModel") OllamaChatModel repairCoderModel) {
+      @Qualifier("repairCoderChatModel") OllamaChatModel repairCoderModel,
+      @Qualifier("escalationChatModel") OllamaChatModel escalationModel) {
     this.git = git;
     this.props = props;
     this.verifier = verifier;
     this.plannerModel = plannerModel;
     this.coderModel = coderModel;
     this.repairCoderModel = repairCoderModel;
+    this.escalationModel = escalationModel;
     this.importFixer = new ImportFixer(this::testClasspath);
   }
 
@@ -359,14 +379,17 @@ public class AppGenerator {
    * @return the notes
    */
   String techNotes(AppType type, int port, String javaPackage) {
+    String scaffold = Scaffolds.notes(type, scaffoldValues("", port, javaPackage));
+    return stackNotes(type, port, javaPackage) + (scaffold.isEmpty() ? "" : " " + scaffold);
+  }
+
+  private String stackNotes(AppType type, int port, String javaPackage) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     return switch (type) {
       case REACT ->
-          "Vite 5 + React 18 + TypeScript (strict). Functional components and React hooks. Use the"
-              + " @/ path alias for src/ in both vite.config.ts and tsconfig.json; tsconfig.json"
-              + " does not reference other tsconfig files, has no \"types\" list, and leaves"
-              + " noUnusedLocals and noUnusedParameters off. Use named exports (export function"
-              + " Name) and import them by name. Every package you import is in package.json,"
+          "Vite 5 + React 18 + TypeScript (strict). Functional components and React hooks. Import"
+              + " src/ modules with the @/ alias or relative paths. Use named exports (export"
+              + " function Name) and import them by name. Every package you import is in package.json,"
               + " and every local module you import is a file in the plan. Style with plain CSS"
               + " modules unless the description names a UI library. devDependencies hold only what"
               + " the build and the tests need: no linters or formatters; with @testing-library/react"
@@ -445,62 +468,41 @@ public class AppGenerator {
   }
 
   /**
-   * Returns the build files git-agent writes for a backend instead of the coder: {@code
-   * build.gradle.kts} (the stack's plugins, Java toolchain and a fixed set of starters) and {@code
-   * settings.gradle.kts}. In the 2026-11-13 run a coder-written {@code build.gradle.kts} had an
-   * invalid block that three repair rounds didn't fix. A repair round may still change them.
+   * Returns the files git-agent writes for a new app instead of the coder: the stack's {@link
+   * Scaffolds} (build files, config, entry point, test setup). A repair round may still change
+   * them.
    *
-   * @param type the app type
-   * @param repoName the repo, used as the Gradle project name
-   * @return path → content; empty for a frontend
+   * @param spec the app
+   * @return path → content; empty for a stack without a scaffold
    */
-  Map<String, String> starterFiles(AppType type, String repoName) {
-    if (type != AppType.BACKEND) {
-      return Map.of();
-    }
+  Map<String, String> starterFiles(Spec spec) {
+    return Scaffolds.files(
+        spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()));
+  }
+
+  /**
+   * Whether the scaffold already covers a planned file (the file itself, or a stand-in such as
+   * {@code ShopApplication.java} or {@code vitest.config.ts}), so the coder skips it.
+   *
+   * @param spec the app
+   * @param path the planned path
+   * @return whether to skip it
+   */
+  boolean scaffolded(Spec spec, String path) {
+    return Scaffolds.covers(
+        spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()), path);
+  }
+
+  private Scaffolds.Values scaffoldValues(String repoName, int port, String javaPackage) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
-    String build =
-        """
-        plugins {
-            java
-            id("org.springframework.boot") version "%s"
-            id("io.spring.dependency-management") version "%s"
-        }
-
-        group = "com.example"
-        version = "0.0.1-SNAPSHOT"
-
-        java {
-            toolchain {
-                languageVersion = JavaLanguageVersion.of(%d)
-            }
-        }
-
-        repositories {
-            mavenCentral()
-        }
-
-        dependencies {
-            implementation("org.springframework.boot:spring-boot-starter-web")
-            implementation("org.springframework.boot:spring-boot-starter-validation")
-            implementation("org.springframework.boot:spring-boot-starter-data-jpa")
-            runtimeOnly("com.h2database:h2")
-            testImplementation("org.springframework.boot:spring-boot-starter-test")
-            testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-        }
-
-        tasks.withType<Test> {
-            useJUnitPlatform()
-        }
-        """
-            .formatted(
-                cfg.getSpringBootVersion(),
-                cfg.getDependencyManagementVersion(),
-                cfg.getJavaVersion());
-    Map<String, String> files = new LinkedHashMap<>();
-    files.put("build.gradle.kts", build);
-    files.put("settings.gradle.kts", "rootProject.name = \"" + repoName + "\"\n");
-    return files;
+    return new Scaffolds.Values(
+        repoName,
+        port,
+        javaPackage == null ? "" : javaPackage,
+        cfg.getSpringBootVersion(),
+        cfg.getDependencyManagementVersion(),
+        cfg.getJavaVersion(),
+        cfg.getCoverageMinimum());
   }
 
   /**
@@ -555,6 +557,18 @@ public class AppGenerator {
       String task,
       String current,
       OllamaChatModel coder) {
+    String prompt = filePrompt(spec, plan, files, path, task, current, WHOLE_FILE);
+    return clean(path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coder, prompt))));
+  }
+
+  private String filePrompt(
+      Spec spec,
+      String plan,
+      Map<String, String> files,
+      String path,
+      String task,
+      String current,
+      String closing) {
     String contractBlock =
         spec.contract().isBlank()
             ? ""
@@ -571,24 +585,71 @@ public class AppGenerator {
             MIN_CONTEXT_CHARS,
             CONTEXT_BUDGET_CHARS - spec.contract().length() - currentBlock.length());
     String context = filesContext(files, path, budget, task);
-    String prompt =
-        String.format(
-            FILE_PROMPT,
-            spec.description(),
-            spec.repoName(),
-            techNotes(spec.type(), spec.port(), spec.javaPackage()),
-            contractBlock,
-            plan.strip(),
-            context,
-            currentBlock,
-            task,
-            path);
-    return checkedJson(
-        path,
-        tidyExports(
-            path,
-            BuildRepairs.withoutVoidLines(
-                path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coder, prompt))))));
+    return String.format(
+        FILE_PROMPT,
+        spec.description(),
+        spec.repoName(),
+        techNotes(spec.type(), spec.port(), spec.javaPackage()),
+        contractBlock,
+        plan.strip(),
+        context,
+        currentBlock,
+        task,
+        String.format(closing, path));
+  }
+
+  // A task's closing request for the whole file, which an edit answer replaces.
+  private static final Pattern WHOLE_ASK =
+      Pattern.compile("\\s*(?:Write|Now write) the complete (?:corrected )?content of: \\S+\\s*$");
+
+  private String clean(String path, String content) {
+    return checkedJson(path, tidyExports(path, BuildRepairs.withoutVoidLines(path, content)));
+  }
+
+  /**
+   * Has the repair coder fix one file for the errors in {@code task}. A file of at least {@code
+   * git-agent.create-app.edit-min-lines} lines is fixed by edit blocks ({@link EditBlocks}): the
+   * model writes only what changes, which is faster and can't damage the rest (runs 20–24: whole
+   * rewrites came back with runaway closers, notes after the code, lost methods). When the answer
+   * has no edits that apply cleanly, the whole file is rewritten instead.
+   *
+   * @param spec the app
+   * @param plan the plan
+   * @param files the app's files
+   * @param path the file to fix
+   * @param task what's wrong (build output, the fix wanted), without the answer format
+   * @return the fixed content, cleaned; blank if the coder produced nothing
+   */
+  String fixFile(Spec spec, String plan, Map<String, String> files, String path, String task) {
+    String current = files.get(path);
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    if (current != null
+        && cfg.isEditRepairs()
+        && current.lines().count() >= cfg.getEditMinLines()) {
+      String answer =
+          LlmText.prose(
+              ToolSupport.chat(
+                  repairCoderModel,
+                  filePrompt(
+                      spec,
+                      plan,
+                      files,
+                      path,
+                      WHOLE_ASK.matcher(task).replaceAll(""),
+                      current,
+                      EDITS)));
+      List<EditBlocks.Edit> edits = EditBlocks.parse(answer);
+      EditBlocks.Result edited = EditBlocks.apply(current, edits);
+      if (!edits.isEmpty() && edited.ok() && !edited.content().equals(current)) {
+        return clean(path, edited.content());
+      }
+      log.info(
+          "AppGenerator: edits for {} didn't apply ({} block(s), problems {}); rewriting it whole",
+          path,
+          edits.size(),
+          edited.problems());
+    }
+    return writeFile(spec, plan, files, path, task, current, repairCoderModel);
   }
 
   // A whole-line "export default Name;" and "export { a, b as c };" (not a re-export "from").
@@ -1663,6 +1724,9 @@ public class AppGenerator {
     notes.add("first build: " + score.describe() + firstErrors(score));
     List<String> touched = new ArrayList<>();
     int round = 0;
+    // After a round that made the build worse, the next one escalates its diagnosis and tries
+    // two repairs (run 24: four rounds in a row were undone, each the same way).
+    boolean stuck = false;
     while (result.status() == BuildVerifier.Status.FAILED && round < cfg.getRepairRounds()) {
       round++;
       result =
@@ -1679,11 +1743,12 @@ public class AppGenerator {
           !failing.isEmpty()
               && failing.stream().allMatch(AppGenerator::isTestFile)
               && missingClasses.isEmpty();
+      boolean escalated = stuck && !testsOnly && cfg.isEscalate();
       String diagnosis =
           testsOnly
               ? testRepairLines(failing)
               : ToolSupport.chatProse(
-                      plannerModel,
+                      escalated ? escalationModel : plannerModel,
                       String.format(
                           REPAIR_PLAN,
                           spec.description(),
@@ -1710,38 +1775,47 @@ public class AppGenerator {
         notes.add("round " + round + ": no file to change; stopped");
         break;
       }
-      Map<String, String> before = new LinkedHashMap<>();
-      List<String> touchedBefore = new ArrayList<>(touched);
-      for (Action action : actions) {
-        before.putIfAbsent(action.path(), files.get(action.path()));
-        if (apply(spec, plan, repoDir, files, action, diagnosis, result.output(), testsOnly)) {
-          touchedAdd(touched, action.path());
+      boolean bestOfTwo = stuck && cfg.isBestOfTwo();
+      List<Map<String, String>> candidates =
+          candidates(spec, plan, files, actions, diagnosis, result.output(), testsOnly, bestOfTwo);
+      Trial best = null;
+      for (int i = 0; i < candidates.size(); i++) {
+        Trial trial = trial(i, candidates.get(i), spec, repoDir, command, files);
+        if (trial != null && (best == null || trial.score().betterThan(best.score()))) {
+          best = trial;
         }
       }
-      BuildVerifier.Result next = appBuild(spec, repoDir, command, files);
-      BuildScore nextScore = BuildScore.of(next, files);
       String what =
           "round "
               + round
               + (testsOnly ? " (tests only, " : " (")
               + actions.size()
-              + (actions.size() == 1 ? " file): " : " files): ");
-      if (nextScore.worseThan(score)) {
-        restore(before, files, repoDir);
-        touched.clear();
-        touched.addAll(touchedBefore);
+              + (actions.size() == 1 ? " file" : " files")
+              + (escalated ? "; escalated diagnosis" : "")
+              + (bestOfTwo && best != null
+                  ? "; best of 2: " + CANDIDATE_NAMES.get(best.index())
+                  : "")
+              + "): ";
+      if (best == null) {
+        notes.add(what + "no file changed");
+        stuck = true;
+      } else if (best.score().worseThan(score)) {
+        stuck = true;
         notes.add(
             what
-                + nextScore.describe()
-                + firstErrors(nextScore)
+                + best.score().describe()
+                + firstErrors(best.score())
                 + " — worse, so undone (back to: "
                 + score.describe()
                 + ")");
         log.info(
             "AppGenerator: round {} of {} made the build worse; undone", round, spec.repoName());
       } else {
-        result = next;
-        score = nextScore;
+        stuck = false;
+        applyCandidate(best.changes(), files, repoDir);
+        best.changes().keySet().forEach(p -> touchedAdd(touched, p));
+        result = best.result();
+        score = best.score();
         notes.add(what + score.describe() + firstErrors(score));
       }
     }
@@ -1794,6 +1868,86 @@ public class AppGenerator {
     return result;
   }
 
+  private static final String LAYER_TASK =
+      "This file doesn't compile yet; the files written before it do. Compiler errors for it:\n"
+          + "%s\n\n"
+          + "Fix it to fit the other files as they are: their names, signatures, fields and"
+          + " exports.";
+
+  /**
+   * Compiles the app written so far and repairs one layer of it before the next is written ({@link
+   * LayerCheck}): the fixes without a model, then the repair coder on each file with errors. Off
+   * with {@code git-agent.create-app.layer-checks=false} or when builds are off.
+   *
+   * @param spec the app
+   * @param plan the plan
+   * @param repoDir the repo, holding every file written so far
+   * @param files the app's files, updated with the repairs
+   * @param layer the layer's files
+   * @param pending files planned but not written yet
+   * @return how it went
+   */
+  LayerCheck.Outcome checkLayer(
+      Spec spec,
+      String plan,
+      File repoDir,
+      Map<String, String> files,
+      List<String> layer,
+      Set<String> pending) {
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    if (!cfg.isLayerChecks() || !cfg.isBuildEnabled() || layer.isEmpty()) {
+      return new LayerCheck.Outcome(0, 0, List.of());
+    }
+    String command = layerCheckCommand(spec.type());
+    LayerCheck.Steps steps =
+        new LayerCheck.Steps() {
+          @Override
+          public String compile() {
+            BuildVerifier.Result r = build(repoDir, command);
+            return r.status() == BuildVerifier.Status.FAILED && r.output() != null
+                ? r.output()
+                : "";
+          }
+
+          @Override
+          public ImportFixer.Fixes fixWithoutModel(String output) {
+            ImportFixer.Fixes fixes = modelFreeFixes(spec, output, files, repoDir);
+            writeFiles(fixes.changed(), repoDir);
+            return fixes;
+          }
+
+          @Override
+          public String rewrite(String path, String errors) {
+            return fixFile(spec, plan, files, path, String.format(LAYER_TASK, errors));
+          }
+
+          @Override
+          public void save(String path, String content) {
+            files.put(path, content);
+            writeFiles(Map.of(path, content), repoDir);
+          }
+        };
+    String label = layerName(layer.get(0));
+    log.info(
+        "AppGenerator: checking layer '{}' of {} ({} files)", label, spec.repoName(), layer.size());
+    return LayerCheck.check(label, layer, pending, files, steps, cfg.getLayerCheckAttempts());
+  }
+
+  /**
+   * Returns the command that compiles an app of this type between layers (no bundling, no tests).
+   *
+   * @param type the app type
+   * @return the command
+   */
+  String layerCheckCommand(AppType type) {
+    GitAgentProperties.CreateApp cfg = props.getCreateApp();
+    return switch (type) {
+      case REACT -> cfg.getWebLayerCheckCommand();
+      case REACT_NATIVE -> cfg.getMobileBuildCommand();
+      case BACKEND -> cfg.getBackendLayerCheckCommand();
+    };
+  }
+
   /** The app's build, with the failed tests added when its tests ran (Gradle apps). */
   private BuildVerifier.Result appBuild(
       Spec spec, File repoDir, String command, Map<String, String> files) {
@@ -1826,6 +1980,7 @@ public class AppGenerator {
     for (ImportFixer.Fixes f :
         List.of(
             BuildRepairs.trailingProse(files),
+            BuildRepairs.namedAppExport(files),
             BuildRepairs.responseStatusGetStatus(buildOutput, files),
             BuildRepairs.jackson2Imports(buildOutput, files),
             BuildRepairs.hamcrestWildcard(files),
@@ -2503,6 +2658,71 @@ public class AppGenerator {
         : sb.toString();
   }
 
+  /**
+   * The coder's task for a new test, written after the app's code compiles: the full text of the
+   * class the test is named for ({@code DepartmentServiceTest} → {@code DepartmentService}, {@code
+   * DepartmentServiceImpl}) and of the app files that code refers to, so the test calls what
+   * exists. Until run 24 tests were written from the plan and invented methods ({@code
+   * getStatus()}, {@code isList()}, {@code findByTitleIgnoreCase}).
+   *
+   * @param testPath the test to write
+   * @param files the app's files so far
+   * @return the task
+   */
+  static String testTask(String testPath, Map<String, String> files) {
+    String subject = testSubject(testPath);
+    StringBuilder seed = new StringBuilder(subject);
+    files.forEach(
+        (path, content) -> {
+          if (!isTestFile(path) && stemOf(path).startsWith(subject) && content != null) {
+            seed.append('\n').append(content);
+          }
+        });
+    Map<String, String> withSeed = new LinkedHashMap<>(files);
+    withSeed.put(testPath, seed.toString());
+    return String.format(TEST_TASK, codeUnderTest(testPath, withSeed), testPath);
+  }
+
+  /**
+   * The name of what a test covers: its file stem without {@code Test}, {@code Tests}, {@code
+   * .test} or {@code .spec}.
+   *
+   * @param testPath the test
+   * @return the subject's name
+   */
+  static String testSubject(String testPath) {
+    return stemOf(testPath).replaceAll("(\\.test|\\.spec|Tests?)$", "");
+  }
+
+  private static String stemOf(String path) {
+    String base = path.substring(path.lastIndexOf('/') + 1);
+    return base.replaceAll("\\.[^.]+$", "");
+  }
+
+  /**
+   * The generation layer a file belongs to ({@link #generationOrder}), by name: files of one layer
+   * are compiled together before the next is written ({@link LayerCheck}).
+   *
+   * @param path the file
+   * @return the layer's name
+   */
+  static String layerName(String path) {
+    return LAYER_NAMES.get(generationRank(path));
+  }
+
+  private static final List<String> LAYER_NAMES =
+      List.of(
+          "config",
+          "types",
+          "repositories, clients and utilities",
+          "services and hooks",
+          "controllers and components",
+          "pages and other code",
+          "seeders",
+          "app",
+          "entry point",
+          "tests");
+
   private static boolean refersTo(String text, String path) {
     String base = path.substring(path.lastIndexOf('/') + 1);
     int dot = base.lastIndexOf('.');
@@ -2536,31 +2756,125 @@ public class AppGenerator {
     return List.copyOf(first.subList(0, MAX_REPAIR_FILES));
   }
 
-  private boolean apply(
+  private static final List<String> CANDIDATE_NAMES = List.of("repair coder", "plain coder");
+
+  /**
+   * One repair tried in a round: the files it changes (null to delete), the build with them, and
+   * its score.
+   */
+  private record Trial(
+      int index, Map<String, String> changes, BuildVerifier.Result result, BuildScore score) {}
+
+  /**
+   * The repairs a round tries: the repair coder's (thinking, edits for long files), and with {@code
+   * bestOfTwo} also the plain coder's whole files, both written at the same time.
+   */
+  private List<Map<String, String>> candidates(
       Spec spec,
       String plan,
-      File repoDir,
       Map<String, String> files,
-      Action action,
+      List<Action> actions,
       String diagnosis,
       String buildOutput,
-      boolean testsOnly) {
-    String path = action.path();
-    if (action.delete()) {
-      files.remove(path);
-      return delete(repoDir, path);
+      boolean testsOnly,
+      boolean bestOfTwo) {
+    if (!bestOfTwo) {
+      return List.of(
+          candidate(spec, plan, files, actions, diagnosis, buildOutput, testsOnly, false));
     }
-    String task =
-        testsOnly
-            ? String.format(TEST_REPAIR_TASK, buildOutput, codeUnderTest(path, files), path)
-            : String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path);
-    // Repairs reason first (repairCoderChatModel); first-pass files don't.
-    String content = writeFile(spec, plan, files, path, task, files.get(path), repairCoderModel);
-    if (content.isBlank()) {
-      return false;
+    try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var repair =
+          pool.submit(
+              () ->
+                  candidate(spec, plan, files, actions, diagnosis, buildOutput, testsOnly, false));
+      var plain =
+          pool.submit(
+              () -> candidate(spec, plan, files, actions, diagnosis, buildOutput, testsOnly, true));
+      return List.of(repair.get(), plain.get());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while writing repairs", e);
+    } catch (java.util.concurrent.ExecutionException e) {
+      throw new IllegalStateException("A repair failed: " + e.getCause(), e);
     }
-    files.put(path, content);
-    return writeFiles(Map.of(path, content), repoDir) == 1;
+  }
+
+  // The new content of each action's file (null to delete); unchanged files are left out.
+  private Map<String, String> candidate(
+      Spec spec,
+      String plan,
+      Map<String, String> files,
+      List<Action> actions,
+      String diagnosis,
+      String buildOutput,
+      boolean testsOnly,
+      boolean plain) {
+    Map<String, String> changes = new LinkedHashMap<>();
+    for (Action action : actions) {
+      String path = action.path();
+      if (action.delete()) {
+        if (files.containsKey(path)) {
+          changes.put(path, null);
+        }
+        continue;
+      }
+      String task =
+          testsOnly
+              ? String.format(TEST_REPAIR_TASK, buildOutput, codeUnderTest(path, files), path)
+              : String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path);
+      // Repairs reason first and edit long files (fixFile); the plain coder rewrites them whole.
+      String content =
+          plain
+              ? writeFile(spec, plan, files, path, task, files.get(path), coderModel)
+              : fixFile(spec, plan, files, path, task);
+      if (!content.isBlank()) {
+        changes.put(path, content);
+      }
+    }
+    return changes;
+  }
+
+  // Builds the app with one repair applied, then puts the files back; null if it changes nothing.
+  private Trial trial(
+      int index,
+      Map<String, String> changes,
+      Spec spec,
+      File repoDir,
+      String command,
+      Map<String, String> files) {
+    if (changes.isEmpty()) {
+      return null;
+    }
+    Map<String, String> before = applyCandidate(changes, files, repoDir);
+    BuildVerifier.Result result = appBuild(spec, repoDir, command, files);
+    BuildScore score = BuildScore.of(result, files);
+    restore(before, files, repoDir);
+    return new Trial(index, changes, result, score);
+  }
+
+  /**
+   * Writes a repair's files (deleting those mapped to null) and returns what they held before.
+   *
+   * @param changes path → new content, or null to delete
+   * @param files the project's files, updated
+   * @param repoDir the repo root
+   * @return path → previous content, null where the file didn't exist
+   */
+  static Map<String, String> applyCandidate(
+      Map<String, String> changes, Map<String, String> files, File repoDir) {
+    Map<String, String> before = new LinkedHashMap<>();
+    changes.forEach(
+        (path, content) -> {
+          before.put(path, files.get(path));
+          if (content == null) {
+            files.remove(path);
+            delete(repoDir, path);
+          } else {
+            files.put(path, content);
+            writeFiles(Map.of(path, content), repoDir);
+          }
+        });
+    return before;
   }
 
   /**

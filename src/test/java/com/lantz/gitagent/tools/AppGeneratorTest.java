@@ -881,6 +881,45 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("testTask: a new test sees its subject and what the subject uses")
+    void testTask() {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put(
+          "src/main/java/p/service/DepartmentServiceImpl.java",
+          "class DepartmentServiceImpl { DepartmentRepository repo; DepartmentDto find(Long id) {} }");
+      files.put("src/main/java/p/service/DepartmentService.java", "interface DepartmentService {}");
+      files.put(
+          "src/main/java/p/repo/DepartmentRepository.java", "interface DepartmentRepository {}");
+      files.put("src/main/java/p/dto/DepartmentDto.java", "record DepartmentDto(Long id) {}");
+      files.put("src/main/java/p/dto/RoleDto.java", "record RoleDto(Long id) {}");
+      String task =
+          AppGenerator.testTask("src/test/java/p/service/DepartmentServiceTest.java", files);
+      assertThat(task)
+          .contains("=== FILE: src/main/java/p/service/DepartmentServiceImpl.java ===")
+          .contains("DepartmentRepository.java")
+          .contains("DepartmentDto.java")
+          .doesNotContain("RoleDto")
+          .contains("exactly as they are declared")
+          .endsWith(
+              "Now write the complete content of: src/test/java/p/service/DepartmentServiceTest.java");
+      assertThat(AppGenerator.testSubject("src/pages/__tests__/ListPage.test.tsx"))
+          .isEqualTo("ListPage");
+      assertThat(AppGenerator.testSubject("src/a/FooTests.java")).isEqualTo("Foo");
+      assertThat(AppGenerator.testSubject("src/a/bar.spec.ts")).isEqualTo("bar");
+      assertThat(AppGenerator.testTask("src/x.test.ts", files)).contains("(no app file found");
+    }
+
+    @Test
+    @DisplayName("layerName: the generation layers' names")
+    void layerNames() {
+      assertThat(AppGenerator.layerName("src/types/models.ts")).isEqualTo("types");
+      assertThat(AppGenerator.layerName("src/main/java/p/service/A.java"))
+          .isEqualTo("services and hooks");
+      assertThat(AppGenerator.layerName("src/test/java/p/ATest.java")).isEqualTo("tests");
+      assertThat(AppGenerator.layerName("src/pages/A.tsx")).isEqualTo("pages and other code");
+    }
+
+    @Test
     @DisplayName("focus: at most MAX_REPAIR_FILES, new and named files first")
     void focus() {
       List<Action> few = List.of(new Action("a", false));
@@ -1009,15 +1048,29 @@ import java.util.List;
       assertThat(AppGenerator.javaPackage("42-api")).isEqualTo("com.example.app42");
       assertThat(AppGenerator.javaPackage("---")).isEqualTo("com.example.app");
       AppGenerator g = generator(p -> "", p -> "");
-      Map<String, String> starters = g.starterFiles(AppType.BACKEND, "shop-api");
-      assertThat(starters.keySet()).containsExactly("build.gradle.kts", "settings.gradle.kts");
+      Map<String, String> starters = g.starterFiles(spec(AppType.BACKEND, ""));
+      assertThat(starters)
+          .containsKeys(
+              "build.gradle.kts",
+              "settings.gradle.kts",
+              "src/main/resources/application.properties",
+              "src/main/java/com/example/shop/Application.java");
       assertThat(starters.get("build.gradle.kts"))
           .contains("id(\"org.springframework.boot\") version \"3.5.16\"")
           .contains("JavaLanguageVersion.of(21)")
-          .contains("com.h2database:h2");
-      assertThat(starters.get("settings.gradle.kts"))
-          .isEqualTo("rootProject.name = \"shop-api\"\n");
-      assertThat(g.starterFiles(AppType.REACT, "shop-web")).isEmpty();
+          .contains("com.h2database:h2")
+          .doesNotContain("jacoco");
+      props.getCreateApp().setCoverageMinimum(0.6);
+      assertThat(g.starterFiles(spec(AppType.BACKEND, "")).get("build.gradle.kts"))
+          .contains("minimum = \"0.6\".toBigDecimal()");
+      assertThat(g.starterFiles(spec(AppType.REACT, "")))
+          .containsKeys("package.json", "src/main.tsx");
+      assertThat(g.starterFiles(spec(AppType.REACT_NATIVE, ""))).isEmpty();
+      assertThat(
+              g.scaffolded(
+                  spec(AppType.BACKEND, ""), "src/main/java/com/example/shop/ShopApplication.java"))
+          .isTrue();
+      assertThat(g.scaffolded(spec(AppType.REACT, ""), "src/App.tsx")).isFalse();
     }
 
     @Test
@@ -1264,7 +1317,8 @@ import java.util.List;
                   p -> {
                     repairPrompts.add(p);
                     return "const fixed = 1;";
-                  }));
+                  }),
+              GitFixture.model(p -> "escalation must not run"));
       BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
       assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
       assertThat(repairPrompts).hasSize(1);
@@ -1291,6 +1345,156 @@ import java.util.List;
       assertThat(AppGenerator.withoutTrailingProse(none, false)).isEqualTo(none);
       assertThat(AppGenerator.singleFile("src/A.java", "class A {\n}\n\n- **Note**: x"))
           .isEqualTo("class A {\n}");
+    }
+
+    @Test
+    @DisplayName("fixFile: a long file is fixed by edit blocks; bad edits fall back to a rewrite")
+    void fixFileByEdits() throws Exception {
+      String path = "src/a.ts";
+      String longFile =
+          String.join("\n", java.util.Collections.nCopies(45, "const keep = 1;"))
+              + "\nconst x = BAD;\n";
+      files.put(path, longFile);
+      AppGenerator edits =
+          generator(
+              p -> "",
+              p -> "<<<<<<< SEARCH\nconst x = BAD;\n=======\nconst x = 2;\n>>>>>>> REPLACE");
+      String fixed =
+          edits.fixFile(
+              spec(AppType.REACT, ""),
+              "plan",
+              files,
+              path,
+              "bad x\n\nWrite the complete corrected content of: src/a.ts");
+      assertThat(fixed).contains("const x = 2;").contains("const keep = 1;").doesNotContain("BAD");
+      assertThat(coderPrompts.get(0))
+          .contains("<<<<<<< SEARCH")
+          .doesNotContain("Write the complete corrected content of");
+      coderPrompts.clear();
+      AppGenerator rewrite =
+          generator(
+              p -> "", p -> p.contains("<<<<<<< SEARCH") ? "no edits here" : "const all = 1;");
+      assertThat(rewrite.fixFile(spec(AppType.REACT, ""), "plan", files, path, "bad x"))
+          .isEqualTo("const all = 1;");
+      assertThat(coderPrompts).hasSize(2);
+      coderPrompts.clear();
+      props.getCreateApp().setEditRepairs(false);
+      assertThat(rewrite.fixFile(spec(AppType.REACT, ""), "plan", files, path, "bad x"))
+          .isEqualTo("const all = 1;");
+      assertThat(coderPrompts).hasSize(1);
+      files.put("src/short.ts", "const y = BAD;");
+      props.getCreateApp().setEditRepairs(true);
+      coderPrompts.clear();
+      assertThat(rewrite.fixFile(spec(AppType.REACT, ""), "plan", files, "src/short.ts", "bad y"))
+          .isEqualTo("const all = 1;");
+      assertThat(coderPrompts).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("checkLayer: off, empty, or compiling and repairing the layer")
+    void checkLayer() throws Exception {
+      String path = "src/main/java/p/A.java";
+      files.put(path, "class A { BAD }");
+      Files.createDirectories(repo.toPath().resolve("src/main/java/p"));
+      Files.writeString(repo.toPath().resolve(path), "class A { BAD }");
+      props
+          .getCreateApp()
+          .setBackendLayerCheckCommand(
+              "grep -q BAD "
+                  + path
+                  + " && { echo \"$PWD/"
+                  + path
+                  + ":1: error: bad\"; exit 1; }; exit 0");
+      AppGenerator g = generator(p -> "", p -> "class A {}");
+      props.getCreateApp().setLayerChecks(false);
+      assertThat(
+              g.checkLayer(spec(AppType.BACKEND, ""), "plan", repo, files, List.of(path), Set.of())
+                  .notes())
+          .isEmpty();
+      props.getCreateApp().setLayerChecks(true);
+      assertThat(
+              g.checkLayer(spec(AppType.BACKEND, ""), "plan", repo, files, List.of(), Set.of())
+                  .notes())
+          .isEmpty();
+      LayerCheck.Outcome o =
+          g.checkLayer(spec(AppType.BACKEND, ""), "plan", repo, files, List.of(path), Set.of());
+      assertThat(o.notes())
+          .containsExactly("pages and other code: 1 error → 0 (rewrote " + path + ")");
+      assertThat(Files.readString(repo.toPath().resolve(path))).isEqualTo("class A {}\n");
+      assertThat(coderPrompts.get(0)).contains("Compiler errors for it").contains(":1: error: bad");
+      assertThat(g.layerCheckCommand(AppType.REACT)).contains("tsc --noEmit");
+      assertThat(g.layerCheckCommand(AppType.REACT_NATIVE))
+          .isEqualTo(props.getCreateApp().getMobileBuildCommand());
+    }
+
+    @Test
+    @DisplayName("after an undone round: the escalation model diagnoses, best of two repairs wins")
+    void stuckRoundEscalatesAndTriesTwo() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(2);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "grep -q fixed src/a.ts && exit 0; if grep -q worse src/a.ts; then echo 'npm error"
+                  + " code ETARGET'; else echo 'src/a.ts(1,1): error TS1: bad'; fi; exit 1");
+      List<String> escalated = new ArrayList<>();
+      AppGenerator g =
+          new AppGenerator(
+              git,
+              props,
+              new BuildVerifier(props),
+              GitFixture.model(p -> "1. src/a.ts — fix"),
+              GitFixture.model(p -> "const fixed = 1;"),
+              GitFixture.model(p -> "worse"),
+              GitFixture.model(
+                  p -> {
+                    escalated.add(p);
+                    return "1. src/a.ts — fix it properly";
+                  }));
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(escalated).hasSize(1);
+      assertThat(files.get("src/a.ts")).isEqualTo("const fixed = 1;");
+      assertThat(out.notes().get(1)).contains("worse, so undone");
+      assertThat(out.notes().get(2))
+          .startsWith("round 2 (1 file; escalated diagnosis; best of 2: plain coder): passes");
+      assertThat(out.touched()).containsExactly("src/a.ts");
+    }
+
+    @Test
+    @DisplayName("best of two off: a stuck round runs the repair coder alone")
+    void stuckRoundWithoutBestOfTwo() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(2);
+      props.getCreateApp().setBestOfTwo(false);
+      props.getCreateApp().setEscalate(false);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "grep -q worse src/a.ts && { echo 'npm error code ETARGET'; exit 1; };"
+                  + " echo 'src/a.ts(1,1): error TS1: bad'; exit 1");
+      List<String> plainCalls = new ArrayList<>();
+      AppGenerator g =
+          new AppGenerator(
+              git,
+              props,
+              new BuildVerifier(props),
+              GitFixture.model(p -> "1. src/a.ts — fix"),
+              GitFixture.model(
+                  p -> {
+                    plainCalls.add(p);
+                    return "never";
+                  }),
+              GitFixture.model(p -> "worse"),
+              GitFixture.model(p -> "escalation must not run"));
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(plainCalls).isEmpty();
+      assertThat(out.notes()).allMatch(n -> !n.contains("best of 2") && !n.contains("escalated"));
+      assertThat(files.get("src/a.ts")).isEqualTo("x");
     }
 
     @Test

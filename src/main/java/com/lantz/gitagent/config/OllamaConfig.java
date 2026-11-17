@@ -11,9 +11,11 @@ import org.springframework.context.annotation.Configuration;
  * planner (plan / sanity-check / acceptance), the coder, and two critics that run in parallel.
  * Model names, context windows, and timeout are bound from {@code ollama.*} properties; critics can
  * be pointed at a separate Ollama endpoint via {@code ollama.critic-base-url} while planner/coder
- * always use {@code ollama.base-url}.
+ * always use {@code ollama.base-url}; create_app's escalation model has its own endpoint ({@code
+ * ollama.escalation-base-url}). One field per bound property, hence the many fields.
  */
 @Configuration
+@SuppressWarnings("PMD.TooManyFields")
 public class OllamaConfig {
 
   /**
@@ -63,11 +65,23 @@ public class OllamaConfig {
   @Value("${ollama.critic-num-ctx}")
   private int criticNumCtx;
 
+  @Value("${ollama.coder-repair-model:}")
+  private String coderRepairModel;
+
   @Value("${ollama.coder-repair-think:true}")
   private boolean coderRepairThink;
 
   @Value("${ollama.coder-repair-num-predict:24000}")
   private int coderRepairNumPredict;
+
+  @Value("${ollama.escalation-base-url:http://defiant.blantz.net:11434}")
+  private String escalationBaseUrl;
+
+  @Value("${ollama.escalation-model:gpt-oss:120b}")
+  private String escalationModel;
+
+  @Value("${ollama.escalation-num-ctx:32768}")
+  private int escalationNumCtx;
 
   @Value("${ollama.timeout:PT10M}")
   private Duration timeout;
@@ -113,11 +127,12 @@ public class OllamaConfig {
 
   /**
    * Creates the coder model bean create_app's repair rounds rewrite files with: the coder's model
-   * and context, with thinking on ({@code ollama.coder-repair-think}, default true) and room for it
-   * in the answer ({@code ollama.coder-repair-num-predict}, default 24000; Ollama counts thinking
-   * against {@code num_predict}). A repair is "here's the error, fix the file", where reasoning
-   * should pay; first-pass files stay on {@link #coderChatModel()} without it. Same {@code
-   * num_ctx}, so Ollama doesn't reload the model between the two.
+   * (or {@code ollama.coder-repair-model}, on the same host) and context, with thinking on ({@code
+   * ollama.coder-repair-think}, default true) and room for it in the answer ({@code
+   * ollama.coder-repair-num-predict}, default 24000; Ollama counts thinking against {@code
+   * num_predict}). A repair is "here's the error, fix the file", where reasoning should pay;
+   * first-pass files stay on {@link #coderChatModel()} without it. Same {@code num_ctx}, so Ollama
+   * doesn't reload the model between the two.
    *
    * @return a configured {@link OllamaChatModel} pointed at {@code ollama.base-url}
    */
@@ -125,11 +140,30 @@ public class OllamaConfig {
   public OllamaChatModel repairCoderChatModel() {
     return OllamaChatModel.builder()
         .baseUrl(baseUrl)
-        .modelName(coderModel)
+        .modelName(
+            coderRepairModel == null || coderRepairModel.isBlank() ? coderModel : coderRepairModel)
         .numCtx(coderNumCtx)
         .numPredict(coderRepairThink ? coderRepairNumPredict : coderNumPredict)
         .timeout(timeout)
         .think(coderRepairThink)
+        .truncate(false)
+        .build();
+  }
+
+  /**
+   * Creates the model create_app escalates to: it diagnoses a repair round that follows one which
+   * made the build worse ({@code ollama.escalation-*}; the cluster's strongest model, gpt-oss:120b
+   * on defiant). Its {@code num_ctx} is the router's for that model, so Ollama doesn't reload it.
+   *
+   * @return a configured {@link OllamaChatModel} pointed at {@code ollama.escalation-base-url}
+   */
+  @Bean
+  public OllamaChatModel escalationChatModel() {
+    return OllamaChatModel.builder()
+        .baseUrl(escalationBaseUrl)
+        .modelName(escalationModel)
+        .numCtx(escalationNumCtx)
+        .timeout(timeout)
         .truncate(false)
         .build();
   }

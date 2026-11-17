@@ -104,6 +104,17 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
    * @param before the build before the round
    * @return {@code true} if the round made it worse
    */
+  /**
+   * Whether this build is better than {@code other}: {@code other} is worse than it, and it isn't
+   * worse than {@code other}.
+   *
+   * @param other the build to compare with
+   * @return {@code true} if this one is better
+   */
+  boolean betterThan(BuildScore other) {
+    return other.worseThan(this) && !worseThan(other);
+  }
+
   boolean worseThan(BuildScore before) {
     if (stage == before.stage && before.syntaxOnly() && !syntaxOnly()) {
       // javac stops at syntax errors: fixing them shows the errors they hid (run 9: one stray

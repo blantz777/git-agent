@@ -367,8 +367,10 @@ public class GitAgentProperties {
 
   /**
    * Binds {@code git-agent.create-app.*}: the stack, port and build check of the apps {@code
-   * create_app} scaffolds and {@code enhance_app} changes.
+   * create_app} scaffolds and {@code enhance_app} changes. A settings holder: one field per
+   * property, hence the many fields.
    */
+  @SuppressWarnings("PMD.TooManyFields")
   public static class CreateApp {
 
     /** Creates the settings with defaults; Spring binds overrides after construction. */
@@ -381,11 +383,24 @@ public class GitAgentProperties {
     private boolean buildEnabled = true;
     private String backendBuildCommand = "./gradlew build --console=plain -q";
     private String webBuildCommand =
-        "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p . && npx --no-install vite build --logLevel error";
+        "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p . && npx --no-install vite build --logLevel error && npx --no-install vitest run --passWithNoTests";
     private String mobileBuildCommand =
         "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p .";
     private Duration buildTimeout = Duration.ofMinutes(20);
     private int repairRounds = 5;
+    private double coverageMinimum;
+    private boolean editRepairs = true;
+    private boolean escalate = true;
+    private boolean bestOfTwo = true;
+    private boolean parallelTypes = true;
+    private int editMinLines = 40;
+    private boolean layerChecks = true;
+    private int layerCheckAttempts = 2;
+    private String webLayerCheckCommand =
+        "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error"
+            + " && npx --no-install tsc --noEmit -p .";
+    private String backendLayerCheckCommand =
+        "./gradlew compileJava compileTestJava --console=plain -q";
     private String extraPath = "/usr/local/bin:/opt/homebrew/bin";
 
     /**
@@ -550,6 +565,191 @@ public class GitAgentProperties {
      */
     public void setBuildTimeout(Duration buildTimeout) {
       this.buildTimeout = buildTimeout;
+    }
+
+    /**
+     * Returns whether create_app repairs long files by edit blocks rather than whole rewrites.
+     *
+     * @return the value
+     */
+    public boolean isEditRepairs() {
+      return editRepairs;
+    }
+
+    /**
+     * Sets whether create_app repairs long files by edit blocks rather than whole rewrites.
+     *
+     * @param editRepairs the value
+     */
+    public void setEditRepairs(boolean editRepairs) {
+      this.editRepairs = editRepairs;
+    }
+
+    /**
+     * Returns the number of lines from which a repaired file is edited rather than rewritten.
+     *
+     * @return the value
+     */
+    public int getEditMinLines() {
+      return editMinLines;
+    }
+
+    /**
+     * Sets the number of lines from which a repaired file is edited rather than rewritten.
+     *
+     * @param editMinLines the value
+     */
+    public void setEditMinLines(int editMinLines) {
+      this.editMinLines = editMinLines;
+    }
+
+    /**
+     * Returns whether create_app compiles and repairs each layer of files before writing the next.
+     *
+     * @return the value
+     */
+    public boolean isLayerChecks() {
+      return layerChecks;
+    }
+
+    /**
+     * Sets whether create_app compiles and repairs each layer of files before writing the next.
+     *
+     * @param layerChecks the value
+     */
+    public void setLayerChecks(boolean layerChecks) {
+      this.layerChecks = layerChecks;
+    }
+
+    /**
+     * Returns how many repair attempts a layer check makes.
+     *
+     * @return the value
+     */
+    public int getLayerCheckAttempts() {
+      return layerCheckAttempts;
+    }
+
+    /**
+     * Sets how many repair attempts a layer check makes.
+     *
+     * @param layerCheckAttempts the value
+     */
+    public void setLayerCheckAttempts(int layerCheckAttempts) {
+      this.layerCheckAttempts = layerCheckAttempts;
+    }
+
+    /**
+     * Returns the command that compiles a web app between layers.
+     *
+     * @return the value
+     */
+    public String getWebLayerCheckCommand() {
+      return webLayerCheckCommand;
+    }
+
+    /**
+     * Sets the command that compiles a web app between layers.
+     *
+     * @param webLayerCheckCommand the value
+     */
+    public void setWebLayerCheckCommand(String webLayerCheckCommand) {
+      this.webLayerCheckCommand = webLayerCheckCommand;
+    }
+
+    /**
+     * Returns the command that compiles a backend between layers.
+     *
+     * @return the value
+     */
+    public String getBackendLayerCheckCommand() {
+      return backendLayerCheckCommand;
+    }
+
+    /**
+     * Sets the command that compiles a backend between layers.
+     *
+     * @param backendLayerCheckCommand the value
+     */
+    public void setBackendLayerCheckCommand(String backendLayerCheckCommand) {
+      this.backendLayerCheckCommand = backendLayerCheckCommand;
+    }
+
+    /**
+     * Returns whether a repair round after one that made the build worse is diagnosed by the
+     * escalation model.
+     *
+     * @return the value
+     */
+    public boolean isEscalate() {
+      return escalate;
+    }
+
+    /**
+     * Sets whether a repair round after one that made the build worse is diagnosed by the
+     * escalation model.
+     *
+     * @param escalate the value
+     */
+    public void setEscalate(boolean escalate) {
+      this.escalate = escalate;
+    }
+
+    /**
+     * Returns whether a repair round after one that made the build worse tries two repairs and
+     * keeps the better.
+     *
+     * @return the value
+     */
+    public boolean isBestOfTwo() {
+      return bestOfTwo;
+    }
+
+    /**
+     * Sets whether a repair round after one that made the build worse tries two repairs and keeps
+     * the better.
+     *
+     * @param bestOfTwo the value
+     */
+    public void setBestOfTwo(boolean bestOfTwo) {
+      this.bestOfTwo = bestOfTwo;
+    }
+
+    /**
+     * Returns whether create_app scaffolds the repos of a multi-type app at the same time.
+     *
+     * @return the value
+     */
+    public boolean isParallelTypes() {
+      return parallelTypes;
+    }
+
+    /**
+     * Sets whether create_app scaffolds the repos of a multi-type app at the same time.
+     *
+     * @param parallelTypes the value
+     */
+    public void setParallelTypes(boolean parallelTypes) {
+      this.parallelTypes = parallelTypes;
+    }
+
+    /**
+     * Returns the line-coverage share a generated backend's build must reach (a JaCoCo gate in its
+     * {@code build.gradle.kts}), or 0 for no gate.
+     *
+     * @return the minimum, 0 to 1
+     */
+    public double getCoverageMinimum() {
+      return coverageMinimum;
+    }
+
+    /**
+     * Sets the line-coverage share a generated backend's build must reach, 0 for no gate.
+     *
+     * @param coverageMinimum the minimum, 0 to 1
+     */
+    public void setCoverageMinimum(double coverageMinimum) {
+      this.coverageMinimum = coverageMinimum;
     }
 
     /**

@@ -19,6 +19,9 @@ class OllamaConfigTest {
     ReflectionTestUtils.setField(c, "coderNumPredict", 512);
     ReflectionTestUtils.setField(c, "criticModel", "k");
     ReflectionTestUtils.setField(c, "criticNumCtx", 1024);
+    ReflectionTestUtils.setField(c, "escalationBaseUrl", "http://127.0.0.1:3");
+    ReflectionTestUtils.setField(c, "escalationModel", "e");
+    ReflectionTestUtils.setField(c, "escalationNumCtx", 2048);
     ReflectionTestUtils.setField(c, "timeout", Duration.ofSeconds(1));
     return c;
   }
@@ -30,9 +33,16 @@ class OllamaConfigTest {
       assertThat(c.plannerChatModel()).isNotNull();
       assertThat(c.coderChatModel()).isNotNull();
       assertThat(c.repairCoderChatModel()).isNotNull();
+      assertThat(c.escalationChatModel().defaultRequestParameters().modelName()).isEqualTo("e");
       assertThat(c.critic1ChatModel()).isNotNull();
       assertThat(c.critic2ChatModel()).isNotNull();
     }
+    OllamaConfig other = config(null);
+    ReflectionTestUtils.setField(other, "coderRepairModel", "qwen3-coder");
+    assertThat(other.repairCoderChatModel().defaultRequestParameters().modelName())
+        .isEqualTo("qwen3-coder");
+    ReflectionTestUtils.setField(other, "coderRepairModel", " ");
+    assertThat(other.repairCoderChatModel().defaultRequestParameters().modelName()).isEqualTo("c");
     OllamaConfig noThink = config(null);
     ReflectionTestUtils.setField(noThink, "coderRepairThink", false);
     assertThat(noThink.repairCoderChatModel().defaultRequestParameters().maxOutputTokens())

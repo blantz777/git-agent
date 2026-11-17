@@ -194,9 +194,46 @@ the build output.
 
 | `type` value | Stack scaffolded | Repo suffix (multi-type) | Build check |
 |---|---|---|---|
-| `react` | Vite 5 + React 18 + TypeScript | `-web` | `npm install` + `tsc --noEmit` + `vite build` |
+| `react` | Vite 5 + React 18 + TypeScript | `-web` | `npm install` + `tsc --noEmit` + `vite build` + `vitest run` |
 | `react-native` (`reactnative`, `mobile`) | Expo SDK + TypeScript + Expo Router | `-mobile` | `npm install` + `tsc --noEmit` |
 | `backend` (`api`, `server`, `spring`) | Spring Boot 3.5.16 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
+
+**create_app's flow (since 2026-11-16).** Each step is its own small class, so it can be read and
+tested on its own:
+
+1. **Scaffold** (`Scaffolds`, templates in `src/main/resources/scaffolds/<stack>/`, see its README).
+   git-agent writes the known-good build and config files: `package.json`, `tsconfig.json`,
+   `vite.config.ts` with Vitest, `index.html`, `src/main.tsx`, `vite-env.d.ts` and `setupTests.ts`
+   for the web app; `build.gradle.kts`, `settings.gradle.kts`, `application.properties`,
+   `Application`, `CorsConfig` and `ApplicationTests` for the API. The planner and coder are told
+   these exist (`Scaffolds.notes`), and planned stand-ins for them are skipped (`Scaffolds.covers`:
+   an `XxxApplication.java`, an `application.yml`, a `vitest.config.ts`). Runs 19–24 spent many
+   repair rounds on coder-written config.
+2. **Write in layers, compiling each** (`LayerCheck`). Files are written in `generationOrder`:
+   types, clients, hooks, components, pages, app, entry, tests; entities, repositories, services,
+   controllers, seeders, tests. After each layer the app is compiled (`*-layer-check-command`:
+   `tsc --noEmit`, `gradlew compileJava compileTestJava`), and that layer's errors are repaired
+   before the next layer is written: first the fixes without a model, then the repair coder, at
+   most `layer-check-attempts` times, undone if they make it worse. Errors about planned files not
+   written yet don't count. Later files are written against code that compiles, so one wrong
+   signature isn't copied into every page. The report lists each layer that had errors.
+3. **Tests from the code** (`AppGenerator.testTask`). A test is written last, with the full text of
+   the class it's named for and what that class uses, rather than from the plan.
+4. **Build and repair rounds** (`buildAndRepair`).
+   - **How files are fixed:** the repair coder (thinking on) fixes a long file with search/replace
+     edits (`EditBlocks`, `fixFile`; `edit-min-lines`), and falls back to a whole rewrite when the
+     edits don't apply.
+   - **After a round that made the build worse,** the next round:
+     - takes its diagnosis from the escalation model, gpt-oss:120b on defiant (`escalate`);
+     - builds two candidate repairs, written in parallel: the repair coder's, and the plain coder's
+       whole files (`best-of-two`). It keeps the better build.
+   - **After the last round,** the fixes without a model run once more.
+5. **Parallel apps.** The web app and the API are scaffolded at the same time (`parallel-types`).
+   While one app builds, the other's files are written. ultra64's Ollama is not set to serve two
+   requests at once: both of its models (~62 of 64 GB) are loaded, and more parallel slots would
+   multiply their context memory.
+6. **Coverage gate.** `coverage-minimum` (> 0) adds a JaCoCo line-coverage gate to a generated
+   backend's `build.gradle.kts`. It's off (0) until builds pass reliably.
 
 Multiple types are separated by `+` or `,` (e.g. `react+backend`); each gets its own repo under
 `{workspace}/new/{repoName}/`, committed and ready to push. Arguments: `description` and `type`
@@ -362,6 +399,12 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `build-timeout` | `PT20M` | Per build |
 | `repair-rounds` | `5` | Planner diagnosis + coder fixes after a failed build |
 | `extra-path` | `/usr/local/bin:/opt/homebrew/bin` | Put in front of `PATH` for app builds: node and npm (the launchd PATH has neither) |
+| `layer-checks` / `layer-check-attempts` | `true` / `2` | Compile and repair each layer of files before the next (`LayerCheck`) |
+| `web-layer-check-command` / `backend-layer-check-command` | `npm install … && tsc --noEmit` / `./gradlew compileJava compileTestJava` | The compile between layers |
+| `edit-repairs` / `edit-min-lines` | `true` / `40` | A file this long is repaired by search/replace edits (`EditBlocks`) |
+| `escalate` / `best-of-two` | `true` / `true` | After a round that made the build worse: escalation-model diagnosis; two repairs, the better kept |
+| `parallel-types` | `true` | Scaffold the web app and the API at the same time |
+| `coverage-minimum` | `0` | JaCoCo line-coverage gate in a generated backend; 0 = none |
 
 ### Skills
 
@@ -384,10 +427,12 @@ below is `${cluster.<key>:<fallback>}`, the fallback being used only for a stand
 | `ollama.planner-num-ctx` | `cluster.num-ctx.plan` | Planner context window (tokens) |
 | `ollama.coder-model` | `cluster.model.code` | Code gen, doc, tests, fix |
 | `ollama.coder-num-ctx` | `cluster.num-ctx.code` | Coder context window (tokens) |
+| `ollama.coder-repair-model` / `-think` / `-num-predict` | — (blank = coder model / `true` / `24000`) | create_app's repair coder (`repairCoderChatModel`): thinks before fixing; thinking counts against `num_predict` |
+| `ollama.escalation-base-url` / `-model` / `-num-ctx` | `cluster.ollama.ultra128.url` / `cluster.model.brainiac` / `cluster.num-ctx.brainiac` | create_app's escalation model (`escalationChatModel`): diagnoses a round after one that made the build worse |
 | `ollama.critic-base-url` | `cluster.ollama.m2max.url` | Critic endpoint (critic node); blank = same as base-url |
 | `ollama.critic-model` | `cluster.model.critic` | Both critics use the same model |
 | `ollama.critic-num-ctx` | `cluster.num-ctx.critic` | Critic context window — the prompt carries the whole file plus the diff |
-| `ollama.timeout` | — (`PT10M`) | ISO-8601 duration; applies to all four model beans |
+| `ollama.timeout` | — (`PT10M`) | ISO-8601 duration; applies to every model bean |
 
 Placement mirrors Ai-router's `ultra-plan` / `ultra-code` / `macstudio-critic*` backends in
 `Ai-router/src/main/resources/backends.properties`.

@@ -175,6 +175,15 @@ class BuildScoreTest {
   }
 
   @Test
+  void betterThan() {
+    BuildScore code3 = new BuildScore(BuildScore.CODE, 3, List.of());
+    assertThat(new BuildScore(BuildScore.CODE, 1, List.of()).betterThan(code3)).isTrue();
+    assertThat(new BuildScore(BuildScore.PASSED, 0, List.of()).betterThan(code3)).isTrue();
+    assertThat(code3.betterThan(code3)).isFalse();
+    assertThat(new BuildScore(BuildScore.SETUP, 1, List.of()).betterThan(code3)).isFalse();
+  }
+
+  @Test
   void worseThan() {
     BuildScore code3 = new BuildScore(BuildScore.CODE, 3, List.of());
     assertThat(new BuildScore(BuildScore.SETUP, 1, List.of()).worseThan(code3)).isTrue();
