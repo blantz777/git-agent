@@ -29,9 +29,14 @@ class OllamaConfigTest {
       OllamaConfig c = config(critic);
       assertThat(c.plannerChatModel()).isNotNull();
       assertThat(c.coderChatModel()).isNotNull();
+      assertThat(c.repairCoderChatModel()).isNotNull();
       assertThat(c.critic1ChatModel()).isNotNull();
       assertThat(c.critic2ChatModel()).isNotNull();
     }
+    OllamaConfig noThink = config(null);
+    ReflectionTestUtils.setField(noThink, "coderRepairThink", false);
+    assertThat(noThink.repairCoderChatModel().defaultRequestParameters().maxOutputTokens())
+        .isEqualTo(noThink.coderChatModel().defaultRequestParameters().maxOutputTokens());
     assertThat((String) ReflectionTestUtils.invokeMethod(config(null), "effectiveCriticBaseUrl"))
         .isEqualTo("http://127.0.0.1:1");
     assertThat((String) ReflectionTestUtils.invokeMethod(config(""), "effectiveCriticBaseUrl"))

@@ -341,6 +341,37 @@ class MockitoRepairsTest {
   }
 
   @Test
+  void voidStubs_bdd() {
+    String test =
+        String.join(
+            "\n",
+            "package p;", // 1
+            "", // 2
+            "import static org.mockito.BDDMockito.given;", // 3
+            "class FooTest {", // 4
+            "  void a() {", // 5
+            "    given(service.delete(999L)).willThrow(ex);", // 6
+            "    given(service.clear()).willReturn(null);", // 7
+            "    given(service.mixed()).thenReturn(null);", // 8
+            "  }", // 9
+            "}");
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/FooTest.java", test);
+    String out =
+        "/abs/src/test/java/p/FooTest.java:6: error: 'void' type not allowed here\n"
+            + "/abs/src/test/java/p/FooTest.java:7: error: 'void' type not allowed here\n"
+            + "/abs/src/test/java/p/FooTest.java:8: error: 'void' type not allowed here\n";
+    ImportFixer.Fixes fixes = MockitoRepairs.voidStubs(out, files);
+    assertThat(files.get("src/test/java/p/FooTest.java"))
+        .contains("    willThrow(ex).given(service).delete(999L);\n")
+        .contains("    willDoNothing().given(service).clear();\n")
+        .contains("    given(service.mixed()).thenReturn(null);")
+        .contains("import static org.mockito.BDDMockito.willThrow;")
+        .contains("import static org.mockito.BDDMockito.willDoNothing;");
+    assertThat(fixes.notes()).singleElement().asString().contains("willDoNothing/willThrow");
+  }
+
+  @Test
   void voidStubs() {
     String test =
         String.join(

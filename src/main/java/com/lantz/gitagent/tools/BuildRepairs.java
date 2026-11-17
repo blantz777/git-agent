@@ -139,6 +139,10 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  // MockMvc: jsonPath("$").isList() — the method is isArray().
+  private static final Pattern JSON_PATH_IS_LIST =
+      Pattern.compile("(jsonPath\\([^)]*\\)\\s*\\.)isList\\(\\)");
+
   // MockMvc: jsonPath("$.x").value(45000.00, 0.001) — a delta that JsonPathResultMatchers.value
   // doesn't take.
   private static final Pattern JSON_PATH_DELTA =
@@ -161,6 +165,9 @@ final class BuildRepairs {
       if (!e.getKey().endsWith(".java") || content == null || !content.contains("jsonPath(")) {
         continue;
       }
+      // Run 24: jsonPath("$").isList(), which JsonPathResultMatchers calls isArray().
+      content = JSON_PATH_IS_LIST.matcher(content).replaceAll("$1isArray()");
+      boolean listFixed = !content.equals(e.getValue());
       Matcher m = JSON_PATH_DELTA.matcher(content);
       int count = 0;
       StringBuilder out = new StringBuilder();
@@ -168,10 +175,13 @@ final class BuildRepairs {
         m.appendReplacement(out, Matcher.quoteReplacement(m.group(1) + ")"));
         count++;
       }
-      if (count > 0) {
-        m.appendTail(out);
+      m.appendTail(out);
+      if (count > 0 || listFixed) {
         changed.put(e.getKey(), out.toString());
-        notes.add(e.getKey() + ": dropped " + count + " jsonPath value delta(s)");
+        notes.add(
+            e.getKey()
+                + (count > 0 ? ": dropped " + count + " jsonPath value delta(s)" : ":")
+                + (listFixed ? " jsonPath isList() → isArray()" : ""));
       }
     }
     files.putAll(changed);
@@ -283,6 +293,228 @@ final class BuildRepairs {
           .append('\n');
     }
     return out.substring(0, out.length() - 1);
+  }
+
+  /**
+   * Drops the notes a coder left after the code in each Java and script file ({@link
+   * AppGenerator#withoutTrailingProse}).
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes trailingProse(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String path = e.getKey();
+      boolean java = path.endsWith(".java");
+      if (e.getValue() == null || !(java || path.matches(".*\\.(ts|tsx|js|jsx|mjs)$"))) {
+        continue;
+      }
+      List<String> lines = e.getValue().lines().toList();
+      List<String> kept = AppGenerator.withoutTrailingProse(lines, java);
+      if (kept.size() < lines.size()) {
+        changed.put(path, String.join("\n", kept) + "\n");
+        notes.add(path + ": dropped the notes after its code");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /** Hamcrest matchers whose names Mockito's ArgumentMatchers doesn't also have. */
+  static final List<String> HAMCREST_NAMES =
+      List.of(
+          "is",
+          "equalTo",
+          "hasSize",
+          "closeTo",
+          "containsString",
+          "notNullValue",
+          "nullValue",
+          "hasItem",
+          "hasItems",
+          "empty",
+          "emptyString",
+          "greaterThan",
+          "greaterThanOrEqualTo",
+          "lessThan",
+          "lessThanOrEqualTo",
+          "instanceOf",
+          "not",
+          "allOf",
+          "anyOf",
+          "everyItem",
+          "hasKey",
+          "hasEntry",
+          "comparesEqualTo",
+          "containsInAnyOrder",
+          "blankString",
+          "sameInstance",
+          "hasToString",
+          "matchesPattern");
+
+  private static final Pattern HAMCREST_WILDCARD =
+      Pattern.compile("(?m)^import static org\\.hamcrest\\.(?:Core)?Matchers\\.\\*;[ \\t]*$");
+
+  private static final Pattern MOCKITO_WILDCARD =
+      Pattern.compile(
+          "(?m)^import static org\\.mockito\\.(?:Argument)?Matchers?\\.\\*;|"
+              + "(?m)^import static org\\.mockito\\.(?:Mockito|ArgumentMatchers|BDDMockito)\\.\\*;");
+
+  /**
+   * Replaces {@code import static org.hamcrest.Matchers.*} with imports of the matchers the test
+   * uses, when it also imports Mockito's matchers by wildcard: both have {@code any}, so javac
+   * reports "reference to any is ambiguous" at every {@code any(…)} (run 24: four rounds, each
+   * undone). Names both libraries have are left to Mockito.
+   *
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes hamcrestWildcard(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java")
+          || content == null
+          || !MOCKITO_WILDCARD.matcher(content).find()) {
+        continue;
+      }
+      Matcher m = HAMCREST_WILDCARD.matcher(content);
+      if (!m.find()) {
+        continue;
+      }
+      StringBuilder imports = new StringBuilder();
+      for (String name : HAMCREST_NAMES) {
+        if (Pattern.compile("(?<![\\w.])" + name + "\\s*\\(").matcher(content).find()) {
+          imports
+              .append(imports.isEmpty() ? "" : "\n")
+              .append("import static org.hamcrest.Matchers.")
+              .append(name)
+              .append(';');
+        }
+      }
+      changed.put(
+          e.getKey(), content.substring(0, m.start()) + imports + content.substring(m.end()));
+      notes.add(e.getKey() + ": imports the Hamcrest matchers it uses (any was ambiguous)");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // A script's stylesheet import: "import styles from './A.module.css';", "import './a.css';".
+  private static final Pattern STYLESHEET_IMPORT =
+      Pattern.compile(
+          "(?m)^import\\s+(?:[\\w$]+\\s+from\\s+)?['\"](\\.{1,2}/[^'\"]+\\.(?:css|scss|sass|less))['\"]");
+
+  /**
+   * Writes an empty stylesheet for each relative stylesheet import whose file doesn't exist: Vite
+   * fails the build on it ('Could not resolve "./EmployeesTable.module.css"'), after tsc passes. An
+   * empty CSS module leaves the class names undefined, which renders. Run 24: three pages imported
+   * a stylesheet nobody wrote, and four rounds never added it.
+   *
+   * @param files the project's files; new stylesheets are added here
+   * @return the new stylesheets and a note each
+   */
+  static ImportFixer.Fixes missingStylesheets(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String path = e.getKey();
+      if (e.getValue() == null || !path.matches(".*\\.(ts|tsx|js|jsx|mjs)$")) {
+        continue;
+      }
+      Matcher m = STYLESHEET_IMPORT.matcher(e.getValue());
+      while (m.find()) {
+        String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
+        String target = java.nio.file.Path.of(dir + m.group(1)).normalize().toString();
+        if (!target.startsWith("..")
+            && !files.containsKey(target)
+            && !changed.containsKey(target)) {
+          changed.put(target, "/* Styles for " + path.substring(dir.length()) + ". */\n");
+          notes.add(target + ": written empty (imported by " + path + ")");
+        }
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // javac: "A.java:73: error: cannot find symbol", then the line, "^", "symbol:   method
+  // getStatus()" and "location: variable exception of type ResponseStatusException".
+  private static final Pattern GET_STATUS_ERROR =
+      Pattern.compile(
+          "(\\S+\\.java):\\d+: error: cannot find symbol\\R.*\\R.*\\R\\s*symbol:\\s+method"
+              + " getStatus\\(\\)\\R\\s*location: variable (\\w+) of type ResponseStatusException");
+
+  /**
+   * Makes {@code e.getStatus()} on a {@code ResponseStatusException} {@code e.getStatusCode()}:
+   * Spring 6 removed {@code getStatus()} (run 24: eight in one service test). The exception built
+   * with an {@code HttpStatus} returns that same constant, so {@code
+   * assertEquals(HttpStatus.NOT_FOUND, …)} still holds.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed tests are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes responseStatusGetStatus(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Matcher m = GET_STATUS_ERROR.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String path = projectPath(m.group(1), files);
+      if (path == null) {
+        continue;
+      }
+      String content = changed.getOrDefault(path, files.get(path));
+      String fixed = content.replace(m.group(2) + ".getStatus()", m.group(2) + ".getStatusCode()");
+      if (!fixed.equals(content)) {
+        if (!changed.containsKey(path)) {
+          notes.add(path + ": ResponseStatusException.getStatus() → getStatusCode()");
+        }
+        changed.put(path, fixed);
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // javac: "A.java:14: error: package tools.jackson.databind does not exist" (Jackson 3).
+  private static final Pattern JACKSON3_ERROR =
+      Pattern.compile(
+          "(\\S+\\.java):\\d+: error: package tools\\.jackson\\.[\\w.]+ does not exist");
+
+  /**
+   * Turns Jackson 3 imports ({@code tools.jackson.…}) into Jackson 2's ({@code
+   * com.fasterxml.jackson.…}) in a file javac can't compile for them: Spring Boot 3 ships Jackson 2
+   * (run 24: a controller test imported {@code tools.jackson.databind.ObjectMapper}).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes jackson2Imports(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Matcher m = JACKSON3_ERROR.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String path = projectPath(m.group(1), files);
+      if (path == null || changed.containsKey(path)) {
+        continue;
+      }
+      String fixed =
+          files
+              .get(path)
+              .replaceAll(
+                  "(?m)^import (static )?tools\\.jackson\\.", "import $1com.fasterxml.jackson.");
+      if (!fixed.equals(files.get(path))) {
+        changed.put(path, fixed);
+        notes.add(path + ": Jackson 2 imports (Spring Boot 3), not tools.jackson");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
   }
 
   // A top-level "void name;" line, which coders add to mark names used.

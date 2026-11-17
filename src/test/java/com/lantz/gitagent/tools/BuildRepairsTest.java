@@ -438,6 +438,129 @@ class BuildRepairsTest {
   }
 
   @Test
+  void trailingProse() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/ATest.java", "class ATest {\n}\n- **Stubbing**: `x` — y\n");
+    files.put("src/A.tsx", "export default A;\n");
+    files.put("README.md", "}\n- x\n");
+    files.put("src/Null.ts", null);
+    ImportFixer.Fixes fixes = BuildRepairs.trailingProse(files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/p/ATest.java");
+    assertThat(files.get("src/test/java/p/ATest.java")).isEqualTo("class ATest {\n}\n");
+    assertThat(fixes.notes())
+        .containsExactly("src/test/java/p/ATest.java: dropped the notes after its code");
+  }
+
+  @Test
+  void hamcrestWildcard() {
+    String test = "src/test/java/p/ATest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        test,
+        "import static org.hamcrest.Matchers.*;\n"
+            + "import static org.mockito.ArgumentMatchers.*;\n"
+            + "class ATest { void a() { jsonPath(\"$\", hasSize(2)); x(is(1)); y(any(B.class));"
+            + " z.isEmpty(); } }\n");
+    files.put("src/test/java/p/BTest.java", "import static org.hamcrest.Matchers.*;\n");
+    files.put(
+        "src/test/java/p/CTest.java",
+        "import static org.mockito.Mockito.*;\nimport static org.hamcrest.Matchers.hasSize;\n");
+    files.put("src/Null.java", null);
+    ImportFixer.Fixes fixes = BuildRepairs.hamcrestWildcard(files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    assertThat(files.get(test))
+        .startsWith(
+            "import static org.hamcrest.Matchers.is;\n"
+                + "import static org.hamcrest.Matchers.hasSize;\n"
+                + "import static org.mockito.ArgumentMatchers.*;")
+        .doesNotContain("Matchers.empty");
+    assertThat(fixes.notes()).singleElement().asString().contains("any was ambiguous");
+  }
+
+  @Test
+  void missingStylesheets() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/pages/A.tsx",
+        "import styles from \"./A.module.css\";\nimport '../index.css';\nimport x from './x';\n");
+    files.put(
+        "src/pages/B.tsx", "import styles from './A.module.css';\nimport '../../../out.css';\n");
+    files.put("src/index.css", "body {}");
+    files.put("src/Null.tsx", null);
+    files.put("README.md", "import './gone.css';");
+    ImportFixer.Fixes fixes = BuildRepairs.missingStylesheets(files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/pages/A.module.css");
+    assertThat(files.get("src/pages/A.module.css")).isEqualTo("/* Styles for A.tsx. */\n");
+    assertThat(fixes.notes())
+        .containsExactly("src/pages/A.module.css: written empty (imported by src/pages/A.tsx)");
+    Map<String, String> root = new LinkedHashMap<>(Map.of("App.tsx", "import './App.css';"));
+    assertThat(BuildRepairs.missingStylesheets(root).changed()).containsOnlyKeys("App.css");
+  }
+
+  @Test
+  void responseStatusGetStatus() {
+    String test = "src/test/java/p/ATest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        test, "assertEquals(NOT_FOUND, exception.getStatus());\nassertEquals(1, e.getStatus());\n");
+    String error =
+        "/abs/"
+            + test
+            + ":%d: error: cannot find symbol\n        assertEquals(…);\n           ^\n"
+            + "  symbol:   method getStatus()\n"
+            + "  location: variable %s of type ResponseStatusException\n";
+    String out =
+        String.format(error, 1, "exception")
+            + String.format(error, 2, "exception")
+            + String.format(error, 3, "e")
+            + String.format(error.replace(test, "src/Gone.java"), 1, "x");
+    ImportFixer.Fixes fixes = BuildRepairs.responseStatusGetStatus(out, files);
+    assertThat(files.get(test))
+        .isEqualTo(
+            "assertEquals(NOT_FOUND, exception.getStatusCode());\nassertEquals(1, e.getStatusCode());\n");
+    assertThat(fixes.notes()).hasSize(1);
+    assertThat(BuildRepairs.responseStatusGetStatus(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void jackson2Imports() {
+    String test = "src/test/java/p/ATest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        test, "import tools.jackson.databind.ObjectMapper;\nimport static tools.jackson.x.Y.z;\n");
+    files.put(
+        "src/test/java/p/BTest.java", "import com.fasterxml.jackson.databind.ObjectMapper;\n");
+    String out =
+        "/abs/"
+            + test
+            + ":1: error: package tools.jackson.databind does not exist\n"
+            + "/abs/"
+            + test
+            + ":2: error: package tools.jackson.x does not exist\n"
+            + "/abs/src/test/java/p/BTest.java:1: error: package tools.jackson.y does not exist\n"
+            + "/abs/src/Gone.java:1: error: package tools.jackson.y does not exist\n";
+    ImportFixer.Fixes fixes = BuildRepairs.jackson2Imports(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    assertThat(files.get(test))
+        .isEqualTo(
+            "import com.fasterxml.jackson.databind.ObjectMapper;\n"
+                + "import static com.fasterxml.jackson.x.Y.z;\n");
+    assertThat(BuildRepairs.jackson2Imports(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void jsonPathIsList() {
+    Map<String, String> files =
+        new LinkedHashMap<>(
+            Map.of("src/test/java/p/ATest.java", ".andExpect(jsonPath(\"$\").isList())\n"));
+    ImportFixer.Fixes fixes = BuildRepairs.jsonPathDeltas(files);
+    assertThat(files.get("src/test/java/p/ATest.java"))
+        .isEqualTo(".andExpect(jsonPath(\"$\").isArray())\n");
+    assertThat(fixes.notes())
+        .containsExactly("src/test/java/p/ATest.java: jsonPath isList() → isArray()");
+  }
+
+  @Test
   void missingPackages_cases() {
     String out = "x(1,1): error TS2307: Cannot find module 'axios' or its";
     Map<String, String> devScope =

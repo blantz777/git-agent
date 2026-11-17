@@ -13,6 +13,7 @@ import com.lantz.gitagent.tools.CreateAppTool.AppType;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -184,9 +185,10 @@ class AppGeneratorTest {
     @DisplayName("Java: package, mapped or marking annotations, members")
     void java() {
       String src =
-          """
+"""
           package com.x;
-          import java.util.List;
+          import java.util.ArrayList;
+import java.util.List;
           @RestController
           @RequestMapping("/api/items")
           public class ItemController {
@@ -1236,6 +1238,59 @@ class AppGeneratorTest {
           .contains("every error is in a test")
           .contains("interface FooService { int listAll(); }")
           .contains("Write the complete corrected content of: src/test/java/p/FooTest.java");
+    }
+
+    @Test
+    @DisplayName(
+        "repair rounds rewrite files with the repair coder, first-pass files with the coder")
+    void repairsUseRepairCoder() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "grep -q fixed src/a.ts || { echo 'src/a.ts(1,1): error TS1: bad'; exit 1; }");
+      List<String> repairPrompts = new ArrayList<>();
+      AppGenerator g =
+          new AppGenerator(
+              git,
+              props,
+              new BuildVerifier(props),
+              GitFixture.model(p -> "1. src/a.ts — fix"),
+              GitFixture.model(p -> "first-pass coder must not repair"),
+              GitFixture.model(
+                  p -> {
+                    repairPrompts.add(p);
+                    return "const fixed = 1;";
+                  }));
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(repairPrompts).hasSize(1);
+      assertThat(files.get("src/a.ts")).isEqualTo("const fixed = 1;");
+    }
+
+    @Test
+    @DisplayName("withoutTrailingProse: markdown notes after the code go; code after it stays")
+    void trailingProse() {
+      List<String> notes = List.of("class A {", "}", "", "- **Note**: x", "## Why", "1. y");
+      assertThat(AppGenerator.withoutTrailingProse(notes, false)).containsExactly("class A {", "}");
+      List<String> javaProse = List.of("class A {", "}", "The class above does x.");
+      assertThat(AppGenerator.withoutTrailingProse(javaProse, true))
+          .containsExactly("class A {", "}");
+      assertThat(AppGenerator.withoutTrailingProse(javaProse, false)).isEqualTo(javaProse);
+      for (String code :
+          List.of("record B() {}", "@Deprecated", "// end", "/* x */", "int x;", "{")) {
+        List<String> more = List.of("class A {", "}", code);
+        assertThat(AppGenerator.withoutTrailingProse(more, true)).isEqualTo(more);
+      }
+      List<String> ends = List.of("const a = 1;", "};");
+      assertThat(AppGenerator.withoutTrailingProse(ends, false)).isEqualTo(ends);
+      List<String> none = List.of("const a = 1;", "- x");
+      assertThat(AppGenerator.withoutTrailingProse(none, false)).isEqualTo(none);
+      assertThat(AppGenerator.singleFile("src/A.java", "class A {\n}\n\n- **Note**: x"))
+          .isEqualTo("class A {\n}");
     }
 
     @Test

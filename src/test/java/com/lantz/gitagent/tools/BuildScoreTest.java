@@ -86,6 +86,19 @@ class BuildScoreTest {
         .isEqualTo(BuildScore.LATER);
     assertThat(failed("Could not resolve all files for configuration\n").stage())
         .isEqualTo(BuildScore.SETUP);
+    // Run 24: Vite's missing stylesheet comes after tsc passed.
+    assertThat(failed("Could not resolve \"./A.module.css\" from \"src/A.tsx\"\n").stage())
+        .isEqualTo(BuildScore.LATER);
+    String bad = "ATest.java:219: error: illegal character: '`'";
+    assertThat(new BuildScore(BuildScore.TESTS, 8, List.of(bad, bad, bad)).syntaxOnly()).isTrue();
+    assertThat(
+            new BuildScore(
+                    BuildScore.TESTS,
+                    8,
+                    List.of(bad, bad, "ATest.java:220: error: illegal character: '`'"))
+                .syntaxOnly())
+        .isFalse();
+    assertThat(new BuildScore(BuildScore.TESTS, 8, List.of(bad, bad)).syntaxOnly()).isFalse();
   }
 
   @Test

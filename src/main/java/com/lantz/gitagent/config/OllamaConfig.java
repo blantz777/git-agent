@@ -63,6 +63,12 @@ public class OllamaConfig {
   @Value("${ollama.critic-num-ctx}")
   private int criticNumCtx;
 
+  @Value("${ollama.coder-repair-think:true}")
+  private boolean coderRepairThink;
+
+  @Value("${ollama.coder-repair-num-predict:24000}")
+  private int coderRepairNumPredict;
+
   @Value("${ollama.timeout:PT10M}")
   private Duration timeout;
 
@@ -101,6 +107,29 @@ public class OllamaConfig {
         .numPredict(coderNumPredict)
         .timeout(timeout)
         .think(false)
+        .truncate(false)
+        .build();
+  }
+
+  /**
+   * Creates the coder model bean create_app's repair rounds rewrite files with: the coder's model
+   * and context, with thinking on ({@code ollama.coder-repair-think}, default true) and room for it
+   * in the answer ({@code ollama.coder-repair-num-predict}, default 24000; Ollama counts thinking
+   * against {@code num_predict}). A repair is "here's the error, fix the file", where reasoning
+   * should pay; first-pass files stay on {@link #coderChatModel()} without it. Same {@code
+   * num_ctx}, so Ollama doesn't reload the model between the two.
+   *
+   * @return a configured {@link OllamaChatModel} pointed at {@code ollama.base-url}
+   */
+  @Bean
+  public OllamaChatModel repairCoderChatModel() {
+    return OllamaChatModel.builder()
+        .baseUrl(baseUrl)
+        .modelName(coderModel)
+        .numCtx(coderNumCtx)
+        .numPredict(coderRepairThink ? coderRepairNumPredict : coderNumPredict)
+        .timeout(timeout)
+        .think(coderRepairThink)
         .truncate(false)
         .build();
   }

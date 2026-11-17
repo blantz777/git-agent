@@ -44,7 +44,7 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
 
   private static final Pattern SETUP_ERROR =
       Pattern.compile(
-          "npm (error|ERR!)|EJSONPARSE|Could not resolve(?! attribute)|Could not find"
+          "npm (error|ERR!)|EJSONPARSE|Could not resolve(?! attribute| \")|Could not find"
               + "|Script compilation error"
               + "|Plugin \\[id|does not contain a Gradle build|Could not run build");
 
@@ -77,6 +77,9 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
       return new BuildScore(testsOnly ? TESTS : CODE, compile.size(), first(compile));
     }
     Matcher tests = TESTS_FAILED.matcher(output);
+    // Vite's 'Could not resolve "./A.module.css" from "src/A.tsx"' comes after tsc passed: not
+    // setup
+    // either (run 24: three rounds that made tsc pass were undone for it).
     // Tests that ran mean the setup works, whatever their messages say (run 23: Hibernate's "Could
     // not resolve attribute" in a failed context was scored as setup, so three rounds that made the
     // tests compile were undone).
@@ -116,7 +119,8 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
   private static final Pattern SYNTAX_ERROR =
       Pattern.compile(
           "error: (class, interface, enum, or record expected|'[^']+'(?: or '[^']+')* expected|<identifier>"
-              + " expected|illegal start of|reached end of file while parsing|unclosed |not a"
+              + " expected|illegal start of|illegal character|reached end of file while parsing|unclosed"
+              + " |not a"
               + " statement)|error TS(1002|1003|1005|1009|1010|1011|1109|1110|1126|1127|1128|1135"
               + "|1136|1138|1141|1144|1160|1161|1381|1382|1434|17002|17008|17014|17015):");
 
@@ -128,8 +132,15 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
   boolean syntaxOnly() {
     return (stage == CODE || stage == TESTS)
         && !firstErrors.isEmpty()
-        && errors <= firstErrors.size()
+        && (errors <= firstErrors.size() || oneLine())
         && firstErrors.stream().allMatch(e -> SYNTAX_ERROR.matcher(e).find());
+  }
+
+  // Whether every error shown is on one file and line: javac's cascade from one bad line (run 24:
+  // a prose bullet in a test gave eight "illegal character" errors, all on line 219).
+  private boolean oneLine() {
+    return firstErrors.size() == SHOWN
+        && firstErrors.stream().map(e -> e.replaceFirst(": error.*", "")).distinct().count() == 1;
   }
 
   /**

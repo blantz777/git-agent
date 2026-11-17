@@ -301,6 +301,7 @@ public class AppGenerator {
   private final BuildVerifier verifier;
   private final OllamaChatModel plannerModel;
   private final OllamaChatModel coderModel;
+  private final OllamaChatModel repairCoderModel;
   private final ImportFixer importFixer;
 
   /**
@@ -316,13 +317,35 @@ public class AppGenerator {
       GitRunner git,
       GitAgentProperties props,
       BuildVerifier verifier,
+      OllamaChatModel plannerModel,
+      OllamaChatModel coderModel) {
+    this(git, props, verifier, plannerModel, coderModel, coderModel);
+  }
+
+  /**
+   * Creates the generator with a separate coder for repair rounds.
+   *
+   * @param git runs git in generated repos
+   * @param props git-agent configuration ({@code git-agent.create-app.*})
+   * @param verifier runs the app builds
+   * @param plannerModel designs plans, contracts and repairs
+   * @param coderModel writes files
+   * @param repairCoderModel rewrites files in repair rounds (thinking on)
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  public AppGenerator(
+      GitRunner git,
+      GitAgentProperties props,
+      BuildVerifier verifier,
       @Qualifier("plannerChatModel") OllamaChatModel plannerModel,
-      @Qualifier("coderChatModel") OllamaChatModel coderModel) {
+      @Qualifier("coderChatModel") OllamaChatModel coderModel,
+      @Qualifier("repairCoderChatModel") OllamaChatModel repairCoderModel) {
     this.git = git;
     this.props = props;
     this.verifier = verifier;
     this.plannerModel = plannerModel;
     this.coderModel = coderModel;
+    this.repairCoderModel = repairCoderModel;
     this.importFixer = new ImportFixer(this::testClasspath);
   }
 
@@ -521,6 +544,17 @@ public class AppGenerator {
    */
   String writeFile(
       Spec spec, String plan, Map<String, String> files, String path, String task, String current) {
+    return writeFile(spec, plan, files, path, task, current, coderModel);
+  }
+
+  private String writeFile(
+      Spec spec,
+      String plan,
+      Map<String, String> files,
+      String path,
+      String task,
+      String current,
+      OllamaChatModel coder) {
     String contractBlock =
         spec.contract().isBlank()
             ? ""
@@ -554,7 +588,7 @@ public class AppGenerator {
         tidyExports(
             path,
             BuildRepairs.withoutVoidLines(
-                path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt))))));
+                path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coder, prompt))))));
   }
 
   // A whole-line "export default Name;" and "export { a, b as c };" (not a re-export "from").
@@ -745,6 +779,9 @@ public class AppGenerator {
     if (script) {
       kept = withoutTrailingClosers(kept);
     }
+    if (java || script) {
+      kept = withoutTrailingProse(kept, java);
+    }
     String text = String.join("\n", kept).strip();
     // Run 19: a repair answer was only "… Here's the corrected file:" and no code, and it replaced
     // EmployeeForm.tsx. A Java or script file never ends in ":", so that is the preface alone.
@@ -775,6 +812,50 @@ public class AppGenerator {
       }
     }
     return lines;
+  }
+
+  // A markdown line: a bullet, a heading, a numbered item, bold text or a quote.
+  private static final Pattern MARKDOWN_LINE =
+      Pattern.compile("\\s*(?:[-*+]\\s|#{1,6}\\s|\\d+\\.\\s|\\*\\*|>\\s).*");
+
+  /**
+   * Source lines without the notes a coder writes after the code: lines after the last top-level
+   * {@code }} (or {@code };}) that are all markdown, or, in Java, that hold no code (no line ends
+   * in {@code ;}, <code>{</code> or <code>}</code>, none is an annotation or a comment). Run 24: a
+   * repair answer ended its test with "- **Stubbing discipline**: …" bullets (javac: "illegal
+   * character"), and four rounds never got past it.
+   *
+   * @param lines the file's lines
+   * @param java whether it's a Java file (else a script)
+   * @return the lines up to the last top-level closer when the rest is prose; else all of them
+   */
+  static List<String> withoutTrailingProse(List<String> lines, boolean java) {
+    int last = -1;
+    for (int i = lines.size() - 1; i >= 0; i--) {
+      if ("}".equals(lines.get(i)) || "};".equals(lines.get(i))) {
+        last = i;
+        break;
+      }
+    }
+    if (last < 0 || last == lines.size() - 1) {
+      return lines;
+    }
+    List<String> tail =
+        lines.subList(last + 1, lines.size()).stream().filter(l -> !l.isBlank()).toList();
+    boolean markdown = tail.stream().allMatch(l -> MARKDOWN_LINE.matcher(l).matches());
+    boolean noCode =
+        java
+            && tail.stream()
+                .map(String::strip)
+                .noneMatch(
+                    l ->
+                        l.endsWith(";")
+                            || l.endsWith("{")
+                            || l.endsWith("}")
+                            || l.startsWith("@")
+                            || l.startsWith("//")
+                            || l.startsWith("/*"));
+    return markdown || noCode ? lines.subList(0, last + 1) : lines;
   }
 
   private static final Set<String> SCRIPT_EXTENSIONS = Set.of("ts", "tsx", "js", "jsx", "mjs");
@@ -1744,6 +1825,11 @@ public class AppGenerator {
     notes.addAll(vite.notes());
     for (ImportFixer.Fixes f :
         List.of(
+            BuildRepairs.trailingProse(files),
+            BuildRepairs.responseStatusGetStatus(buildOutput, files),
+            BuildRepairs.jackson2Imports(buildOutput, files),
+            BuildRepairs.hamcrestWildcard(files),
+            BuildRepairs.missingStylesheets(files),
             BuildRepairs.voidLines(files),
             BuildRepairs.jestDomMatchers(buildOutput, files),
             BuildRepairs.nodeTypes(buildOutput, files),
@@ -2468,7 +2554,8 @@ public class AppGenerator {
         testsOnly
             ? String.format(TEST_REPAIR_TASK, buildOutput, codeUnderTest(path, files), path)
             : String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path);
-    String content = writeFile(spec, plan, files, path, task, files.get(path));
+    // Repairs reason first (repairCoderChatModel); first-pass files don't.
+    String content = writeFile(spec, plan, files, path, task, files.get(path), repairCoderModel);
     if (content.isBlank()) {
       return false;
     }
