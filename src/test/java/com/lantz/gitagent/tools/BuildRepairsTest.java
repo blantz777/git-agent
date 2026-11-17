@@ -438,6 +438,46 @@ class BuildRepairsTest {
   }
 
   @Test
+  void calledPathPrefixes() {
+    String block =
+        " FAIL  %s > Api > %s\n"
+            + "AssertionError: expected \"spy\" to be called with arguments: [ '%s' ]\n"
+            + "\n"
+            + "  Array [\n"
+            + "-   \"%s\",\n"
+            + "+   \"%s\",\n"
+            + "  ]\n\n";
+    String out =
+        String.format(block, "src/a.test.ts", "lists", "/api/items", "/api/items", "/items")
+            + String.format(
+                block, "src/a.test.ts", "gets", "/api/items/1", "/api/items/1", "/items/1")
+            + String.format(block, "src/b.test.ts", "x", "/api/x", "/api/x", "/other")
+            + String.format(block, "src/c.test.ts", "x", "/api/x", "/api/x", "/x")
+            + String.format(block, "src/c.test.ts", "y", "/v1/y", "/v1/y", "/y")
+            + String.format(block, "src/gone.test.ts", "x", "/api/x", "/api/x", "/x");
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/a.test.ts",
+        "expect(mockGet).toHaveBeenCalledWith('/api/items');\n"
+            + "expect(mockPut).toHaveBeenCalledWith(`/api/items/${id}`, body);\n"
+            + "expect(url).toBe('/api/items');\n");
+    files.put("src/b.test.ts", "expect(m).toHaveBeenCalledWith('/api/x');\n");
+    files.put("src/c.test.ts", "expect(m).toHaveBeenCalledWith('/api/x');\n");
+    ImportFixer.Fixes fixes = BuildRepairs.calledPathPrefixes(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/a.test.ts");
+    assertThat(files.get("src/a.test.ts"))
+        .isEqualTo(
+            "expect(mockGet).toHaveBeenCalledWith('/items');\n"
+                + "expect(mockPut).toHaveBeenCalledWith(`/items/${id}`, body);\n"
+                + "expect(url).toBe('/api/items');\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            "src/a.test.ts: expects the paths the code calls with (without /api, which its client"
+                + " adds)");
+    assertThat(BuildRepairs.calledPathPrefixes(null, files).changed()).isEmpty();
+  }
+
+  @Test
   void trailingProse() {
     Map<String, String> files = new LinkedHashMap<>();
     files.put("src/test/java/p/ATest.java", "class ATest {\n}\n- **Stubbing**: `x` — y\n");

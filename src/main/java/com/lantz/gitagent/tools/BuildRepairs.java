@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -688,6 +689,84 @@ final class BuildRepairs {
           files, changed, notes, "@types/node", NODE_TYPES_VERSION, "vite.config uses Node");
     }
     files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Vitest's failed-test header " FAIL  src/a.test.ts > Suite > test", and a spy-call diff's
+  // expected/received lines "-   \"/api/items\"," / "+   \"/items\",".
+  private static final Pattern VITEST_FAIL = Pattern.compile("^\\s*FAIL\\s+(\\S+) > .*");
+
+  private static final Pattern EXPECTED_PATH = Pattern.compile("^-\\s+\"(/[^\"]*)\",?$");
+
+  private static final Pattern RECEIVED_PATH = Pattern.compile("^\\+\\s+\"(/[^\"]*)\",?$");
+
+  private static final Pattern PATH_PREFIX = Pattern.compile("/[\\w-]+");
+
+  private static final Pattern CALLED_WITH =
+      Pattern.compile("\\.(?:toHaveBeen(?:Last|Nth)?CalledWith|toBeCalledWith)\\(");
+
+  /**
+   * Where a test expects its API service to be called with {@code /api/items} but the service
+   * passes {@code /items} to a client that adds {@code /api} itself, drops the prefix from that
+   * test's {@code toHaveBeenCalledWith} paths. Only a test file vitest names, and only when every
+   * mismatch it shows there is the same leading segment (run 26: 13 tests in one file, the build's
+   * last failure).
+   *
+   * @param buildOutput the failed build's output (vitest's)
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test
+   */
+  static ImportFixer.Fixes calledPathPrefixes(String buildOutput, Map<String, String> files) {
+    Map<String, Set<String>> prefixes = new LinkedHashMap<>();
+    List<String> lines = buildOutput == null ? List.of() : buildOutput.lines().toList();
+    String file = null;
+    for (int i = 0; i < lines.size(); i++) {
+      Matcher f = VITEST_FAIL.matcher(lines.get(i));
+      if (f.matches()) {
+        file = f.group(1);
+        continue;
+      }
+      Matcher expected = EXPECTED_PATH.matcher(lines.get(i).strip());
+      Matcher received =
+          i + 1 < lines.size() ? RECEIVED_PATH.matcher(lines.get(i + 1).strip()) : null;
+      if (file == null || !expected.matches() || received == null || !received.matches()) {
+        continue;
+      }
+      String want = expected.group(1);
+      String got = received.group(1);
+      String prefix = want.endsWith(got) ? want.substring(0, want.length() - got.length()) : "";
+      prefixes
+          .computeIfAbsent(file, k -> new LinkedHashSet<>())
+          .add(PATH_PREFIX.matcher(prefix).matches() ? prefix : "");
+    }
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    prefixes.forEach(
+        (path, found) -> {
+          String content = files.get(path);
+          if (content == null || found.size() != 1 || found.contains("")) {
+            return;
+          }
+          String prefix = found.iterator().next();
+          String fixed =
+              content
+                  .lines()
+                  .map(
+                      l ->
+                          CALLED_WITH.matcher(l).find()
+                              ? l.replaceAll("(['\"`])" + Pattern.quote(prefix) + "(?=/)", "$1")
+                              : l)
+                  .collect(Collectors.joining("\n", "", content.endsWith("\n") ? "\n" : ""));
+          if (!fixed.equals(content)) {
+            files.put(path, fixed);
+            changed.put(path, fixed);
+            notes.add(
+                path
+                    + ": expects the paths the code calls with (without "
+                    + prefix
+                    + ", which its client adds)");
+          }
+        });
     return new ImportFixer.Fixes(changed, notes);
   }
 

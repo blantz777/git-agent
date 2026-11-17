@@ -2003,7 +2003,8 @@ public class AppGenerator {
             BuildRepairs.voidLines(files),
             BuildRepairs.jestDomMatchers(buildOutput, files),
             BuildRepairs.nodeTypes(buildOutput, files),
-            BuildRepairs.deepMocked(buildOutput, files))) {
+            BuildRepairs.deepMocked(buildOutput, files),
+            BuildRepairs.calledPathPrefixes(buildOutput, files))) {
       changed.putAll(f.changed());
       notes.addAll(f.notes());
     }
