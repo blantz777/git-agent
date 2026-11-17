@@ -1373,4 +1373,225 @@ class BuildRepairsTest {
         .contains("HttpStatus self = getStatusCode();");
     assertThat(BuildRepairs.httpStatusCodes(null, files).changed()).isEmpty();
   }
+
+  @Test
+  void emptyTestSuites() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String cut = "tests/pages/EmployeeListPage.test.tsx";
+    String real = "tests/pages/Other.test.tsx";
+    String outside = "tests/pages/Kept.test.tsx";
+    files.put(cut, "import { vi } from 'vitest';\nvi.mock('@/x', () => ({ a: vi.fn() }));\n");
+    files.put(real, "describe('x', () => {\n  it('y', () => {});\n});\n");
+    files.put(outside, "vi.mock('@/x');\n");
+    String out =
+        " FAIL  tests/pages/EmployeeListPage.test.tsx [ tests/pages/EmployeeListPage.test.tsx ]\n"
+            + "Error: No test suite found in file /tmp/w/app/tests/pages/EmployeeListPage.test.tsx\n"
+            + "Error: No test suite found in file /tmp/w/app/tests/pages/Other.test.tsx\n"
+            + "Error: No test suite found in file /tmp/w/app/tests/pages/Missing.test.tsx\n";
+    ImportFixer.Fixes fixes = BuildRepairs.emptyTestSuites(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(cut);
+    assertThat(fixes.changed().get(cut)).isNull();
+    assertThat(files).doesNotContainKey(cut).containsKeys(real, outside);
+    assertThat(fixes.notes()).containsExactly(cut + ": removed (it has no tests; it was cut off)");
+    assertThat(BuildRepairs.emptyTestSuites(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void unstableHookCallbacks() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String hook = "src/hooks/useApiData.ts";
+    files.put(
+        hook,
+        """
+        import { useCallback, useEffect, useState } from 'react';
+
+        export function useApiData<T>(
+          fetcher: () => Promise<T>,
+          dependencies: readonly unknown[] = [],
+        ): Result<T> {
+          const [data, setData] = useState<T | null>(null);
+          const load = useCallback(async () => {
+            const result = await fetcher();
+            setData(result);
+          }, [fetcher, ...dependencies]);
+
+          useEffect(() => {
+            load();
+          }, [load]);
+          return { data, refetch: load };
+        }
+        """);
+    String effect = "src/hooks/usePoll.tsx";
+    files.put(
+        effect,
+        """
+        import React, { useEffect } from 'react';
+        export function usePoll(onTick: (n: number) => void, ms: number) {
+          useEffect(() => {
+            const t = setInterval(() => onTick(1), ms);
+            return () => clearInterval(t);
+          }, [onTick, ms]);
+        }
+        """);
+    String stable = "src/hooks/useStable.ts";
+    files.put(
+        stable,
+        "import { useEffect } from 'react';\n"
+            + "export function useStable(run: () => void) {\n"
+            + "  useEffect(() => {\n    run();\n  }, []);\n}\n");
+    String component = "src/pages/Page.tsx";
+    files.put(
+        component,
+        "export function Page(onDone: () => void) {\n"
+            + "  useEffect(() => {\n    onDone();\n  }, [onDone]);\n}\n");
+    String test = "src/hooks/useApiData.test.ts";
+    files.put(test, files.get(hook));
+
+    ImportFixer.Fixes fixes = BuildRepairs.unstableHookCallbacks(files);
+
+    assertThat(fixes.changed()).containsOnlyKeys(hook, effect);
+    assertThat(files.get(hook))
+        .contains("import { useCallback, useEffect, useState, useRef } from 'react';")
+        .contains(
+            "  const fetcherRef = useRef(fetcher);\n"
+                + "  fetcherRef.current = fetcher;\n"
+                + "  const load = useCallback(async () => {")
+        .contains("const result = await fetcherRef.current();")
+        .contains("}, [...dependencies]);")
+        .contains("}, [load]);");
+    assertThat(files.get(effect))
+        .contains("import React, { useEffect, useRef } from 'react';")
+        .contains(
+            "  const onTickRef = useRef(onTick);\n  onTickRef.current = onTick;\n  useEffect(")
+        .contains("setInterval(() => onTickRef.current(1), ms)")
+        .contains("}, [ms]);");
+    assertThat(fixes.notes())
+        .containsExactly(
+            hook + ": keeps fetcher in a ref (a new function each render re-ran the hook forever)",
+            effect
+                + ": keeps onTick in a ref (a new function each render re-ran the hook forever)");
+    assertThat(BuildRepairs.unstableHookCallbacks(files).changed()).isEmpty();
+  }
+
+  @Test
+  void routeParamsInTests() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/App.tsx",
+        """
+        import { Routes, Route } from 'react-router-dom';
+        export function App() {
+          return (
+            <Routes>
+              <Route path="/departments" element={<DepartmentListPage />} />
+              <Route
+                path="/departments/:id"
+                element={
+                  <DepartmentDetailPage />
+                }
+              />
+            </Routes>
+          );
+        }
+        """);
+    files.put(
+        "src/routes.tsx",
+        "export const routes = [{ path: '/roles/:roleId/edit', element: <RoleEditPage /> }];\n");
+    files.put(
+        "src/pages/DepartmentDetailPage.tsx",
+        "export function DepartmentDetailPage() {\n  const { id } = useParams();\n}\n");
+    files.put(
+        "src/pages/RoleEditPage.tsx",
+        "export const RoleEditPage = () => {\n  const p = useParams();\n};\n");
+    files.put("src/pages/DepartmentListPage.tsx", "export function DepartmentListPage() {}\n");
+    String detail = "tests/pages/DepartmentDetailPage.test.tsx";
+    files.put(
+        detail,
+        """
+        import { MemoryRouter } from 'react-router-dom';
+        function renderPage(entry = '/departments/1') {
+          return render(
+            <MemoryRouter initialEntries={[entry]}>
+              <DepartmentDetailPage />
+            </MemoryRouter>,
+          );
+        }
+        """);
+    String role = "src/pages/RoleEditPage.test.tsx";
+    files.put(
+        role,
+        "import { render } from '@testing-library/react';\n"
+            + "render(<MemoryRouter initialEntries={['/roles/3/edit']}><RoleEditPage mode=\"x\" />"
+            + "</MemoryRouter>);\n");
+    String routed = "tests/pages/Routed.test.tsx";
+    files.put(
+        routed,
+        "render(<MemoryRouter><Routes><Route path=\"/departments/:id\" element={"
+            + "<DepartmentDetailPage />} /></Routes></MemoryRouter>);\n");
+    String list = "tests/pages/List.test.tsx";
+    files.put(list, "render(<MemoryRouter><DepartmentListPage /></MemoryRouter>);\n");
+
+    ImportFixer.Fixes fixes = BuildRepairs.routeParamsInTests(files);
+
+    assertThat(fixes.changed()).containsOnlyKeys(detail, role);
+    assertThat(files.get(detail))
+        .contains("import { MemoryRouter, Routes, Route } from 'react-router-dom';")
+        .contains(
+            "    <MemoryRouter initialEntries={[entry]}>\n"
+                + "      <Routes>\n"
+                + "        <Route path=\"/departments/:id\" element={<DepartmentDetailPage />} />\n"
+                + "      </Routes>\n"
+                + "    </MemoryRouter>,");
+    assertThat(files.get(role))
+        .startsWith("import { Routes, Route } from 'react-router-dom';\n")
+        .contains(
+            "<MemoryRouter initialEntries={['/roles/3/edit']}><Routes>"
+                + "<Route path=\"/roles/:roleId/edit\" element={<RoleEditPage mode=\"x\" />} />"
+                + "</Routes></MemoryRouter>");
+    assertThat(fixes.notes())
+        .containsExactly(
+            detail
+                + ": renders DepartmentDetailPage on its route /departments/:id (it reads"
+                + " useParams)",
+            role + ": renders RoleEditPage on its route /roles/:roleId/edit (it reads useParams)");
+    assertThat(BuildRepairs.routeParamsInTests(files).changed()).isEmpty();
+  }
+
+  @Test
+  void alertNames() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String page = "tests/pages/DepartmentDetailPage.test.tsx";
+    files.put(
+        page,
+        "expect(\n  screen.getByRole('alert', { name: /Department not found\\.?/i }),\n)"
+            + ".toBeInTheDocument();\n"
+            + "await screen.findByRole(\"status\", { name: 'Saving' });\n"
+            + "screen.getByRole('alert', { name: /x/, hidden: true });\n"
+            + "screen.getByRole('button', { name: 'Save' });\n");
+    String other = "tests/pages/Other.test.tsx";
+    files.put(other, "screen.getByRole('alert', { name: /x/ });\n");
+    String out =
+        " FAIL  tests/pages/DepartmentDetailPage.test.tsx > Page > shows the error\n"
+            + "TestingLibraryElementError: Unable to find role=\"alert\" and name"
+            + " `/Department not found\\.?/i`\n"
+            + " FAIL  tests/pages/Other.test.tsx > Other > x\n"
+            + "AssertionError: expected 1 to be 2\n"
+            + " FAIL  tests/pages/Gone.test.tsx > Gone > x\n"
+            + "TestingLibraryElementError: Unable to find role=\"status\" and name `x`\n";
+    ImportFixer.Fixes fixes = BuildRepairs.alertNames(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(page);
+    assertThat(files.get(page))
+        .contains(
+            "screen.getByText(/Department not found\\.?/i, { selector: '[role=\"alert\"],"
+                + " [role=\"alert\"] *' })")
+        .contains(
+            "screen.findByText('Saving', { selector: '[role=\"status\"], [role=\"status\"] *' })")
+        .contains("screen.getByRole('alert', { name: /x/, hidden: true });")
+        .contains("screen.getByRole('button', { name: 'Save' });");
+    assertThat(files.get(other)).isEqualTo("screen.getByRole('alert', { name: /x/ });\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            page + ": finds alerts and statuses by their text (they take no name from it)");
+    assertThat(BuildRepairs.alertNames(null, files).changed()).isEmpty();
+  }
 }

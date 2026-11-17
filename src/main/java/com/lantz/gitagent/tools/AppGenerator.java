@@ -396,7 +396,13 @@ public class AppGenerator {
               + " 16 also list its peer @testing-library/dom (screen, waitFor and within come from"
               + " it). Interfaces and type aliases exist only at compile time: never use one as a"
               + " value (no instanceof, no new); a catch variable is unknown, so narrow it before"
-              + " reading a field. The Vite dev server runs on"
+              + " reading a field. A custom hook keeps a function argument (a fetcher, a"
+              + " callback) in a useRef, never in a dependency array: callers pass a new arrow each"
+              + " render. A test of a page that reads useParams renders it on its route: <MemoryRouter"
+              + " initialEntries={['/items/1']}><Routes><Route path=\"/items/:id\" element={<Page"
+              + " />} /></Routes></MemoryRouter>. Alerts and statuses take no accessible name from"
+              + " their text: find them with getByText or getByRole('alert') plus"
+              + " toHaveTextContent. The Vite dev server runs on"
               + " port 5173 and proxies /api to the backend at http://localhost:"
               + port
               + ".";
@@ -2033,7 +2039,11 @@ public class AppGenerator {
             BuildRepairs.misplacedNamedImports(buildOutput, files),
             BuildRepairs.testClassNames(files),
             BuildRepairs.jsonPathNumbers(files),
-            BuildRepairs.javaTimeJson(buildOutput, files))) {
+            BuildRepairs.javaTimeJson(buildOutput, files),
+            BuildRepairs.emptyTestSuites(buildOutput, files),
+            BuildRepairs.unstableHookCallbacks(files),
+            BuildRepairs.routeParamsInTests(files),
+            BuildRepairs.alertNames(buildOutput, files))) {
       changed.putAll(f.changed());
       notes.addAll(f.notes());
     }

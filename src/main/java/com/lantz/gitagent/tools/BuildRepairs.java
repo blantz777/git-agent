@@ -909,6 +909,370 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  // vitest: "Error: No test suite found in file /abs/app/tests/pages/List.test.tsx"
+  private static final Pattern NO_TEST_SUITE =
+      Pattern.compile("No test suite found in file (\\S+)");
+
+  // A test call: "describe(", "it.each(…)(", "test.skip(".
+  private static final Pattern TEST_CALL =
+      Pattern.compile("\\b(?:describe|it|test)(?:\\.\\w+)*\\s*\\(");
+
+  /**
+   * Removes a test file vitest found no tests in, when it has no test call at all: a coder's output
+   * cut off after the mocks (run 29: 62 lines of {@code vi.mock} and no {@code describe}). It tests
+   * nothing, and it fails the build on its own.
+   *
+   * @param buildOutput the build's output
+   * @param files the project's files; removed files are dropped here
+   * @return each removed file mapped to null, and a note each
+   */
+  static ImportFixer.Fixes emptyTestSuites(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Matcher m = NO_TEST_SUITE.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String abs = m.group(1);
+      String path =
+          files.keySet().stream().filter(k -> abs.endsWith("/" + k)).findFirst().orElse(null);
+      if (path != null && !TEST_CALL.matcher(files.get(path)).find()) {
+        files.remove(path);
+        changed.put(path, null);
+        notes.add(path + ": removed (it has no tests; it was cut off)");
+      }
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // A hook file: "src/hooks/useApiData.ts".
+  private static final Pattern HOOK_FILE = Pattern.compile("(?:^|/)use[A-Z][\\w$]*\\.tsx?$");
+
+  // Where a hook's parameter list starts: "function useApiData<T>(", "const usePoll = (".
+  private static final Pattern HOOK_START =
+      Pattern.compile(
+          "(?:function\\s+use[\\w$]*\\s*(?:<[^>]*>)?\\s*|const\\s+use[\\w$]*\\s*=\\s*(?:async\\s*)?"
+              + "(?:<[^>]*>)?\\s*)\\(");
+
+  // A parameter typed as a function: "fetcher: () => Promise<T>", "onTick?: (n: number) => void".
+  private static final Pattern FUNCTION_PARAM =
+      Pattern.compile("(?:^|[(,])\\s*([A-Za-z_$][\\w$]*)\\??\\s*:\\s*\\([^()]*\\)\\s*=>");
+
+  // The dependency array that ends a hook call: "}, [fetcher, ...dependencies]);".
+  private static final Pattern DEPS = Pattern.compile("\\}\\s*,\\s*\\[([^\\]]*)\\]\\s*\\)");
+
+  // The line a React hook call starts on: "  const load = useCallback(", "  useEffect(".
+  private static final Pattern HOOK_CALL_LINE =
+      Pattern.compile(
+          "(?m)^([ \\t]*)(?:(?:const|let)\\s+[^=;]+=\\s*)?(?:React\\.)?"
+              + "use(?:Callback|Effect|Memo|LayoutEffect)\\s*\\(");
+
+  /**
+   * Keeps a custom hook's function parameter in a ref instead of in a dependency array. A caller
+   * passes an inline arrow, a new function each render, so {@code useCallback(…, [fetcher])} and
+   * the {@code useEffect} that runs it fire again after every render they cause: the page stays on
+   * "loading" and every test waiting for data times out (run 29: seven tests). The parameter is
+   * stored in {@code const fetcherRef = useRef(fetcher)}, refreshed each render, called as {@code
+   * fetcherRef.current(…)} inside those hooks, and dropped from their dependencies.
+   *
+   * @param files the project's files; changed hooks are updated here
+   * @return the changed hooks and a note each
+   */
+  static ImportFixer.Fixes unstableHookCallbacks(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String path = e.getKey();
+      if (!HOOK_FILE.matcher(path).find() || AppGenerator.isTestFile(path)) {
+        continue;
+      }
+      String content = e.getValue();
+      List<String> moved = new ArrayList<>();
+      for (String name : functionParams(content)) {
+        String next = callbackInRef(content, name);
+        if (!next.equals(content)) {
+          content = next;
+          moved.add(name);
+        }
+      }
+      if (!moved.isEmpty()) {
+        if (!Pattern.compile("import[^;]*\\buseRef\\b[^;]*from\\s+['\"]react['\"]")
+            .matcher(content)
+            .find()) {
+          content = withNamedImport(content, "useRef", "react");
+        }
+        changed.put(path, content);
+        notes.add(
+            path
+                + ": keeps "
+                + String.join(", ", moved)
+                + " in a ref (a new function each render re-ran the hook forever)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // The hook's parameters typed as functions.
+  private static List<String> functionParams(String content) {
+    List<String> names = new ArrayList<>();
+    Matcher start = HOOK_START.matcher(content);
+    if (!start.find()) {
+      return names;
+    }
+    int depth = 1;
+    int i = start.end();
+    while (i < content.length() && depth > 0) {
+      char c = content.charAt(i++);
+      depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+    }
+    Matcher param = FUNCTION_PARAM.matcher(content.substring(start.end() - 1, i));
+    while (param.find()) {
+      names.add(param.group(1));
+    }
+    return names;
+  }
+
+  // Moves one parameter out of the dependency arrays that list it and into a ref.
+  private static String callbackInRef(String content, String name) {
+    Pattern element = Pattern.compile("^\\s*" + Pattern.quote(name) + "\\s*$");
+    Pattern call = Pattern.compile("(?<![\\w$.])" + Pattern.quote(name) + "(?=\\s*\\()");
+    List<int[]> deps = new ArrayList<>();
+    Matcher d = DEPS.matcher(content);
+    while (d.find()) {
+      if (Arrays.stream(d.group(1).split(",")).anyMatch(x -> element.matcher(x).matches())) {
+        deps.add(new int[] {d.start(1), d.end(1)});
+      }
+    }
+    String out = content;
+    int first = -1;
+    String indent = "";
+    for (int k = deps.size() - 1; k >= 0; k--) {
+      int[] span = deps.get(k);
+      int stmt = -1;
+      Matcher line = HOOK_CALL_LINE.matcher(out);
+      while (line.find() && line.start() < span[0]) {
+        stmt = line.start();
+        indent = line.group(1);
+      }
+      if (stmt < 0) {
+        continue;
+      }
+      String kept =
+          String.join(
+              ", ",
+              Arrays.stream(out.substring(span[0], span[1]).split(","))
+                  .map(String::strip)
+                  .filter(x -> !x.isEmpty() && !x.equals(name))
+                  .toList());
+      String body = call.matcher(out.substring(stmt, span[0])).replaceAll(name + "Ref.current");
+      out = out.substring(0, stmt) + body + kept + out.substring(span[1]);
+      first = stmt;
+    }
+    if (first < 0) {
+      return content;
+    }
+    return out.substring(0, first)
+        + indent
+        + "const "
+        + name
+        + "Ref = useRef("
+        + name
+        + ");\n"
+        + indent
+        + name
+        + "Ref.current = "
+        + name
+        + ";\n"
+        + out.substring(first);
+  }
+
+  // A route with a parameter: <Route path="/departments/:id" element={<DepartmentDetailPage />}.
+  private static final Pattern ROUTE_JSX =
+      Pattern.compile(
+          "<Route\\s+path=[\"']([^\"']*:[^\"']*)[\"']\\s+element=\\{\\s*<([A-Z][\\w$]*)");
+
+  // The same in a route table: { path: '/roles/:id/edit', element: <RoleEditPage /> }.
+  private static final Pattern ROUTE_OBJECT =
+      Pattern.compile("path:\\s*['\"]([^'\"]*:[^'\"]*)['\"]\\s*,\\s*element:\\s*<([A-Z][\\w$]*)");
+
+  // A test rendering one component inside a MemoryRouter: <MemoryRouter …><Page /></MemoryRouter>.
+  private static final Pattern ROUTERLESS_RENDER =
+      Pattern.compile(
+          "<MemoryRouter\\b([^>]*)>(\\s*)<([A-Z][\\w$]*)\\b([^<>]*?)/>(\\s*)</MemoryRouter>");
+
+  /**
+   * Renders a page that reads {@code useParams} on its own route in a test. A test that puts the
+   * bare page in a {@code MemoryRouter} at {@code /departments/42} gives it no route, so {@code
+   * useParams()} is empty and the page shows its "invalid id" state (run 29: seven tests). The
+   * route comes from the app's own route declarations.
+   *
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes routeParamsInTests(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Map<String, String> routes = paramRoutes(files);
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String path = e.getKey();
+      String content = e.getValue();
+      if (!AppGenerator.isTestFile(path) || content.contains("<Route ")) {
+        continue;
+      }
+      StringBuilder out = new StringBuilder();
+      Matcher m = ROUTERLESS_RENDER.matcher(content);
+      List<String> fileNotes = new ArrayList<>();
+      while (m.find()) {
+        String route = routes.get(m.group(3));
+        String element = "<" + m.group(3) + m.group(4) + "/>";
+        String replacement = m.group();
+        if (route != null) {
+          replacement = routed(m, route, element);
+          fileNotes.add(
+              path
+                  + ": renders "
+                  + m.group(3)
+                  + " on its route "
+                  + route
+                  + " (it reads useParams)");
+        }
+        m.appendReplacement(out, Matcher.quoteReplacement(replacement));
+      }
+      m.appendTail(out);
+      if (!fileNotes.isEmpty()) {
+        String next = out.toString();
+        for (String name : List.of("Routes", "Route")) {
+          if (!Pattern.compile(
+                  "import[^;]*\\b" + name + "\\b[^;]*from\\s+['\"]react-router-dom['\"]")
+              .matcher(next)
+              .find()) {
+            next = withNamedImport(next, name, "react-router-dom");
+          }
+        }
+        changed.put(path, next);
+        notes.addAll(fileNotes);
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Each component that reads useParams, and the parameterized route the app renders it on.
+  private static Map<String, String> paramRoutes(Map<String, String> files) {
+    Map<String, String> declared = new LinkedHashMap<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      if (AppGenerator.isTestFile(e.getKey())) {
+        continue;
+      }
+      for (Pattern p : List.of(ROUTE_JSX, ROUTE_OBJECT)) {
+        Matcher m = p.matcher(e.getValue());
+        while (m.find()) {
+          declared.putIfAbsent(m.group(2), m.group(1));
+        }
+      }
+    }
+    Map<String, String> routes = new LinkedHashMap<>();
+    declared.forEach(
+        (component, route) -> {
+          Pattern defines = Pattern.compile("(?:function|const)\\s+" + component + "\\b");
+          boolean readsParams =
+              files.entrySet().stream()
+                  .anyMatch(
+                      f ->
+                          !AppGenerator.isTestFile(f.getKey())
+                              && defines.matcher(f.getValue()).find()
+                              && f.getValue().contains("useParams"));
+          if (readsParams) {
+            routes.put(component, route);
+          }
+        });
+    return routes;
+  }
+
+  // The MemoryRouter's content wrapped in Routes, laid out like the original.
+  private static String routed(Matcher m, String route, String element) {
+    String open = "<MemoryRouter" + m.group(1) + ">";
+    String rt = "<Route path=\"" + route + "\" element={" + element + "} />";
+    if (!m.group(2).contains("\n")) {
+      return open + "<Routes>" + rt + "</Routes></MemoryRouter>";
+    }
+    String inner = m.group(2).substring(m.group(2).lastIndexOf('\n') + 1);
+    String outer = m.group(5).substring(m.group(5).lastIndexOf('\n') + 1);
+    return open
+        + "\n"
+        + inner
+        + "<Routes>\n"
+        + inner
+        + "  "
+        + rt
+        + "\n"
+        + inner
+        + "</Routes>\n"
+        + outer
+        + "</MemoryRouter>";
+  }
+
+  // vitest: " FAIL  tests/a.test.tsx > A > b" then "…Error: Unable to find role="alert" and name
+  // …".
+  private static final Pattern UNNAMED_ROLE_FAILURE =
+      Pattern.compile(
+          "(?m)^\\s*FAIL\\s+(\\S+)\\s+>.*\\n.*Unable to find role=\"(?:alert|status)\" and name");
+
+  // A query for an alert or status by name: getByRole('alert', { name: /x/i }).
+  private static final Pattern NAMED_ROLE_QUERY =
+      Pattern.compile(
+          "\\b(get|find|query)(All)?ByRole\\(\\s*(['\"])(alert|status)\\3\\s*,\\s*"
+              + "\\{\\s*name:\\s*([^{},]+?)\\s*,?\\s*\\}\\s*\\)");
+
+  /**
+   * Finds an alert or status by its text where a test asked for it by name: those roles take no
+   * accessible name from their content, so {@code getByRole('alert', { name: /Not found/ })} never
+   * matches an alert that says "Not found" (run 29: two tests). Only in tests that failed that way,
+   * and only queries with no option besides the name.
+   *
+   * @param buildOutput the build's output
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes alertNames(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Set<String> failed = new LinkedHashSet<>();
+    Matcher f = UNNAMED_ROLE_FAILURE.matcher(buildOutput == null ? "" : buildOutput);
+    while (f.find()) {
+      failed.add(f.group(1));
+    }
+    for (String path : failed) {
+      String content = files.get(path);
+      if (content == null) {
+        continue;
+      }
+      Matcher q = NAMED_ROLE_QUERY.matcher(content);
+      StringBuilder out = new StringBuilder();
+      while (q.find()) {
+        String role = q.group(4);
+        q.appendReplacement(
+            out,
+            Matcher.quoteReplacement(
+                q.group(1)
+                    + (q.group(2) == null ? "" : q.group(2))
+                    + "ByText("
+                    + q.group(5)
+                    + ", { selector: '[role=\""
+                    + role
+                    + "\"], [role=\""
+                    + role
+                    + "\"] *' })"));
+      }
+      q.appendTail(out);
+      if (!out.toString().equals(content)) {
+        changed.put(path, out.toString());
+        notes.add(path + ": finds alerts and statuses by their text (they take no name from it)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   // A file's top-level type: "class FooTest {", "public final class FooTest extends …".
   private static final Pattern TOP_LEVEL_TYPE =
       Pattern.compile(
