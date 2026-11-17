@@ -508,6 +508,14 @@ import java.util.List;
       assertThat(AppGenerator.tidyExports("A.java", "export default P;\nexport default P;\n"))
           .isEqualTo("export default P;\nexport default P;\n");
       assertThat(AppGenerator.tidyExports("src/a.ts", " ")).isEqualTo(" ");
+      // Run 28: every page ended in a self-alias, "export const P = P;" (TS2300, TS2448, TS7022).
+      String alias =
+          "export function P() {\n  return null;\n}\n\nexport default P;\n"
+              + "export const P = P;\nconst Q = Q;\nexport const R = P;\n";
+      assertThat(AppGenerator.tidyExports("src/P.tsx", alias))
+          .isEqualTo(
+              "export function P() {\n  return null;\n}\n\nexport default P;\n"
+                  + "export const R = P;\n");
     }
 
     @Test
@@ -1196,6 +1204,19 @@ import java.util.List;
       assertThat(AppGenerator.delete(repo, "a/b.txt")).isFalse();
       assertThat(AppGenerator.delete(repo, "../escape.txt")).isFalse();
       assertThat(AppGenerator.delete(repo, "a")).isTrue();
+    }
+
+    @Test
+    @DisplayName("writeFiles deletes a file whose content is null (a fix that moved it)")
+    void writeFilesDeletesNull() throws Exception {
+      File repo = tmp.resolve("wn").toFile();
+      AppGenerator.writeFiles(Map.of("src/a.ts", "x"), repo);
+      Map<String, String> moved = new LinkedHashMap<>();
+      moved.put("src/a.ts", null);
+      moved.put("src/a.tsx", "x");
+      assertThat(AppGenerator.writeFiles(moved, repo)).isEqualTo(1);
+      assertThat(repo.toPath().resolve("src/a.ts")).doesNotExist();
+      assertThat(repo.toPath().resolve("src/a.tsx")).exists();
     }
   }
 

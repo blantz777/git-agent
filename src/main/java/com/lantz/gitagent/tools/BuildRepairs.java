@@ -869,6 +869,352 @@ final class BuildRepairs {
     return prefixes;
   }
 
+  // tsc's syntax errors in a file: "src/a.ts(15,29): error TS1005: '>' expected."
+  private static final Pattern TS_SYNTAX_ERROR =
+      Pattern.compile("(?m)^([\\w./@-]+\\.ts)\\(\\d+,\\d+\\): error TS1\\d{3}:");
+
+  // A JSX element: "<List />", "<a>…</a>".
+  private static final Pattern JSX =
+      Pattern.compile("<([A-Za-z][\\w.]*)(?:\\s[^<>]*)?/>|</[A-Za-z][\\w.]*>");
+
+  /**
+   * Renames a {@code .ts} file with JSX in it, which tsc fails to parse ("'>' expected"), to {@code
+   * .tsx}; imports without an extension find it there (run 28: a route table, 14 errors five rounds
+   * never fixed). The old path maps to {@code null} in the changes, so it is deleted.
+   *
+   * @param buildOutput the failed build's output (tsc's)
+   * @param files the project's files; renamed here
+   * @return the old path (null) and the new one, with a note each
+   */
+  static ImportFixer.Fixes jsxInTs(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Set<String> paths = new LinkedHashSet<>();
+    Matcher m = TS_SYNTAX_ERROR.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      paths.add(m.group(1));
+    }
+    for (String path : paths) {
+      String content = files.get(path);
+      if (path.endsWith(".d.ts") || content == null || !JSX.matcher(content).find()) {
+        continue;
+      }
+      String tsx = path + "x";
+      files.remove(path);
+      files.put(tsx, content);
+      changed.put(path, null);
+      changed.put(tsx, content);
+      notes.add(path + ": renamed to " + tsx + " (it has JSX)");
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // A file's top-level type: "class FooTest {", "public final class FooTest extends …".
+  private static final Pattern TOP_LEVEL_TYPE =
+      Pattern.compile(
+          "(?m)^(?:public\\s+|final\\s+|abstract\\s+)*(?:class|interface|record|enum)\\s+(\\w+)");
+
+  /**
+   * Renames a test class to its file's name where the two differ: a coder that writes the service's
+   * test into the controller test's file makes javac report a duplicate class, and the rounds then
+   * rename the right file's class instead (run 28: five rounds). Only a test file with one
+   * top-level type.
+   *
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes testClassNames(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String path = e.getKey();
+      String content = e.getValue();
+      if (content == null || !path.startsWith("src/test/") || !path.endsWith(".java")) {
+        continue;
+      }
+      List<String> types = TOP_LEVEL_TYPE.matcher(content).results().map(r -> r.group(1)).toList();
+      String name = stem(path);
+      if (types.size() != 1 || types.get(0).equals(name)) {
+        continue;
+      }
+      String old = types.get(0);
+      changed.put(path, content.replaceAll("\\b" + Pattern.quote(old) + "\\b", name));
+      notes.add(path + ": class " + old + " renamed after its file");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // "jsonPath("$.x", is(2000000.0))", "…equalTo(5.5d)…", "…closeTo(130000.0, 0.001)…".
+  private static final Pattern JSON_PATH_DECIMAL =
+      Pattern.compile(
+          "jsonPath\\(\\s*(\"(?:[^\"\\\\]|\\\\.)*\")\\s*,\\s*"
+              + "(?:(?:is|equalTo)\\(\\s*(-?\\d+\\.\\d*[dDfF]?)\\s*\\)"
+              + "|closeTo\\(\\s*(-?\\d+(?:\\.\\d*)?[dD]?)\\s*,[^()]*\\))\\s*\\)");
+
+  /**
+   * Compares a decimal {@code jsonPath} value with {@code .value(…)}, which converts the JSON
+   * number to the expected type, instead of {@code is(2000000.0)} or {@code closeTo(…)}: a {@code
+   * BigDecimal} with no fraction is written as an integer, which those matchers never equal (run
+   * 28: 7 failed tests).
+   *
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes jsonPathNumbers(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java") || content == null || !content.contains("jsonPath(")) {
+        continue;
+      }
+      Matcher m = JSON_PATH_DECIMAL.matcher(content);
+      StringBuilder sb = new StringBuilder();
+      int n = 0;
+      while (m.find()) {
+        String value = m.group(2) != null ? m.group(2) : m.group(3);
+        m.appendReplacement(
+            sb, Matcher.quoteReplacement("jsonPath(" + m.group(1) + ").value(" + value + ")"));
+        n++;
+      }
+      if (n > 0) {
+        m.appendTail(sb);
+        changed.put(e.getKey(), sb.toString());
+        notes.add(e.getKey() + ": compares " + n + " decimal jsonPath value(s) with value(…)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // A failed test whose JSON had a java.time problem, or whose jsonPath check failed.
+  private static final Pattern JAVA_TIME_FAILURE =
+      Pattern.compile("(?m)^FAILED (\\S+\\.java) \\S+: .*(?:Java 8 date/time type|JSON path)");
+
+  private static final String ISO_MAPPER =
+      "JsonMapper.builder().findAndAddModules()"
+          + ".disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build()";
+
+  private static final Pattern STANDALONE_BUILD =
+      Pattern.compile("(standaloneSetup\\((?:[^()]|\\([^()]*\\))*\\))\\.build\\(\\)");
+
+  /**
+   * In a failing test that uses {@code java.time} and builds its own JSON (a plain {@code new
+   * ObjectMapper()}, a standalone {@code MockMvc}), reads and writes dates as ISO strings as the
+   * app does: the plain mapper can't write a {@code LocalDate} at all, and the standalone setup's
+   * writes it as {@code [2020,1,15]} (run 28: 5 failed tests).
+   *
+   * @param buildOutput the failed build's output (with its failed tests)
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes javaTimeJson(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Set<String> failing = new LinkedHashSet<>();
+    Matcher m = JAVA_TIME_FAILURE.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      failing.add(m.group(1));
+    }
+    for (String path : failing) {
+      String content = files.get(path);
+      if (content == null || !content.contains("java.time.")) {
+        continue;
+      }
+      String fixed = content.replace("new ObjectMapper()", ISO_MAPPER);
+      fixed =
+          STANDALONE_BUILD
+              .matcher(fixed)
+              .replaceAll(
+                  r ->
+                      Matcher.quoteReplacement(
+                          r.group(1)
+                              + ".setMessageConverters(new StringHttpMessageConverter(),"
+                              + " new MappingJackson2HttpMessageConverter("
+                              + ISO_MAPPER
+                              + ")).build()"));
+      if (fixed.equals(content)) {
+        continue;
+      }
+      List<String> imports = new ArrayList<>();
+      for (String type :
+          List.of(
+              "com.fasterxml.jackson.databind.json.JsonMapper",
+              "com.fasterxml.jackson.databind.SerializationFeature",
+              "org.springframework.http.converter.StringHttpMessageConverter",
+              "org.springframework.http.converter.json.MappingJackson2HttpMessageConverter")) {
+        String simple = type.substring(type.lastIndexOf('.') + 1);
+        if (fixed.contains(simple) && !fixed.contains("import " + type + ";")) {
+          imports.add("import " + type + ";");
+        }
+      }
+      fixed = imports.isEmpty() ? fixed : ImportFixer.withImports(fixed, imports);
+      files.put(path, fixed);
+      changed.put(path, fixed);
+      notes.add(path + ": reads and writes java.time values as ISO strings");
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // tsc: "src/r.tsx(2,25): error TS2305: Module '"@/pages/List"' has no exported member 'Create'."
+  // (TS2614, TS2724 "… named 'Edit'. Did you mean …?" alike).
+  private static final Pattern NO_EXPORTED_MEMBER =
+      Pattern.compile(
+          "(?m)^([\\w./@-]+\\.[jt]sx?)\\((\\d+),\\d+\\): error TS(?:2305|2614|2724):"
+              + " (?:Module )?'\"([^\"]+)\"' has no exported member(?: named)? '([\\w$]+)'");
+
+  private static final Pattern SINGLE_LINE_IMPORT =
+      Pattern.compile(
+          "^(\\s*import\\s+(?:type\\s+)?\\{)([^}]*)(\\}\\s*from\\s*)(['\"])([^'\"]+)\\4(.*)$");
+
+  /**
+   * Where a file imports a name from a module that doesn't export it, and exactly one other file of
+   * the app does, imports it from that file instead: the module's default export as a default
+   * import (run 28: the route table imported every entity's create, edit and detail pages from its
+   * list page, 13 errors). Only single-line imports.
+   *
+   * @param buildOutput the failed build's output (tsc's)
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes misplacedNamedImports(String buildOutput, Map<String, String> files) {
+    // file → line (0-based) → names to move
+    Map<String, Map<Integer, List<String>>> moves = new LinkedHashMap<>();
+    Matcher m = NO_EXPORTED_MEMBER.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      moves
+          .computeIfAbsent(m.group(1), k -> new java.util.TreeMap<>())
+          .computeIfAbsent(Integer.parseInt(m.group(2)) - 1, k -> new ArrayList<>())
+          .add(m.group(4));
+    }
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    moves.forEach(
+        (path, byLine) -> {
+          String content = files.get(path);
+          if (content == null) {
+            return;
+          }
+          List<String> lines = new ArrayList<>(content.lines().toList());
+          List<String> moved = new ArrayList<>();
+          for (Map.Entry<Integer, List<String>> e : byLine.entrySet()) {
+            Matcher imp =
+                e.getKey() < lines.size()
+                    ? SINGLE_LINE_IMPORT.matcher(lines.get(e.getKey()))
+                    : null;
+            if (imp == null || !imp.matches()) {
+              continue;
+            }
+            List<String> kept = new ArrayList<>();
+            List<String> added = new ArrayList<>();
+            for (String entry : imp.group(2).split(",")) {
+              String name = entry.strip();
+              if (name.isEmpty()) {
+                continue;
+              }
+              Export home = e.getValue().contains(name) ? exporter(name, path, files) : null;
+              if (home == null) {
+                kept.add(name);
+                continue;
+              }
+              String spec = moduleSpec(path, imp.group(5), home.path());
+              String q = imp.group(4);
+              added.add(
+                  (home.isDefault() ? "import " + name : "import { " + name + " }")
+                      + " from "
+                      + q
+                      + spec
+                      + q
+                      + ";");
+              moved.add(name);
+            }
+            if (added.isEmpty()) {
+              continue;
+            }
+            List<String> replacement = new ArrayList<>();
+            if (!kept.isEmpty()) {
+              replacement.add(
+                  imp.group(1)
+                      + " "
+                      + String.join(", ", kept)
+                      + " "
+                      + imp.group(3)
+                      + imp.group(4)
+                      + imp.group(5)
+                      + imp.group(4)
+                      + imp.group(6));
+            }
+            replacement.addAll(added);
+            lines.set(e.getKey(), String.join("\n", replacement));
+          }
+          if (!moved.isEmpty()) {
+            String fixed = String.join("\n", lines) + (content.endsWith("\n") ? "\n" : "");
+            files.put(path, fixed);
+            changed.put(path, fixed);
+            notes.add(
+                path
+                    + ": imports "
+                    + String.join(", ", moved)
+                    + " from the files that export them");
+          }
+        });
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /** The file that exports a name, and whether as its default export. */
+  private record Export(String path, boolean isDefault) {}
+
+  // The one app file (not a test, not the importer) exporting a name: by name (an export list on
+  // one line; a block of re-exports spanning lines doesn't count), else as the default export of a
+  // file named after it.
+  private static Export exporter(String name, String importer, Map<String, String> files) {
+    String n = Pattern.quote(name);
+    Pattern named =
+        Pattern.compile(
+            "(?m)^export\\s+(?:declare\\s+)?(?:async\\s+)?"
+                + "(?:function\\*?|const|let|var|class|interface|type|enum)\\s+"
+                + n
+                + "\\b|^export\\s*(?:type\\s*)?\\{[^}\\n]*\\b"
+                + n
+                + "\\b[^}\\n]*\\}\\s*;?\\s*$");
+    Pattern byDefault =
+        Pattern.compile(
+            "(?m)^export\\s+default\\s+(?:(?:async\\s+)?function\\*?\\s+|class\\s+)?" + n + "\\b");
+    List<Export> found = new ArrayList<>();
+    files.forEach(
+        (path, content) -> {
+          if (content == null
+              || path.equals(importer)
+              || AppGenerator.isTestFile(path)
+              || !path.matches(".*\\.[jt]sx?")) {
+            return;
+          }
+          if (named.matcher(content).find()) {
+            found.add(new Export(path, false));
+          } else if (stem(path).equals(name) && byDefault.matcher(content).find()) {
+            found.add(new Export(path, true));
+          }
+        });
+    return found.size() == 1 ? found.get(0) : null;
+  }
+
+  // How the importer names the file: through the "@/" alias if its import did, else relatively.
+  private static String moduleSpec(String importer, String original, String target) {
+    String noExt = target.replaceFirst("\\.[jt]sx?$", "").replaceFirst("/index$", "");
+    if (original.startsWith("@/") && noExt.startsWith("src/")) {
+      return "@/" + noExt.substring("src/".length());
+    }
+    java.nio.file.Path from = java.nio.file.Path.of(importer).getParent();
+    String rel =
+        (from == null
+                ? java.nio.file.Path.of(noExt)
+                : from.relativize(java.nio.file.Path.of(noExt)))
+            .toString()
+            .replace('\\', '/');
+    return rel.startsWith(".") ? rel : "./" + rel;
+  }
+
   // tsc: "src/a.test.ts(74,19): error TS2339: Property 'mockResolvedValue' does not exist on type
   // …"
   private static final Pattern NO_MOCK_METHOD =

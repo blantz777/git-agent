@@ -531,6 +531,247 @@ class BuildRepairsTest {
   }
 
   @Test
+  void jsxInTs() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/routes/index.ts", "export const r = [{ element: <List />, x: <a>b</a> }];\n");
+    files.put("src/types.ts", "export const n = a < B && c > d;\n");
+    files.put("src/ok.ts", "const x = <List />;\n");
+    files.put("src/types.d.ts", "declare const x: Array<Foo>;\n");
+    String out =
+        "src/routes/index.ts(15,29): error TS1005: '>' expected.\n"
+            + "src/types.ts(1,1): error TS1005: ';' expected.\n"
+            + "src/types.d.ts(1,1): error TS1005: ';' expected.\n";
+    ImportFixer.Fixes fixes = BuildRepairs.jsxInTs(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/routes/index.ts", "src/routes/index.tsx");
+    assertThat(fixes.changed().get("src/routes/index.ts")).isNull();
+    assertThat(files).doesNotContainKey("src/routes/index.ts");
+    assertThat(files.get("src/routes/index.tsx")).contains("<List />");
+    assertThat(fixes.notes())
+        .containsExactly("src/routes/index.ts: renamed to src/routes/index.tsx (it has JSX)");
+    assertThat(BuildRepairs.jsxInTs(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void testClassNames() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String controller = "src/test/java/p/controller/FooControllerTest.java";
+    String service = "src/test/java/p/service/FooServiceTest.java";
+    files.put(
+        controller, "package p.controller;\n\nclass FooServiceTest {\n  FooServiceTest() {}\n}\n");
+    files.put(service, "package p.service;\n\npublic class FooServiceImplTest {\n}\n");
+    files.put("src/test/java/p/BarTest.java", "class BarTest {}\n");
+    files.put("src/test/java/p/TwoTest.java", "class A {}\nclass B {}\n");
+    files.put("src/main/java/p/Odd.java", "class Other {}\n");
+    ImportFixer.Fixes fixes = BuildRepairs.testClassNames(files);
+    assertThat(fixes.changed()).containsOnlyKeys(controller, service);
+    assertThat(files.get(controller))
+        .isEqualTo(
+            "package p.controller;\n\nclass FooControllerTest {\n  FooControllerTest() {}\n}\n");
+    assertThat(files.get(service)).contains("public class FooServiceTest {");
+    assertThat(fixes.notes())
+        .containsExactly(
+            controller + ": class FooServiceTest renamed after its file",
+            service + ": class FooServiceImplTest renamed after its file");
+  }
+
+  @Test
+  void jsonPathNumbers() {
+    String test = "src/test/java/p/ATest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        test,
+        ".andExpect(jsonPath(\"$.budget\", is(2000000.0)))\n"
+            + ".andExpect(jsonPath(\"$[0].salary\", closeTo(130000.0, 0.001)))\n"
+            + ".andExpect(jsonPath(\"$.min\", equalTo(5.5d)))\n"
+            + ".andExpect(jsonPath(\"$.id\", is(1)))\n"
+            + ".andExpect(jsonPath(\"$.name\", is(\"x\")))\n");
+    files.put("README.md", "jsonPath(\"$\", is(1.0))");
+    ImportFixer.Fixes fixes = BuildRepairs.jsonPathNumbers(files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    assertThat(files.get(test))
+        .isEqualTo(
+            ".andExpect(jsonPath(\"$.budget\").value(2000000.0))\n"
+                + ".andExpect(jsonPath(\"$[0].salary\").value(130000.0))\n"
+                + ".andExpect(jsonPath(\"$.min\").value(5.5d))\n"
+                + ".andExpect(jsonPath(\"$.id\", is(1)))\n"
+                + ".andExpect(jsonPath(\"$.name\", is(\"x\")))\n");
+    assertThat(fixes.notes())
+        .containsExactly(test + ": compares 3 decimal jsonPath value(s) with value(…)");
+  }
+
+  @Test
+  void javaTimeJson() {
+    String test = "src/test/java/p/AControllerTest.java";
+    String other = "src/test/java/p/BControllerTest.java";
+    String body =
+        "package p;\n\nimport com.fasterxml.jackson.databind.ObjectMapper;\n"
+            + "import java.time.LocalDate;\n\nclass %s {\n"
+            + "  void setUp() {\n"
+            + "    objectMapper = new ObjectMapper();\n"
+            + "    mockMvc = MockMvcBuilders.standaloneSetup(new AController(service)).build();\n"
+            + "  }\n}\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(test, String.format(body, "AControllerTest"));
+    files.put(other, String.format(body, "BControllerTest"));
+    String out =
+        "FAILED "
+            + test
+            + " AControllerTest.creates(): com.fasterxml.jackson.databind.exc."
+            + "InvalidDefinitionException: Java 8 date/time type `java.time.LocalDate` not"
+            + " supported by default\n";
+    ImportFixer.Fixes fixes = BuildRepairs.javaTimeJson(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    String mapper =
+        "JsonMapper.builder().findAndAddModules()"
+            + ".disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build()";
+    assertThat(files.get(test))
+        .contains("objectMapper = " + mapper + ";")
+        .contains(
+            "standaloneSetup(new AController(service))"
+                + ".setMessageConverters(new StringHttpMessageConverter(),"
+                + " new MappingJackson2HttpMessageConverter("
+                + mapper
+                + ")).build();")
+        .contains("import com.fasterxml.jackson.databind.json.JsonMapper;")
+        .contains("import com.fasterxml.jackson.databind.SerializationFeature;")
+        .contains("import org.springframework.http.converter.StringHttpMessageConverter;")
+        .contains(
+            "import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;");
+    assertThat(fixes.notes())
+        .containsExactly(test + ": reads and writes java.time values as ISO strings");
+    assertThat(BuildRepairs.javaTimeJson(out, files).changed()).isEmpty();
+    assertThat(BuildRepairs.javaTimeJson(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void misplacedNamedImports() {
+    String routes = "src/routes/index.tsx";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        routes,
+        "import { List, Create, Edit } from '@/pages/List';\n"
+            + "import { Gone } from '@/pages/List';\n"
+            + "import { Detail } from '../pages/List';\n");
+    files.put("src/pages/List.tsx", "export function List() {}\n");
+    files.put("src/pages/Create.tsx", "export function Create() {}\n");
+    files.put("src/pages/Edit.tsx", "function Edit() {}\nexport default Edit;\n");
+    files.put("src/pages/detail/Detail.tsx", "const Detail = () => null;\nexport { Detail };\n");
+    files.put("src/pages/Detail.test.tsx", "export function Detail() {}\n");
+    files.put(
+        "src/routes/more.tsx",
+        "import { Create } from '@/pages/Create';\nexport {\n  Create,\n};\n");
+    String out =
+        routes
+            + "(1,16): error TS2305: Module '\"@/pages/List\"' has no exported member 'Create'.\n"
+            + routes
+            + "(1,24): error TS2614: Module '\"@/pages/List\"' has no exported member 'Edit'."
+            + " Did you mean to use 'import Edit from \"@/pages/List\"' instead?\n"
+            + routes
+            + "(2,10): error TS2305: Module '\"@/pages/List\"' has no exported member 'Gone'.\n"
+            + routes
+            + "(3,10): error TS2724: '\"../pages/List\"' has no exported member named 'Detail'."
+            + " Did you mean 'List'?\n";
+    ImportFixer.Fixes fixes = BuildRepairs.misplacedNamedImports(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(routes);
+    assertThat(files.get(routes))
+        .isEqualTo(
+            "import { List } from '@/pages/List';\n"
+                + "import { Create } from '@/pages/Create';\n"
+                + "import Edit from '@/pages/Edit';\n"
+                + "import { Gone } from '@/pages/List';\n"
+                + "import { Detail } from '../pages/detail/Detail';\n");
+    assertThat(fixes.notes())
+        .containsExactly(routes + ": imports Create, Edit, Detail from the files that export them");
+    assertThat(BuildRepairs.misplacedNamedImports(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void run28Fixes_edgeCases() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/NullTest.java", null);
+    files.put("src/test/java/p/PlainTest.java", "class PlainTest {}\n");
+    files.put("src/a.ts", "export const a = 1;\n");
+    // Errors about files that are gone, or lines that aren't imports, change nothing.
+    String tsc =
+        "src/gone.ts(1,1): error TS1005: '>' expected.\n"
+            + "src/gone.tsx(1,1): error TS2305: Module '\"./x\"' has no exported member 'X'.\n"
+            + "src/a.ts(1,1): error TS2305: Module '\"./x\"' has no exported member 'X'.\n"
+            + "src/a.ts(9,1): error TS2305: Module '\"./x\"' has no exported member 'X'.\n";
+    assertThat(BuildRepairs.jsxInTs(tsc, files).changed()).isEmpty();
+    assertThat(BuildRepairs.misplacedNamedImports(tsc, files).changed()).isEmpty();
+    assertThat(BuildRepairs.testClassNames(files).changed()).isEmpty();
+    assertThat(BuildRepairs.jsonPathNumbers(files).changed()).isEmpty();
+    String failed =
+        "FAILED src/test/java/p/GoneTest.java GoneTest.a(): x JSON path \"$\"\n"
+            + "FAILED src/test/java/p/PlainTest.java PlainTest.a(): x JSON path \"$\"\n"
+            + "FAILED src/test/java/p/NullTest.java NullTest.a(): x JSON path \"$\"\n"
+            + "FAILED src/test/java/p/TimeTest.java TimeTest.a(): x JSON path \"$\"\n";
+    files.put("src/test/java/p/TimeTest.java", "import java.time.LocalDate;\nclass TimeTest {}\n");
+    assertThat(BuildRepairs.javaTimeJson(failed, files).changed()).isEmpty();
+    // An import that is already there isn't added twice.
+    files.put(
+        "src/test/java/p/TimeTest.java",
+        "import com.fasterxml.jackson.databind.json.JsonMapper;\nimport java.time.LocalDate;\n"
+            + "class TimeTest { ObjectMapper m = new ObjectMapper(); }\n");
+    assertThat(
+            BuildRepairs.javaTimeJson(failed, files).changed().get("src/test/java/p/TimeTest.java"))
+        .containsOnlyOnce("import com.fasterxml.jackson.databind.json.JsonMapper;")
+        .contains("import com.fasterxml.jackson.databind.SerializationFeature;")
+        .doesNotContain("StringHttpMessageConverter");
+  }
+
+  @Test
+  void misplacedNamedImports_specsAndEntries() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/pages/Home.tsx", "import { A as B, Same, , Lib, Top } from '@/pages/Other';\n");
+    files.put("src/pages/Same.tsx", "export const Same = 1;\n");
+    files.put("lib/Lib.ts", "export const Lib = 1;\n");
+    files.put("Top.ts", "export function Top() {}\n");
+    files.put("styles.css", "export const Same = 1;\n");
+    files.put("src/pages/Home2.tsx", "export { Lib } from '../lib';\n");
+    files.put("main.ts", "import { Same } from './pages/Other';\n");
+    String out =
+        "src/pages/Home.tsx(1,10): error TS2305: Module '\"@/pages/Other\"' has no exported member 'B'.\n"
+            + "src/pages/Home.tsx(1,18): error TS2305: Module '\"@/pages/Other\"' has no exported member 'Same'.\n"
+            + "src/pages/Home.tsx(1,26): error TS2305: Module '\"@/pages/Other\"' has no exported member 'Lib'.\n"
+            + "src/pages/Home.tsx(1,31): error TS2305: Module '\"@/pages/Other\"' has no exported member 'Top'.\n"
+            + "main.ts(1,10): error TS2305: Module '\"./pages/Other\"' has no exported member 'Same'.\n";
+    BuildRepairs.misplacedNamedImports(out, files);
+    assertThat(files.get("src/pages/Home.tsx"))
+        .isEqualTo(
+            "import { A as B } from '@/pages/Other';\n"
+                + "import { Same } from '@/pages/Same';\n"
+                + "import { Lib } from '../../lib/Lib';\n"
+                + "import { Top } from '../../Top';\n");
+    assertThat(files.get("main.ts")).isEqualTo("import { Same } from './src/pages/Same';\n");
+  }
+
+  @Test
+  void doubledPathPrefixes_edgeCases() {
+    String block = " FAIL  %s > Api > x\n  Array [\n-   \"%s\",\n+   \"%s\",\n  ]\n\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/client.ts", "const BASE = '/api';\n");
+    files.put("src/itemsApi.ts", "get('/api/items');\n");
+    files.put("src/other.ts", null);
+    files.put("tests/a.test.ts", "import { x } from 'vitest';\nimport { l } from '@/itemsApi';\n");
+    files.put("tests/b.test.ts", "import { l } from '../src/itemsApi';\n");
+    files.put("tests/c.test.ts", "import { l } from '@/itemsApi';\n");
+    files.put("tests/d.test.ts", "import { l } from '@/client';\n");
+    String out =
+        String.format(block, "tests/a.test.ts", "/items", "/api/items")
+            + String.format(block, "tests/b.test.ts", "/items", "/api/items")
+            + String.format(block, "tests/c.test.ts", "/items", "/api/items")
+            + String.format(block, "tests/c.test.ts", "/x", "/y")
+            + String.format(block, "tests/d.test.ts", "/x", "/api/x")
+            + String.format(block, "tests/null.test.ts", "/x", "/api/x")
+            + " FAIL  tests/e.test.ts > x\n-   \"/a\",\n  other\n"
+            + " FAIL  tests/e.test.ts > y\n-   \"/a\",\n";
+    ImportFixer.Fixes fixes = BuildRepairs.doubledPathPrefixes(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/itemsApi.ts");
+    assertThat(fixes.notes()).hasSize(1);
+  }
+
+  @Test
   void trailingProse() {
     Map<String, String> files = new LinkedHashMap<>();
     files.put("src/test/java/p/ATest.java", "class ATest {\n}\n- **Stubbing**: `x` — y\n");

@@ -673,6 +673,10 @@ public class AppGenerator {
 
   private static final Pattern EXPORT_LIST = Pattern.compile("export\\s*\\{([^}]*)\\}\\s*;?");
 
+  // "export const P = P;" or "const P = P;": a name aliased to itself, never valid.
+  private static final Pattern SELF_ALIAS =
+      Pattern.compile("(?:export\\s+)?(?:const|let|var)\\s+([\\w$]+)\\s*=\\s*\\1\\s*;?");
+
   private static final Pattern EXPORTED_DECLARATION =
       Pattern.compile(
           "export\\s+(?:declare\\s+)?(?:async\\s+)?(?:abstract\\s+)?"
@@ -683,7 +687,9 @@ public class AppGenerator {
    * file: a second default export ({@code export default X;} or {@code export { X as default }}
    * when the file already has one), and {@code export { X }} for a name already exported. In run 13
    * most pages ended in {@code export default P; export { P }; export { P as default }; export { P
-   * as P };}, and tsc reported each (TS2528, TS2300, TS2323, TS2484): 31 of 60 error lines.
+   * as P };}, and tsc reported each (TS2528, TS2300, TS2323, TS2484): 31 of 60 error lines. A name
+   * aliased to itself ({@code export const P = P;}) goes too: run 28's pages ended in one after
+   * {@code export function P}, 66 errors.
    *
    * @param path the file's path
    * @param content its content
@@ -708,6 +714,10 @@ public class AppGenerator {
     boolean changed = false;
     for (String line : lines) {
       String t = line.strip();
+      if (SELF_ALIAS.matcher(t).matches()) {
+        changed = true;
+        continue;
+      }
       if (EXPORT_DEFAULT_NAME.matcher(t).matches()) {
         if (hasDefault) {
           changed = true;
@@ -1458,7 +1468,7 @@ public class AppGenerator {
 
   /**
    * Writes files under {@code baseDir}; a path outside it, or one that can't be written, is
-   * skipped.
+   * skipped, and a {@code null} content deletes the file (a fix that moved it).
    *
    * @param files path → content
    * @param baseDir the repo root
@@ -1469,6 +1479,10 @@ public class AppGenerator {
     for (Map.Entry<String, String> entry : files.entrySet()) {
       String relPath = entry.getKey();
       String content = entry.getValue();
+      if (content == null) {
+        delete(baseDir, relPath);
+        continue;
+      }
       try {
         Path target;
         try {
@@ -1869,7 +1883,16 @@ public class AppGenerator {
         break;
       }
       writeFiles(fixes.changed(), repoDir);
-      fixes.changed().keySet().forEach(p -> touchedAdd(touched, p));
+      fixes
+          .changed()
+          .forEach(
+              (p, content) -> {
+                if (content == null) {
+                  touched.remove(p);
+                } else {
+                  touchedAdd(touched, p);
+                }
+              });
       result = appBuild(spec, repoDir, command, files);
       BuildScore score = BuildScore.of(result, files);
       notes.add(
@@ -2005,7 +2028,12 @@ public class AppGenerator {
             BuildRepairs.nodeTypes(buildOutput, files),
             BuildRepairs.deepMocked(buildOutput, files),
             BuildRepairs.calledPathPrefixes(buildOutput, files),
-            BuildRepairs.doubledPathPrefixes(buildOutput, files))) {
+            BuildRepairs.doubledPathPrefixes(buildOutput, files),
+            BuildRepairs.jsxInTs(buildOutput, files),
+            BuildRepairs.misplacedNamedImports(buildOutput, files),
+            BuildRepairs.testClassNames(files),
+            BuildRepairs.jsonPathNumbers(files),
+            BuildRepairs.javaTimeJson(buildOutput, files))) {
       changed.putAll(f.changed());
       notes.addAll(f.notes());
     }
