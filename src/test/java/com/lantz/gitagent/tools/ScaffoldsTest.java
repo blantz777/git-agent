@@ -80,7 +80,12 @@ class ScaffoldsTest {
         .contains("setupFiles: './src/setupTests.ts'");
     assertThat(files.get("src/main.tsx")).contains("import { App } from './App';");
     assertThat(files.get("src/vite-env.d.ts")).contains("vite/client");
-    assertThat(files.get("src/setupTests.ts")).contains("@testing-library/jest-dom/vitest");
+    assertThat(files.get("src/setupTests.ts"))
+        .contains("@testing-library/jest-dom/vitest")
+        .contains("globalThis.ResizeObserver ??=")
+        .contains("globalThis.IntersectionObserver ??=")
+        .contains("window.matchMedia ??=")
+        .contains("window.scrollTo = ");
   }
 
   @Test

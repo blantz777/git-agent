@@ -717,28 +717,7 @@ final class BuildRepairs {
    * @return the changed tests and a note per test
    */
   static ImportFixer.Fixes calledPathPrefixes(String buildOutput, Map<String, String> files) {
-    Map<String, Set<String>> prefixes = new LinkedHashMap<>();
-    List<String> lines = buildOutput == null ? List.of() : buildOutput.lines().toList();
-    String file = null;
-    for (int i = 0; i < lines.size(); i++) {
-      Matcher f = VITEST_FAIL.matcher(lines.get(i));
-      if (f.matches()) {
-        file = f.group(1);
-        continue;
-      }
-      Matcher expected = EXPECTED_PATH.matcher(lines.get(i).strip());
-      Matcher received =
-          i + 1 < lines.size() ? RECEIVED_PATH.matcher(lines.get(i + 1).strip()) : null;
-      if (file == null || !expected.matches() || received == null || !received.matches()) {
-        continue;
-      }
-      String want = expected.group(1);
-      String got = received.group(1);
-      String prefix = want.endsWith(got) ? want.substring(0, want.length() - got.length()) : "";
-      prefixes
-          .computeIfAbsent(file, k -> new LinkedHashSet<>())
-          .add(PATH_PREFIX.matcher(prefix).matches() ? prefix : "");
-    }
+    Map<String, Set<String>> prefixes = pathPrefixes(buildOutput, true);
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
     prefixes.forEach(
@@ -768,6 +747,126 @@ final class BuildRepairs {
           }
         });
     return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /**
+   * Where the code calls its API client with {@code /api/items} though the client adds {@code /api}
+   * itself (so the request goes to {@code /api/api/items}), drops the prefix from the paths in the
+   * modules the failing test imports. Only when every mismatch vitest shows for that test is the
+   * same leading segment, and a file of the app sets that segment alone as a base path (run 27: two
+   * of four services, 35 failing tests).
+   *
+   * @param buildOutput the failed build's output (vitest's)
+   * @param files the project's files; changed files are updated here
+   * @return the changed modules and a note each
+   */
+  static ImportFixer.Fixes doubledPathPrefixes(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    pathPrefixes(buildOutput, false)
+        .forEach(
+            (test, found) -> {
+              String content = files.get(test);
+              if (content == null || found.size() != 1 || found.contains("")) {
+                return;
+              }
+              String prefix = found.iterator().next();
+              Pattern base = Pattern.compile("(['\"`])" + Pattern.quote(prefix) + "\\1");
+              Pattern literal = Pattern.compile("(['\"`])" + Pattern.quote(prefix) + "(?=/)");
+              if (files.values().stream().noneMatch(c -> c != null && base.matcher(c).find())) {
+                return;
+              }
+              for (String module : importedModules(content, files)) {
+                String code = files.get(module);
+                String fixed =
+                    code.lines()
+                        .map(l -> l.contains("fetch(") ? l : literal.matcher(l).replaceAll("$1"))
+                        .collect(Collectors.joining("\n", "", code.endsWith("\n") ? "\n" : ""));
+                if (!fixed.equals(code) && !changed.containsKey(module)) {
+                  files.put(module, fixed);
+                  changed.put(module, fixed);
+                  notes.add(
+                      module + ": calls its client without " + prefix + ", which the client adds");
+                }
+              }
+            });
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // An import's specifier: "from '@/api/itemsApi'", "from '../src/api/b'" or, after vi.mock, a
+  // dynamic "await import('@/api/itemsApi')".
+  private static final Pattern IMPORT_FROM =
+      Pattern.compile("(?:from\\s+|import\\(\\s*)['\"]([^'\"]+)['\"]");
+
+  // The app's non-test files a test imports, matched by file stem (the alias and relative forms
+  // both end in the module's name).
+  private static List<String> importedModules(String test, Map<String, String> files) {
+    Set<String> stems = new LinkedHashSet<>();
+    Matcher m = IMPORT_FROM.matcher(test);
+    while (m.find()) {
+      String spec = m.group(1);
+      if (spec.startsWith(".") || spec.startsWith("@/")) {
+        stems.add(spec.substring(spec.lastIndexOf('/') + 1));
+      }
+    }
+    return files.entrySet().stream()
+        .filter(e -> e.getValue() != null && !AppGenerator.isTestFile(e.getKey()))
+        .filter(e -> stems.contains(stem(e.getKey())))
+        .map(Map.Entry::getKey)
+        .toList();
+  }
+
+  // The received path in the same call's diff: the next "+" path line before the array closes (a
+  // call with more arguments lists the expected ones first: "-   \"/x\"," "-   ObjectContaining {"
+  // "+   \"/api/x\",").
+  private static Matcher receivedAfter(List<String> lines, int expectedLine) {
+    for (int j = expectedLine + 1; j < lines.size(); j++) {
+      String line = lines.get(j).strip();
+      if (line.startsWith("]")) {
+        return null;
+      }
+      Matcher received = RECEIVED_PATH.matcher(line);
+      if (received.matches()) {
+        return received;
+      }
+    }
+    return null;
+  }
+
+  private static String stem(String path) {
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    return name.contains(".") ? name.substring(0, name.indexOf('.')) : name;
+  }
+
+  /**
+   * Per test file vitest names, the leading path segment each spy-call mismatch differs by: where
+   * the expected path is that segment plus the received one ({@code expectedLonger}), or the
+   * reverse. A mismatch of another kind adds "".
+   */
+  private static Map<String, Set<String>> pathPrefixes(String buildOutput, boolean expectedLonger) {
+    Map<String, Set<String>> prefixes = new LinkedHashMap<>();
+    List<String> lines = buildOutput == null ? List.of() : buildOutput.lines().toList();
+    String file = null;
+    for (int i = 0; i < lines.size(); i++) {
+      Matcher f = VITEST_FAIL.matcher(lines.get(i));
+      if (f.matches()) {
+        file = f.group(1);
+        continue;
+      }
+      Matcher expected = EXPECTED_PATH.matcher(lines.get(i).strip());
+      Matcher received = file != null && expected.matches() ? receivedAfter(lines, i) : null;
+      if (received == null) {
+        continue;
+      }
+      String longer = expectedLonger ? expected.group(1) : received.group(1);
+      String shorter = expectedLonger ? received.group(1) : expected.group(1);
+      String prefix =
+          longer.endsWith(shorter) ? longer.substring(0, longer.length() - shorter.length()) : "";
+      prefixes
+          .computeIfAbsent(file, k -> new LinkedHashSet<>())
+          .add(PATH_PREFIX.matcher(prefix).matches() ? prefix : "");
+    }
+    return prefixes;
   }
 
   // tsc: "src/a.test.ts(74,19): error TS2339: Property 'mockResolvedValue' does not exist on type

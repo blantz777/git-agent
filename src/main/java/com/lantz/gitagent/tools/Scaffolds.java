@@ -112,7 +112,9 @@ final class Scaffolds {
               + " react-router-dom 6, vite, vitest, Testing Library with jest-dom, jsdom),"
               + " tsconfig.json (strict, the @/ alias for src/, Vitest globals), vite.config.ts"
               + " (the /api proxy, Vitest with jsdom and src/setupTests.ts), index.html,"
-              + " src/vite-env.d.ts, src/setupTests.ts and src/main.tsx, which renders <App /> from"
+              + " src/vite-env.d.ts, src/setupTests.ts (jest-dom matchers; stubs for jsdom's"
+              + " missing ResizeObserver, IntersectionObserver, matchMedia and scrollTo) and"
+              + " src/main.tsx, which renders <App /> from"
               + " './App': so src/App.tsx must `export function App` and wrap its routes in"
               + " BrowserRouter.";
       case REACT_NATIVE -> "";

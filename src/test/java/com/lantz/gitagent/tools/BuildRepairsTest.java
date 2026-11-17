@@ -478,6 +478,59 @@ class BuildRepairsTest {
   }
 
   @Test
+  void doubledPathPrefixes() {
+    String block =
+        " FAIL  %s > Api > %s\n"
+            + "AssertionError: expected \"spy\" to be called with arguments: [ '%s' ]\n"
+            + "\n"
+            + "  Array [\n"
+            + "-   \"%s\",\n"
+            + "+   \"%s\",\n"
+            + "  ]\n\n";
+    String out =
+        String.format(block, "tests/items.test.ts", "lists", "/items", "/items", "/api/items")
+            + " FAIL  tests/items.test.ts > Api > gets\n"
+            + "  Array [\n"
+            + "-   \"/api/items/1\",\n"
+            + "-   ObjectContaining {\n"
+            + "+   \"/api/api/items/1\",\n"
+            + "+   Object {\n"
+            + "  ]\n\n"
+            + String.format(block, "tests/b.test.ts", "x", "/x", "/x", "/v1/x")
+            + String.format(block, "tests/gone.test.ts", "x", "/x", "/x", "/api/x");
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/api/client.ts", "const BASE = '/api';\nfetch(`${BASE}${path}`);\n");
+    files.put(
+        "tests/items.test.ts",
+        "const { list } = await import('@/api/itemsApi');\n"
+            + "expect(get).toHaveBeenCalledWith('/items');\n");
+    files.put(
+        "src/api/itemsApi.ts",
+        "import { get } from './client';\n"
+            + "export const list = () => get('/api/items');\n"
+            + "export const one = (id: number) => get(`/api/items/${id}`);\n"
+            + "export const raw = () => fetch('/api/raw');\n");
+    files.put("src/api/b.ts", "export const x = () => get('/v1/x');\n");
+    files.put("tests/b.test.ts", "import { x } from '../src/api/b';\n");
+    ImportFixer.Fixes fixes = BuildRepairs.doubledPathPrefixes(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/api/itemsApi.ts");
+    assertThat(files.get("src/api/itemsApi.ts"))
+        .isEqualTo(
+            "import { get } from './client';\n"
+                + "export const list = () => get('/items');\n"
+                + "export const one = (id: number) => get(`/items/${id}`);\n"
+                + "export const raw = () => fetch('/api/raw');\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            "src/api/itemsApi.ts: calls its client without /api, which the client adds");
+    // Without a client that adds the prefix, the code may be right: nothing changes.
+    files.remove("src/api/client.ts");
+    files.put("src/api/itemsApi.ts", "export const list = () => get('/api/items');\n");
+    assertThat(BuildRepairs.doubledPathPrefixes(out, files).changed()).isEmpty();
+    assertThat(BuildRepairs.doubledPathPrefixes(null, files).changed()).isEmpty();
+  }
+
+  @Test
   void trailingProse() {
     Map<String, String> files = new LinkedHashMap<>();
     files.put("src/test/java/p/ATest.java", "class ATest {\n}\n- **Stubbing**: `x` — y\n");
