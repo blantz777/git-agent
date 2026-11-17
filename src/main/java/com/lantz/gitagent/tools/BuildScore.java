@@ -44,7 +44,8 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
 
   private static final Pattern SETUP_ERROR =
       Pattern.compile(
-          "npm (error|ERR!)|EJSONPARSE|Could not resolve|Could not find|Script compilation error"
+          "npm (error|ERR!)|EJSONPARSE|Could not resolve(?! attribute)|Could not find"
+              + "|Script compilation error"
               + "|Plugin \\[id|does not contain a Gradle build|Could not run build");
 
   private static final Pattern LATER_ERROR =
@@ -75,11 +76,15 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
       boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
       return new BuildScore(testsOnly ? TESTS : CODE, compile.size(), first(compile));
     }
-    List<String> setup = distinct(output, SETUP_ERROR);
+    Matcher tests = TESTS_FAILED.matcher(output);
+    // Tests that ran mean the setup works, whatever their messages say (run 23: Hibernate's "Could
+    // not resolve attribute" in a failed context was scored as setup, so three rounds that made the
+    // tests compile were undone).
+    List<String> setup = tests.find() ? List.of() : distinct(output, SETUP_ERROR);
     if (!setup.isEmpty()) {
       return new BuildScore(SETUP, setup.size(), first(setup));
     }
-    Matcher tests = TESTS_FAILED.matcher(output);
+    tests.reset();
     if (tests.find()) {
       // Run 8: "84 tests completed, 25 failed" — score by failed tests, show the named ones.
       List<String> named = distinct(output, FAILED_TEST);

@@ -73,6 +73,22 @@ class BuildScoreTest {
   }
 
   @Test
+  void testsRanMeansSetupWorks() {
+    // Run 23: Hibernate's "Could not resolve attribute" in a failed context isn't a setup error.
+    BuildScore s =
+        failed(
+            "AppTests > contextLoads() FAILED\n"
+                + "root cause: PathElementException: Could not resolve attribute 'departmentId'\n"
+                + "35 tests completed, 1 failed\n");
+    assertThat(s.stage()).isEqualTo(BuildScore.LATER);
+    assertThat(s.errors()).isEqualTo(1);
+    assertThat(failed("PathElementException: Could not resolve attribute 'x' of 'E'\n").stage())
+        .isEqualTo(BuildScore.LATER);
+    assertThat(failed("Could not resolve all files for configuration\n").stage())
+        .isEqualTo(BuildScore.SETUP);
+  }
+
+  @Test
   void laterErrors_andUnknown() {
     BuildScore s = failed("FooTest > bar() FAILED\n");
     assertThat(s.stage()).isEqualTo(BuildScore.LATER);

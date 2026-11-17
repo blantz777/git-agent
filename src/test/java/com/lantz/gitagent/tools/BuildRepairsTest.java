@@ -250,6 +250,194 @@ class BuildRepairsTest {
   }
 
   @Test
+  void tsconfigBaseUrl() {
+    String out = "tsconfig.json(18,15): error TS5090: Non-relative paths are not allowed";
+    Map<String, String> files =
+        new LinkedHashMap<>(
+            Map.of("tsconfig.json", "{\"compilerOptions\": {\"paths\": {\"@/*\": [\"src/*\"]}}}"));
+    ImportFixer.Fixes fixes = BuildRepairs.tsconfigBaseUrl(out + "\n" + out, files);
+    assertThat(files.get("tsconfig.json")).contains("\"baseUrl\" : \".\"");
+    assertThat(fixes.notes())
+        .containsExactly("tsconfig.json: baseUrl \".\" (its paths are non-relative)");
+    assertThat(BuildRepairs.tsconfigBaseUrl(out, files).changed()).isEmpty();
+    assertThat(BuildRepairs.tsconfigBaseUrl(null, files).changed()).isEmpty();
+    assertThat(BuildRepairs.tsconfigBaseUrl(out, new LinkedHashMap<>()).changed()).isEmpty();
+    Map<String, String> bad = new LinkedHashMap<>(Map.of("tsconfig.json", "{ nope"));
+    assertThat(BuildRepairs.tsconfigBaseUrl(out, bad).changed()).isEmpty();
+    Map<String, String> noOptions = new LinkedHashMap<>(Map.of("tsconfig.json", "{}"));
+    assertThat(BuildRepairs.tsconfigBaseUrl(out, noOptions).changed()).isEmpty();
+  }
+
+  @Test
+  void jsonPathDeltas() {
+    String test = "src/test/java/p/ATest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        test,
+        ".andExpect(jsonPath(\"$.min\").value(45000.00, 0.001))\n"
+            + ".andExpect(jsonPath(\"$.max\").value( 9.5d , 0.01 ))\n"
+            + ".andExpect(jsonPath(\"$.id\").value(1))\n");
+    files.put("src/test/java/p/BTest.java", "value(1, 2)");
+    files.put("README.md", "jsonPath(\"$\").value(1, 2)");
+    ImportFixer.Fixes fixes = BuildRepairs.jsonPathDeltas(files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    assertThat(files.get(test))
+        .isEqualTo(
+            ".andExpect(jsonPath(\"$.min\").value(45000.00))\n"
+                + ".andExpect(jsonPath(\"$.max\").value( 9.5d))\n"
+                + ".andExpect(jsonPath(\"$.id\").value(1))\n");
+    assertThat(fixes.notes()).containsExactly(test + ": dropped 2 jsonPath value delta(s)");
+  }
+
+  @Test
+  void relationIdQueries_derived() {
+    String repo = "src/main/java/p/repository/EmployeeRepository.java";
+    String out =
+        "root cause: org.hibernate.query.sqm.PathElementException: Could not resolve attribute"
+            + " 'departmentId' of 'p.entity.Employee'";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/main/java/p/entity/Employee.java",
+        "class Employee { private Department department; }");
+    files.put(
+        repo,
+        "interface EmployeeRepository extends JpaRepository<Employee, Long> {\n"
+            + "    List<Employee> findByDepartmentId(Long departmentId);\n}\n");
+    files.put("src/main/java/p/repository/OtherRepository.java", "JpaRepository<Other, Long>");
+    ImportFixer.Fixes fixes = BuildRepairs.relationIdQueries(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(repo);
+    assertThat(files.get(repo))
+        .contains(
+            "    @org.springframework.data.jpa.repository.Query(\"SELECT e FROM Employee e WHERE"
+                + " e.department.id = :departmentId\")\n"
+                + "    List<Employee> findByDepartmentId("
+                + "@org.springframework.data.repository.query.Param(\"departmentId\") Long"
+                + " departmentId);");
+    assertThat(fixes.notes()).containsExactly(repo + ": findByDepartmentId queries department.id");
+    assertThat(BuildRepairs.relationIdQueries(out, files).changed()).isEmpty();
+    assertThat(BuildRepairs.relationIdQueries(null, files).changed()).isEmpty();
+    Map<String, String> noRelation = new LinkedHashMap<>(files);
+    noRelation.put("src/main/java/p/entity/Employee.java", "class Employee { Long departmentId; }");
+    noRelation.put(
+        repo, "JpaRepository<Employee, Long> { List<Employee> findByDepartmentId(Long id); }");
+    assertThat(BuildRepairs.relationIdQueries(out, noRelation).changed()).isEmpty();
+  }
+
+  @Test
+  void relationIdQueries_inQuery() {
+    String repo = "src/main/java/p/SalaryRecordRepository.java";
+    String out = "Could not resolve attribute 'employeeId' of 'p.SalaryRecord'";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/SalaryRecord.java", "class SalaryRecord {\n  Employee employee;\n}");
+    files.put(
+        repo,
+        "interface R extends JpaRepository<SalaryRecord, Long> {\n"
+            + "  @Query(\"SELECT sr FROM SalaryRecord sr WHERE sr.employeeId = :employeeId\")\n"
+            + "  List<SalaryRecord> byEmployee(Long employeeId);\n}");
+    ImportFixer.Fixes fixes = BuildRepairs.relationIdQueries(out, files);
+    assertThat(files.get(repo))
+        .contains("WHERE sr.employee.id = :employeeId\")")
+        .contains("byEmployee(Long employeeId)");
+    assertThat(fixes.notes())
+        .containsExactly(repo + ": its @Query uses employee.id, not employeeId");
+  }
+
+  @Test
+  void voidLines() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/A.tsx", "export default A;\n\nvoid Box;\nvoid navigate;  \nconst x = 1;\n  void y;\n");
+    files.put("src/B.java", "void run;\n");
+    ImportFixer.Fixes fixes = BuildRepairs.voidLines(files);
+    assertThat(files.get("src/A.tsx")).isEqualTo("export default A;\n\nconst x = 1;\n  void y;\n");
+    assertThat(files.get("src/B.java")).isEqualTo("void run;\n");
+    assertThat(fixes.notes()).containsExactly("src/A.tsx: dropped its top-level void lines");
+    assertThat(BuildRepairs.withoutVoidLines("a.ts", null)).isNull();
+  }
+
+  @Test
+  void jestDomMatchers_setupFile() {
+    String out =
+        "src/App.test.tsx(104,7): error TS2339: Property 'toBeInTheDocument' does not exist on"
+            + " type 'Assertion<HTMLElement>'.\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("package.json", "{\"devDependencies\": {\"vitest\": \"^2\"}}");
+    files.put("vite.config.ts", "test: { setupFiles: \"./src/setupTests.ts\" }");
+    files.put("src/App.test.tsx", "x");
+    ImportFixer.Fixes fixes = BuildRepairs.jestDomMatchers(out, files);
+    assertThat(files.get("src/setupTests.ts")).isEqualTo(BuildRepairs.JEST_DOM_IMPORT + "\n");
+    assertThat(files.get("package.json")).contains("\"@testing-library/jest-dom\" : \"^6.6.3\"");
+    assertThat(fixes.notes()).hasSize(2);
+    files.put("src/setupTests.ts", "import '@testing-library/jest-dom';\nimport x from 'y';\n");
+    BuildRepairs.jestDomMatchers(out, files);
+    assertThat(files.get("src/setupTests.ts"))
+        .isEqualTo(BuildRepairs.JEST_DOM_IMPORT + "\nimport x from 'y';\n");
+    assertThat(BuildRepairs.jestDomMatchers(out, files).changed()).isEmpty();
+    assertThat(BuildRepairs.jestDomMatchers(null, files).changed()).isEmpty();
+    assertThat(BuildRepairs.jestDomMatchers("other", files).changed()).isEmpty();
+    assertThat(BuildRepairs.jestDomMatchers(out, new LinkedHashMap<>()).changed()).isEmpty();
+  }
+
+  @Test
+  void jestDomMatchers_inTests() {
+    String out =
+        "src/B.test.tsx(1,1): error TS2339: Property 'toHaveClass' does not exist on type"
+            + " 'Assertion<X>'.\n"
+            + "src/Gone.test.tsx(1,1): error TS2339: Property 'toHaveClass' does not exist on type"
+            + " 'Assertion<X>'.\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("package.json", "{\"devDependencies\": {\"@testing-library/jest-dom\": \"^6\"}}");
+    files.put("vitest.config.ts", "export default {}");
+    files.put("src/B.test.tsx", "import { it } from 'vitest';\n");
+    ImportFixer.Fixes fixes = BuildRepairs.jestDomMatchers(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/B.test.tsx");
+    assertThat(files.get("src/B.test.tsx")).startsWith(BuildRepairs.JEST_DOM_IMPORT + "\nimport");
+  }
+
+  @Test
+  void nodeTypes() {
+    Map<String, String> files =
+        new LinkedHashMap<>(Map.of("package.json", "{\"devDependencies\": {\"vite\": \"^5\"}}"));
+    String out = "vite.config.ts(9,25): error TS2304: Cannot find name '__dirname'.";
+    BuildRepairs.nodeTypes(out, files);
+    assertThat(files.get("package.json")).contains("\"@types/node\" : \"^22.10.0\"");
+    assertThat(BuildRepairs.nodeTypes(out, files).changed()).isEmpty();
+    assertThat(
+            BuildRepairs.nodeTypes(
+                    "vite.config.ts(3,18): error TS2307: Cannot find module 'path' or its",
+                    new LinkedHashMap<>(Map.of("package.json", "{}")))
+                .notes())
+        .containsExactly("package.json: added @types/node ^22.10.0 (vite.config uses Node)");
+    assertThat(BuildRepairs.nodeTypes(null, files).changed()).isEmpty();
+    assertThat(BuildRepairs.nodeTypes(out, new LinkedHashMap<>()).changed()).isEmpty();
+    assertThat(
+            BuildRepairs.nodeTypes(out, new LinkedHashMap<>(Map.of("package.json", "{ no")))
+                .changed())
+        .isEmpty();
+    assertThat(
+            BuildRepairs.nodeTypes(out, new LinkedHashMap<>(Map.of("package.json", "[]")))
+                .changed())
+        .isEmpty();
+  }
+
+  @Test
+  void deepMocked() {
+    String out =
+        "src/a.test.ts(74,19): error TS2339: Property 'mockResolvedValue' does not exist on type x\n"
+            + "src/a.test.ts(75,19): error TS2339: Property 'mockRejectedValue' does not exist on\n"
+            + "src/b.test.ts(1,1): error TS2339: Property 'mockResolvedValue' does not exist on\n"
+            + "src/gone.test.ts(1,1): error TS2339: Property 'mockResolvedValue' does not exist\n";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/a.test.ts", "const mockApi = vi.mocked(apiClient);\n");
+    files.put("src/b.test.ts", "const m = vi.mocked(api, true);\n");
+    ImportFixer.Fixes fixes = BuildRepairs.deepMocked(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys("src/a.test.ts");
+    assertThat(files.get("src/a.test.ts"))
+        .isEqualTo("const mockApi = vi.mocked(apiClient, true);\n");
+    assertThat(BuildRepairs.deepMocked(null, files).changed()).isEmpty();
+  }
+
+  @Test
   void missingPackages_cases() {
     String out = "x(1,1): error TS2307: Cannot find module 'axios' or its";
     Map<String, String> devScope =

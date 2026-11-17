@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -93,6 +94,404 @@ final class BuildRepairs {
     }
     files.putAll(changed);
     return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // tsc: "tsconfig.json(18,15): error TS5090: Non-relative paths are not allowed when 'baseUrl' is
+  // not set."
+  private static final Pattern NO_BASE_URL =
+      Pattern.compile("([\\w./-]*tsconfig[\\w.-]*\\.json)\\(\\d+,\\d+\\): error TS5090");
+
+  /**
+   * Sets {@code compilerOptions.baseUrl} to {@code "."} in a {@code tsconfig*.json} whose {@code
+   * paths} are non-relative without one (TS5090; run 23's last round wrote {@code "@/*": ["src/*"]}
+   * and left the build failing on it).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes tsconfigBaseUrl(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    Matcher m = NO_BASE_URL.matcher(buildOutput);
+    while (m.find()) {
+      String config = m.group(1);
+      String content = files.get(config);
+      if (content == null || changed.containsKey(config)) {
+        continue;
+      }
+      try {
+        if (JSONC.readTree(content) instanceof ObjectNode root
+            && root.get("compilerOptions") instanceof ObjectNode options
+            && !options.has("baseUrl")) {
+          options.put("baseUrl", ".");
+          changed.put(config, root.toPrettyString() + "\n");
+          notes.add(config + ": baseUrl \".\" (its paths are non-relative)");
+        }
+      } catch (JsonProcessingException e) {
+        log.debug("BuildRepairs: {} isn't JSON: {}", config, e.getMessage());
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // MockMvc: jsonPath("$.x").value(45000.00, 0.001) — a delta that JsonPathResultMatchers.value
+  // doesn't take.
+  private static final Pattern JSON_PATH_DELTA =
+      Pattern.compile(
+          "(jsonPath\\([^)]*\\)\\s*\\.value\\(\\s*-?[\\d.]+[dDfF]?)\\s*,\\s*-?[\\d.]+[dDfF]?\\s*\\)");
+
+  /**
+   * Drops the delta from {@code jsonPath(…).value(number, delta)}, which doesn't exist (javac: "no
+   * suitable method found for value(double,double)"; run 23's tests, for two rounds). Spring reads
+   * the JSON number as the expected value's type, so {@code value(45000.00)} matches 45000.0.
+   *
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes jsonPathDeltas(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java") || content == null || !content.contains("jsonPath(")) {
+        continue;
+      }
+      Matcher m = JSON_PATH_DELTA.matcher(content);
+      int count = 0;
+      StringBuilder out = new StringBuilder();
+      while (m.find()) {
+        m.appendReplacement(out, Matcher.quoteReplacement(m.group(1) + ")"));
+        count++;
+      }
+      if (count > 0) {
+        m.appendTail(out);
+        changed.put(e.getKey(), out.toString());
+        notes.add(e.getKey() + ": dropped " + count + " jsonPath value delta(s)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Hibernate, at startup: "PathElementException: Could not resolve attribute 'departmentId' of
+  // 'com.x.entity.Employee'".
+  private static final Pattern UNRESOLVED_ATTRIBUTE =
+      Pattern.compile("Could not resolve attribute '(\\w+)Id' of '(?:[\\w$]+\\.)*(\\w+)'");
+
+  /**
+   * Gives a derived {@code findByXId(id)} query an explicit {@code @Query} over the relation's id
+   * when Hibernate can't resolve {@code xId}: the entity has a relation {@code x} and a {@code
+   * getXId()} getter, which Spring Data takes for an attribute (run 23: {@code
+   * EmployeeRepository.findByDepartmentId}; the context failed to load, and tests-only rounds
+   * couldn't reach the repository).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed repositories are updated here
+   * @return the changed repositories and a note each
+   */
+  static ImportFixer.Fixes relationIdQueries(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    Matcher m = UNRESOLVED_ATTRIBUTE.matcher(buildOutput);
+    while (m.find()) {
+      String relation = m.group(1);
+      String entity = m.group(2);
+      if (!hasRelation(files, entity, relation)) {
+        continue;
+      }
+      String method =
+          "findBy" + Character.toUpperCase(relation.charAt(0)) + relation.substring(1) + "Id";
+      // Run 23 too: "@Query("SELECT sr FROM SalaryRecord sr … WHERE sr.employeeId = :id")".
+      Pattern inQuery = Pattern.compile("\\b(\\w+)\\." + relation + "Id\\b");
+      Pattern declaration =
+          Pattern.compile(
+              "(?m)^([ \\t]*)((?:public\\s+)?[\\w<>, ?]+\\s+"
+                  + method
+                  + "\\s*\\(\\s*(?:final\\s+)?)([\\w.]+)\\s+(\\w+)(\\s*\\)\\s*;)");
+      for (Map.Entry<String, String> e : files.entrySet()) {
+        String path = e.getKey();
+        String content = changed.getOrDefault(path, e.getValue());
+        if (!path.endsWith("Repository.java")
+            || content == null
+            || !content.contains("<" + entity + ",")) {
+          continue;
+        }
+        String requeried = queriedRelationIds(content, inQuery, relation);
+        if (!requeried.equals(content)) {
+          changed.put(path, requeried);
+          notes.add(path + ": its @Query uses " + relation + ".id, not " + relation + "Id");
+          continue;
+        }
+        Matcher d = declaration.matcher(content);
+        if (!d.find() || content.substring(0, d.start()).stripTrailing().endsWith(")")) {
+          continue;
+        }
+        String param = d.group(4);
+        String query =
+            d.group(1)
+                + "@org.springframework.data.jpa.repository.Query(\"SELECT e FROM "
+                + entity
+                + " e WHERE e."
+                + relation
+                + ".id = :"
+                + param
+                + "\")\n"
+                + d.group(1)
+                + d.group(2)
+                + "@org.springframework.data.repository.query.Param(\""
+                + param
+                + "\") "
+                + d.group(3)
+                + " "
+                + param
+                + d.group(5);
+        changed.put(path, content.substring(0, d.start()) + query + content.substring(d.end()));
+        notes.add(path + ": " + method + " queries " + relation + ".id");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /** Whether the entity's file declares a field named {@code relation}. */
+  private static boolean hasRelation(Map<String, String> files, String entity, String relation) {
+    Pattern field = Pattern.compile("\\s" + relation + "\\s*;");
+    return files.entrySet().stream()
+        .anyMatch(
+            e ->
+                e.getKey().endsWith("/" + entity + ".java")
+                    && e.getValue() != null
+                    && field.matcher(e.getValue()).find());
+  }
+
+  /** The repository with {@code alias.xId} made {@code alias.x.id} in its {@code @Query} lines. */
+  private static String queriedRelationIds(String content, Pattern inQuery, String relation) {
+    StringBuilder out = new StringBuilder();
+    for (String line : content.split("\n", -1)) {
+      out.append(
+              line.contains("@Query")
+                  ? inQuery.matcher(line).replaceAll("$1." + relation + ".id")
+                  : line)
+          .append('\n');
+    }
+    return out.substring(0, out.length() - 1);
+  }
+
+  // A top-level "void name;" line, which coders add to mark names used.
+  private static final Pattern VOID_LINE = Pattern.compile("(?m)^void [\\w$.]+;[ \\t]*\\R?");
+
+  /**
+   * A script without its top-level {@code void name;} lines. Coders pile them after the component
+   * to mark imports and locals used (run 23: 90 lines in four pages); a local or a type named there
+   * is an error (TS2304, TS2693), 40 of the web app's errors.
+   *
+   * @param path the file's path
+   * @param content its content
+   * @return the content without those lines
+   */
+  static String withoutVoidLines(String path, String content) {
+    if (content == null || !path.matches(".*\\.(ts|tsx|js|jsx|mjs)$")) {
+      return content;
+    }
+    return VOID_LINE.matcher(content).replaceAll("");
+  }
+
+  /**
+   * Drops the top-level {@code void name;} lines from every script ({@link #withoutVoidLines}).
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes voidLines(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String fixed = withoutVoidLines(e.getKey(), e.getValue());
+      if (fixed != null && !fixed.equals(e.getValue())) {
+        changed.put(e.getKey(), fixed);
+        notes.add(e.getKey() + ": dropped its top-level void lines");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  static final String JEST_DOM_VERSION = "^6.6.3";
+  static final String JEST_DOM_IMPORT = "import '@testing-library/jest-dom/vitest';";
+
+  // tsc: "src/A.test.tsx(13,20): error TS2339: Property 'toBeInTheDocument' does not exist on type
+  // 'Assertion<HTMLElement>'."
+  private static final Pattern NO_JEST_DOM =
+      Pattern.compile(
+          "([\\w./-]+\\.[jt]sx?)\\(\\d+,\\d+\\): error TS2339: Property '(?:toBe|toHave)\\w*'"
+              + " does not exist on type 'Assertion<");
+
+  private static final Pattern SETUP_FILES =
+      Pattern.compile("setupFiles\\s*:\\s*\\[?\\s*['\"](?:\\./)?([^'\"]+)['\"]");
+
+  /**
+   * Gives Vitest the jest-dom matchers ({@code toBeInTheDocument}, {@code toHaveClass}, …) when tsc
+   * says an {@code Assertion} lacks them: {@code import '@testing-library/jest-dom/vitest'} in the
+   * Vite config's {@code setupFiles} file (written if missing), else in each failing test, and
+   * {@code @testing-library/jest-dom} in {@code package.json}. Runs 22 and 23: the config named a
+   * {@code src/setupTests.ts} nobody wrote.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes jestDomMatchers(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput == null || files.get("package.json") == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    Set<String> tests = new LinkedHashSet<>();
+    Matcher m = NO_JEST_DOM.matcher(buildOutput);
+    while (m.find()) {
+      if (files.containsKey(m.group(1))) {
+        tests.add(m.group(1));
+      }
+    }
+    if (tests.isEmpty()) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    String setup = null;
+    for (String config :
+        List.of("vitest.config.ts", "vite.config.ts", "vitest.config.js", "vite.config.js")) {
+      Matcher s = files.get(config) == null ? null : SETUP_FILES.matcher(files.get(config));
+      if (s != null && s.find()) {
+        setup = s.group(1);
+        break;
+      }
+    }
+    for (String target : setup == null ? tests : Set.of(setup)) {
+      String content = files.get(target);
+      if (content == null) {
+        changed.put(target, JEST_DOM_IMPORT + "\n");
+        notes.add(target + ": written, with the jest-dom matchers");
+      } else if (!content.contains("jest-dom/vitest")) {
+        changed.put(
+            target,
+            JEST_DOM_IMPORT
+                + "\n"
+                + content.replaceAll("(?m)^import ['\"]@testing-library/jest-dom['\"];?\\R", ""));
+        notes.add(target + ": imports the jest-dom matchers for Vitest");
+      }
+    }
+    if (!changed.isEmpty()) {
+      addDevDependency(
+          files, changed, notes, "@testing-library/jest-dom", JEST_DOM_VERSION, "the matchers");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  static final String NODE_TYPES_VERSION = "^22.10.0";
+
+  // tsc on the Vite config: "vite.config.ts(3,18): error TS2307: Cannot find module 'path' …" or
+  // "vite.config.ts(9,25): error TS2304: Cannot find name '__dirname'."
+  private static final Pattern NO_NODE_TYPES =
+      Pattern.compile(
+          "vite\\.config\\.[jt]s\\(\\d+,\\d+\\): error"
+              + " TS(?:2307: Cannot find module '(?:node:)?(?:path|url|fs)'|2304: Cannot find name"
+              + " '(?:__dirname|process)')");
+
+  /**
+   * Adds {@code @types/node} to {@code package.json}'s devDependencies when tsc, checking {@code
+   * vite.config.ts}, can't find {@code path} or {@code __dirname} (run 23).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; {@code package.json} is updated here
+   * @return the changed {@code package.json} and a note, or nothing
+   */
+  static ImportFixer.Fixes nodeTypes(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput != null && NO_NODE_TYPES.matcher(buildOutput).find()) {
+      addDevDependency(
+          files, changed, notes, "@types/node", NODE_TYPES_VERSION, "vite.config uses Node");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // tsc: "src/a.test.ts(74,19): error TS2339: Property 'mockResolvedValue' does not exist on type
+  // …"
+  private static final Pattern NO_MOCK_METHOD =
+      Pattern.compile(
+          "([\\w./-]+\\.[jt]sx?)\\(\\d+,\\d+\\): error TS2339: Property 'mock\\w+' does not exist");
+
+  private static final Pattern SHALLOW_MOCKED =
+      Pattern.compile("vi\\.mocked\\(\\s*([\\w$.]+)\\s*\\)");
+
+  /**
+   * Makes {@code vi.mocked(api)} deep ({@code vi.mocked(api, true)}) in a test where tsc says a
+   * mock method doesn't exist: the shallow type covers {@code api} itself, not {@code api.get} (run
+   * 23: 28 errors in two service tests).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes deepMocked(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (buildOutput == null) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    Matcher m = NO_MOCK_METHOD.matcher(buildOutput);
+    while (m.find()) {
+      String path = m.group(1);
+      String content = files.get(path);
+      if (content == null || changed.containsKey(path)) {
+        continue;
+      }
+      String fixed = SHALLOW_MOCKED.matcher(content).replaceAll("vi.mocked($1, true)");
+      if (!fixed.equals(content)) {
+        changed.put(path, fixed);
+        notes.add(path + ": vi.mocked(…, true), so its members are mocks");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /** Adds a devDependency to {@code package.json} unless it's listed; notes why. */
+  private static void addDevDependency(
+      Map<String, String> files,
+      Map<String, String> changed,
+      List<String> notes,
+      String name,
+      String version,
+      String why) {
+    String pkg = changed.getOrDefault("package.json", files.get("package.json"));
+    if (pkg == null) {
+      return;
+    }
+    try {
+      if (JSONC.readTree(pkg) instanceof ObjectNode obj
+          && !obj.path("dependencies").has(name)
+          && !obj.path("devDependencies").has(name)) {
+        ObjectNode dev =
+            obj.get("devDependencies") instanceof ObjectNode d
+                ? d
+                : obj.putObject("devDependencies");
+        dev.put(name, version);
+        changed.put("package.json", obj.toPrettyString() + "\n");
+        notes.add("package.json: added " + name + " " + version + " (" + why + ")");
+      }
+    } catch (JsonProcessingException e) {
+      log.debug("BuildRepairs: package.json isn't JSON: {}", e.getMessage());
+    }
   }
 
   /**

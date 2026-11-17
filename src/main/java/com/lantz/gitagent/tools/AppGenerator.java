@@ -552,7 +552,9 @@ public class AppGenerator {
     return checkedJson(
         path,
         tidyExports(
-            path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt)))));
+            path,
+            BuildRepairs.withoutVoidLines(
+                path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt))))));
   }
 
   // A whole-line "export default Name;" and "export { a, b as c };" (not a re-export "from").
@@ -1740,6 +1742,24 @@ public class AppGenerator {
     ImportFixer.Fixes vite = BuildRepairs.viteClientTypes(buildOutput, files);
     changed.putAll(vite.changed());
     notes.addAll(vite.notes());
+    for (ImportFixer.Fixes f :
+        List.of(
+            BuildRepairs.voidLines(files),
+            BuildRepairs.jestDomMatchers(buildOutput, files),
+            BuildRepairs.nodeTypes(buildOutput, files),
+            BuildRepairs.deepMocked(buildOutput, files))) {
+      changed.putAll(f.changed());
+      notes.addAll(f.notes());
+    }
+    ImportFixer.Fixes baseUrl = BuildRepairs.tsconfigBaseUrl(buildOutput, files);
+    changed.putAll(baseUrl.changed());
+    notes.addAll(baseUrl.notes());
+    ImportFixer.Fixes deltas = BuildRepairs.jsonPathDeltas(files);
+    changed.putAll(deltas.changed());
+    notes.addAll(deltas.notes());
+    ImportFixer.Fixes relationIds = BuildRepairs.relationIdQueries(buildOutput, files);
+    changed.putAll(relationIds.changed());
+    notes.addAll(relationIds.notes());
     ImportFixer.Fixes refs = BuildRepairs.tsconfigReferences(buildOutput, files);
     changed.putAll(refs.changed());
     notes.addAll(refs.notes());
