@@ -160,7 +160,10 @@ class ScaffoldsTest {
   @Test
   void react_coverageGateWhenAMinimumIsSet() {
     Map<String, String> plain = Scaffolds.files(AppType.REACT, VALUES);
-    assertThat(plain.get("vite.config.ts")).doesNotContain("coverage:").doesNotContain("{{");
+    assertThat(plain.get("vite.config.ts"))
+        .doesNotContain("coverage:")
+        .doesNotContain("{{")
+        .contains("css: { modules: { classNameStrategy: 'non-scoped' } },");
     assertThat(plain.get("package.json")).contains("\"@vitest/coverage-v8\": \"2.1.8\"");
     Scaffolds.Values gated =
         new Scaffolds.Values("shop-web", 8180, "", "3.5.16", "1.1.7", 21, 0.0, 0.6);

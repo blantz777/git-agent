@@ -836,6 +836,44 @@ class BuildRepairsTest {
   }
 
   @Test
+  void cssModuleImports() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/components/Header.tsx",
+        "import { NavLink } from 'react-router-dom';\nimport styles from './Header.css';\n");
+    files.put("src/components/Header.css", ".nav {}");
+    files.put("src/pages/List.tsx", "import s from \"../styles/shared.css\";\n");
+    files.put("src/pages/Other.tsx", "import '../styles/shared.css';\n");
+    files.put("src/styles/shared.css", ".row {}");
+    files.put("src/pages/Gone.tsx", "import g from './Gone.css';\n");
+    files.put("src/pages/Ok.tsx", "import m from './Ok.module.css';\nimport './plain.css';\n");
+    files.put("src/Null.tsx", null);
+    ImportFixer.Fixes fixes = BuildRepairs.cssModuleImports(files);
+    assertThat(files.get("src/components/Header.tsx"))
+        .contains("import styles from './Header.module.css';");
+    assertThat(files).doesNotContainKey("src/components/Header.css");
+    assertThat(files.get("src/components/Header.module.css")).isEqualTo(".nav {}");
+    assertThat(fixes.changed()).containsEntry("src/components/Header.css", null);
+    // Still imported for its side effects elsewhere: copied, not moved.
+    assertThat(files.get("src/pages/List.tsx"))
+        .isEqualTo("import s from \"../styles/shared.module.css\";\n");
+    assertThat(files.get("src/styles/shared.css")).isEqualTo(".row {}");
+    assertThat(files.get("src/styles/shared.module.css")).isEqualTo(".row {}");
+    // No stylesheet yet: only the import changes (missingStylesheets writes it).
+    assertThat(files.get("src/pages/Gone.tsx")).isEqualTo("import g from './Gone.module.css';\n");
+    assertThat(files.get("src/pages/Ok.tsx"))
+        .isEqualTo("import m from './Ok.module.css';\nimport './plain.css';\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            "src/components/Header.tsx: imports its styles as a CSS module (Header.module.css)",
+            "src/pages/List.tsx: imports its styles as a CSS module (shared.module.css)",
+            "src/pages/Gone.tsx: imports its styles as a CSS module (Gone.module.css)",
+            "src/components/Header.css: renamed to src/components/Header.module.css",
+            "src/styles/shared.css: copied to src/styles/shared.module.css");
+    assertThat(BuildRepairs.cssModuleImports(files).changed()).isEmpty();
+  }
+
+  @Test
   void missingStylesheets() {
     Map<String, String> files = new LinkedHashMap<>();
     files.put(

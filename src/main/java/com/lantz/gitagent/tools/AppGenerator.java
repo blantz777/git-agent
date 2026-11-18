@@ -390,8 +390,10 @@ public class AppGenerator {
           "Vite 5 + React 18 + TypeScript (strict). Functional components and React hooks. Import"
               + " src/ modules with the @/ alias or relative paths. Use named exports (export"
               + " function Name) and import them by name. Every package you import is in package.json,"
-              + " and every local module you import is a file in the plan. Style with plain CSS"
-              + " modules unless the description names a UI library. devDependencies hold only what"
+              + " and every local module you import is a file in the plan. Style with CSS modules"
+              + " unless the description names a UI library: a stylesheet imported as an object"
+              + " (import styles from './Card.module.css') is named *.module.css, and in tests its"
+              + " class names are the ones written in it. devDependencies hold only what"
               + " the build and the tests need: no linters or formatters; with @testing-library/react"
               + " 16 also list its peer @testing-library/dom (screen, waitFor and within come from"
               + " it). Interfaces and type aliases exist only at compile time: never use one as a"
@@ -2077,6 +2079,7 @@ public class AppGenerator {
             BuildRepairs.responseStatusGetStatus(buildOutput, files),
             BuildRepairs.jackson2Imports(buildOutput, files),
             BuildRepairs.hamcrestWildcard(files),
+            BuildRepairs.cssModuleImports(files),
             BuildRepairs.missingStylesheets(files),
             BuildRepairs.voidLines(files),
             BuildRepairs.jestDomMatchers(buildOutput, files),

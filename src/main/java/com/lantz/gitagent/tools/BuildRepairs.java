@@ -405,6 +405,75 @@ final class BuildRepairs {
   }
 
   // A script's stylesheet import: "import styles from './A.module.css';", "import './a.css';".
+  // A default import of a plain stylesheet: "import styles from './Header.css';".
+  private static final Pattern PLAIN_CSS_DEFAULT_IMPORT =
+      Pattern.compile(
+          "(?m)^(import\\s+[\\w$]+\\s+from\\s+(['\"]))(\\.{1,2}/[^'\"]+?)(?<!\\.module)\\.css\\2");
+
+  /**
+   * Turns a stylesheet a script imports as an object into a CSS module. Vite gives a plain {@code
+   * .css} file no default export, so {@code import styles from './Header.css'} fails {@code vite
+   * build} after {@code tsc} passes (run 33: 18 files, the web app's only error after five rounds).
+   * The import names {@code Header.module.css}, and the file is renamed, or copied when another
+   * file still imports the plain one for its side effects. A missing file is left to {@link
+   * #missingStylesheets}.
+   *
+   * @param files the project's files; changed files are updated here (a rename maps the old path to
+   *     null)
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes cssModuleImports(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Set<String> stylesheets = new LinkedHashSet<>();
+    for (Map.Entry<String, String> e : List.copyOf(files.entrySet())) {
+      String path = e.getKey();
+      if (e.getValue() == null || !path.matches(".*\\.(ts|tsx|js|jsx|mjs)$")) {
+        continue;
+      }
+      String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
+      Matcher m = PLAIN_CSS_DEFAULT_IMPORT.matcher(e.getValue());
+      StringBuilder sb = new StringBuilder();
+      List<String> modules = new ArrayList<>();
+      while (m.find()) {
+        stylesheets.add(java.nio.file.Path.of(dir + m.group(3) + ".css").normalize().toString());
+        modules.add(m.group(3).substring(m.group(3).lastIndexOf('/') + 1) + ".module.css");
+        m.appendReplacement(
+            sb, Matcher.quoteReplacement(m.group(1) + m.group(3) + ".module.css" + m.group(2)));
+      }
+      if (!modules.isEmpty()) {
+        m.appendTail(sb);
+        files.put(path, sb.toString());
+        changed.put(path, sb.toString());
+        notes.add(
+            path + ": imports its styles as a CSS module (" + String.join(", ", modules) + ")");
+      }
+    }
+    for (String css : stylesheets) {
+      String content = files.get(css);
+      if (content == null) {
+        continue;
+      }
+      String module = css.substring(0, css.length() - ".css".length()) + ".module.css";
+      String name = css.substring(css.lastIndexOf('/') + 1);
+      boolean stillImported =
+          files.values().stream()
+              .anyMatch(
+                  v ->
+                      v != null && (v.contains("/" + name + "'") || v.contains("/" + name + "\"")));
+      files.put(module, content);
+      changed.put(module, content);
+      if (stillImported) {
+        notes.add(css + ": copied to " + module);
+      } else {
+        files.remove(css);
+        changed.put(css, null);
+        notes.add(css + ": renamed to " + module);
+      }
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   private static final Pattern STYLESHEET_IMPORT =
       Pattern.compile(
           "(?m)^import\\s+(?:[\\w$]+\\s+from\\s+)?['\"](\\.{1,2}/[^'\"]+\\.(?:css|scss|sass|less))['\"]");
