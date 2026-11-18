@@ -1636,6 +1636,46 @@ class BuildRepairsTest {
   }
 
   @Test
+  void slowTestTimers() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String page = "src/__tests__/pages/EmployeeDetailPage.test.tsx";
+    files.put(
+        page,
+        "const slow = new Promise<X[]>((resolve) => {\n"
+            + "  setTimeout(() => resolve([]), 1000);\n"
+            + "});\n"
+            + "setTimeout(\n  () => {\n    done(f(1, 2));\n  },\n  2500,\n);\n"
+            + "setTimeout(() => resolve([]), 200);\n"
+            + "setTimeout(tick, delayMs);\n");
+    String passing = "src/__tests__/Other.test.tsx";
+    files.put(passing, "setTimeout(() => resolve([]), 1000);\n");
+    String out =
+        " FAIL  src/__tests__/pages/EmployeeDetailPage.test.tsx > Page > renders the loading state\n"
+            + "TestingLibraryElementError: Unable to find an element with the text: Ada Lovelace\n"
+            + " FAIL  src/__tests__/Gone.test.tsx > Gone > x\n";
+
+    ImportFixer.Fixes fixes = BuildRepairs.slowTestTimers(out, files);
+
+    assertThat(fixes.changed()).containsOnlyKeys(page);
+    assertThat(files.get(page))
+        .isEqualTo(
+            "const slow = new Promise<X[]>((resolve) => {\n"
+                + "  setTimeout(() => resolve([]), 50);\n"
+                + "});\n"
+                + "setTimeout(\n  () => {\n    done(f(1, 2));\n  },\n  50,\n);\n"
+                + "setTimeout(() => resolve([]), 200);\n"
+                + "setTimeout(tick, delayMs);\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            page + ": shortens 2 test delays to 50 ms (waitFor gives up after 1000 ms)");
+    assertThat(files.get(passing)).isEqualTo("setTimeout(() => resolve([]), 1000);\n");
+    assertThat(BuildRepairs.slowTestTimers(null, files).changed()).isEmpty();
+    // An unclosed call (a cut-off file) is left alone.
+    files.put(page, "setTimeout(() => resolve([]), 1000\n");
+    assertThat(BuildRepairs.slowTestTimers(out, files).changed()).isEmpty();
+  }
+
+  @Test
   void run29And30Fixes_edgeCases() {
     Map<String, String> hooks = new LinkedHashMap<>();
     // An arrow hook that already imports useRef; a callback in a non-hook call's array stays.

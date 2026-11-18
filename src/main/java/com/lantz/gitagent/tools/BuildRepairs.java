@@ -1352,6 +1352,100 @@ final class BuildRepairs {
     return out.toString();
   }
 
+  // Testing Library's waitFor/findBy default timeout, and what a slower test delay becomes.
+  static final int WAIT_FOR_TIMEOUT_MS = 1000;
+  static final int SHORT_DELAY_MS = 50;
+
+  private static final Pattern SET_TIMEOUT = Pattern.compile("\\bsetTimeout\\(");
+
+  // A call's last argument when it is a number: ", 1000" before the close (a trailing comma too).
+  private static final Pattern LAST_NUMBER_ARG = Pattern.compile(",\\s*(\\d+)(\\s*,?\\s*)$");
+
+  /**
+   * Shortens a failing test's {@code setTimeout} delays of {@value #WAIT_FOR_TIMEOUT_MS} ms or more
+   * to {@value #SHORT_DELAY_MS} ms. A mock that resolves after 1000 ms never shows up in a {@code
+   * waitFor}, which gives up at 1000 ms (run 31: the one test left failing). The delay only stands
+   * in for a slow server, so a short one tests the same thing.
+   *
+   * @param buildOutput the build's output
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes slowTestTimers(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (String path : failingTests(buildOutput)) {
+      String content = files.get(path);
+      if (content == null) {
+        continue;
+      }
+      StringBuilder out = new StringBuilder();
+      int shortened = 0;
+      int from = 0;
+      Matcher m = SET_TIMEOUT.matcher(content);
+      while (m.find(from)) {
+        int close = closingParen(content, m.end());
+        if (close < 0) {
+          break;
+        }
+        String args = content.substring(m.end(), close);
+        Matcher n = LAST_NUMBER_ARG.matcher(args);
+        out.append(content, from, m.end());
+        if (n.find()
+            && n.group(1).length() < 10
+            && Long.parseLong(n.group(1)) >= WAIT_FOR_TIMEOUT_MS) {
+          out.append(args, 0, n.start(1)).append(SHORT_DELAY_MS).append(n.group(2));
+          shortened++;
+        } else {
+          out.append(args);
+        }
+        from = close;
+      }
+      out.append(content.substring(from));
+      if (shortened > 0) {
+        changed.put(path, out.toString());
+        notes.add(
+            path
+                + ": shortens "
+                + shortened
+                + (shortened == 1 ? " test delay" : " test delays")
+                + " to "
+                + SHORT_DELAY_MS
+                + " ms (waitFor gives up after "
+                + WAIT_FOR_TIMEOUT_MS
+                + " ms)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // The test files vitest reported failing, in order: " FAIL  src/a.test.tsx > A > b".
+  private static Set<String> failingTests(String buildOutput) {
+    Set<String> paths = new LinkedHashSet<>();
+    for (String line : (buildOutput == null ? "" : buildOutput).split("\n")) {
+      Matcher m = VITEST_FAIL.matcher(line);
+      if (m.matches()) {
+        paths.add(m.group(1));
+      }
+    }
+    return paths;
+  }
+
+  // The index of the ")" closing a call whose arguments start at {@code start}, or -1.
+  private static int closingParen(String text, int start) {
+    int depth = 1;
+    for (int i = start; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (c == '(') {
+        depth++;
+      } else if (c == ')' && --depth == 0) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   // A file's top-level type: "class FooTest {", "public final class FooTest extends …".
   private static final Pattern TOP_LEVEL_TYPE =
       Pattern.compile(

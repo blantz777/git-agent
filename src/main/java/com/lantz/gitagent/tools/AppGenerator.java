@@ -402,7 +402,8 @@ public class AppGenerator {
               + " initialEntries={['/items/1']}><Routes><Route path=\"/items/:id\" element={<Page"
               + " />} /></Routes></MemoryRouter>. Alerts and statuses take no accessible name from"
               + " their text: find them with getByText or getByRole('alert') plus"
-              + " toHaveTextContent. The Vite dev server runs on"
+              + " toHaveTextContent. A mock that stands in for a slow call resolves within 50 ms:"
+              + " waitFor and findBy give up after 1000 ms. The Vite dev server runs on"
               + " port 5173 and proxies /api to the backend at http://localhost:"
               + port
               + ".";
@@ -2053,7 +2054,8 @@ public class AppGenerator {
             BuildRepairs.unstableHookCallbacks(files),
             BuildRepairs.routeParamsInTests(files),
             BuildRepairs.alertNames(buildOutput, files),
-            BuildRepairs.ambiguousTextQueries(buildOutput, files))) {
+            BuildRepairs.ambiguousTextQueries(buildOutput, files),
+            BuildRepairs.slowTestTimers(buildOutput, files))) {
       changed.putAll(f.changed());
       notes.addAll(f.notes());
     }
