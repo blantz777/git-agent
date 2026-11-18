@@ -2164,6 +2164,9 @@ public class AppGenerator {
     ImportFixer.Fixes exists = MockitoRepairs.existenceStubs(buildOutput, files);
     changed.putAll(exists.changed());
     notes.addAll(exists.notes());
+    ImportFixer.Fixes timesFixes = MockitoRepairs.invocationCounts(buildOutput, files);
+    changed.putAll(timesFixes.changed());
+    notes.addAll(timesFixes.notes());
     ImportFixer.Fixes saves = MockitoRepairs.discardedSaves(buildOutput, files);
     changed.putAll(saves.changed());
     notes.addAll(saves.notes());

@@ -786,6 +786,81 @@ final class MockitoRepairs {
     return content.substring(0, decl.end()) + stub + content.substring(decl.end());
   }
 
+  // "FAILED path FooTest.m(): org.mockito.exceptions.verification.TooFewActualInvocations:
+  // repo.findById(1L); Wanted 2 times: But was 1 time:".
+  private static final Pattern WRONG_COUNT =
+      Pattern.compile(
+          "(?m)^FAILED (\\S+\\.java) \\w+\\.(\\w+)\\(\\): \\S*Too(?:Many|Few)ActualInvocations:"
+              + " (\\w+)\\.(\\w+)\\(.*?\\); Wanted (\\d+) times?:? But was (\\d+) times?");
+
+  /**
+   * Verifies as many calls as the code makes. Mockito's "Wanted 2 times: But was 1 time" names the
+   * count the code really makes; the failing test's {@code verify(mock, times(2)).method(} (or a
+   * bare {@code verify(mock)} for one call) becomes that count. Run 34's last rounds rewrote the
+   * test and the service in turn, each time trading "wanted 1, was 2" for "wanted 2, was 1".
+   *
+   * @param buildOutput the failed build's output, with its "Failed tests" section
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes invocationCounts(String buildOutput, Map<String, String> files) {
+    Map<String, Integer> counts = new LinkedHashMap<>();
+    Matcher m = WRONG_COUNT.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String path = m.group(1);
+      String content = files.get(path);
+      if (content == null) {
+        continue;
+      }
+      Matcher decl =
+          Pattern.compile("(?m)^[ \\t]*void " + Pattern.quote(m.group(2)) + "\\(\\)[^{\\n]*\\{")
+              .matcher(content);
+      if (!decl.find()) {
+        continue;
+      }
+      int open = decl.end() - 1;
+      int close = matchingBrace(content, open);
+      int wanted = Integer.parseInt(m.group(5));
+      int actual = Integer.parseInt(m.group(6));
+      Matcher v =
+          Pattern.compile(
+                  "verify\\(\\s*"
+                      + Pattern.quote(m.group(3))
+                      + "\\s*(?:,\\s*times\\(\\s*(\\d+)\\s*\\))?\\s*\\)(\\s*\\.\\s*"
+                      + Pattern.quote(m.group(4))
+                      + "\\()")
+              .matcher(content.substring(open, close));
+      StringBuilder body = new StringBuilder();
+      int n = 0;
+      while (v.find()) {
+        int current = v.group(1) == null ? 1 : Integer.parseInt(v.group(1));
+        String replacement =
+            current != wanted
+                ? v.group()
+                : "verify("
+                    + m.group(3)
+                    + (actual == 1 ? "" : ", times(" + actual + ")")
+                    + ")"
+                    + v.group(2);
+        n += replacement.equals(v.group()) ? 0 : 1;
+        v.appendReplacement(body, Matcher.quoteReplacement(replacement));
+      }
+      v.appendTail(body);
+      if (n > 0) {
+        files.put(path, content.substring(0, open) + body + content.substring(close));
+        counts.merge(path, n, Integer::sum);
+      }
+    }
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    counts.forEach(
+        (path, n) -> {
+          changed.put(path, files.get(path));
+          notes.add(path + ": verifies as many calls as the code makes (" + n + ")");
+        });
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   // A failed test's file: "FAILED src/test/java/p/FooServiceTest.java FooServiceTest.m(): …".
   private static final Pattern FAILED_TEST_FILE =
       Pattern.compile("(?m)^FAILED (\\S+/(\\w+)Test\\.java) ");

@@ -1335,11 +1335,9 @@ final class BuildRepairs {
         + "</MemoryRouter>";
   }
 
-  // vitest: " FAIL  tests/a.test.tsx > A > b" then "…Error: Unable to find role="alert" and name
-  // …".
+  // Testing Library: "…Error: Unable to find role="alert" and name …".
   private static final Pattern UNNAMED_ROLE_FAILURE =
-      Pattern.compile(
-          "(?m)^\\s*FAIL\\s+(\\S+)\\s+>.*\\n.*Unable to find role=\"(?:alert|status)\" and name");
+      Pattern.compile("Unable to find role=\"(?:alert|status)\" and name");
 
   // A query for an alert or status by name: getByRole('alert', { name: /x/i }).
   private static final Pattern NAMED_ROLE_QUERY =
@@ -1360,12 +1358,7 @@ final class BuildRepairs {
   static ImportFixer.Fixes alertNames(String buildOutput, Map<String, String> files) {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
-    Set<String> failed = new LinkedHashSet<>();
-    Matcher f = UNNAMED_ROLE_FAILURE.matcher(buildOutput == null ? "" : buildOutput);
-    while (f.find()) {
-      failed.add(f.group(1));
-    }
-    for (String path : failed) {
+    for (String path : vitestMessages(buildOutput, UNNAMED_ROLE_FAILURE).keySet()) {
       String content = files.get(path);
       if (content == null) {
         continue;
@@ -1397,11 +1390,9 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
-  // vitest: " FAIL  tests/a.test.tsx > A > b" then "…Error: Found multiple elements with the text:
-  // X".
-  private static final Pattern AMBIGUOUS_TEXT_FAILURE =
-      Pattern.compile(
-          "(?m)^\\s*FAIL\\s+(\\S+)\\s+>.*\\n.*Found multiple elements with the text: (.+?)\\s*$");
+  // Testing Library: "…Error: Found multiple elements with the text: X".
+  private static final Pattern AMBIGUOUS_TEXT =
+      Pattern.compile("Found multiple elements with the text: (.+?)\\s*$");
 
   // A line that clicks what it finds, or names it a button.
   private static final Pattern BUTTON_USE =
@@ -1421,33 +1412,29 @@ final class BuildRepairs {
   static ImportFixer.Fixes ambiguousTextQueries(String buildOutput, Map<String, String> files) {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
-    Map<String, Set<String>> texts = new LinkedHashMap<>();
-    Matcher f = AMBIGUOUS_TEXT_FAILURE.matcher(buildOutput == null ? "" : buildOutput);
-    while (f.find()) {
-      texts.computeIfAbsent(f.group(1), k -> new LinkedHashSet<>()).add(f.group(2));
-    }
-    texts.forEach(
-        (path, found) -> {
-          String content = files.get(path);
-          if (content == null) {
-            return;
-          }
-          String next = content;
-          for (String text : found) {
-            String before = next;
-            next = disambiguated(next, text);
-            if (!next.equals(before)) {
-              notes.add(
-                  path
-                      + ": tells apart the elements that say \""
-                      + text
-                      + "\" (the button by role)");
-            }
-          }
-          if (!next.equals(content)) {
-            changed.put(path, next);
-          }
-        });
+    vitestMessages(buildOutput, AMBIGUOUS_TEXT)
+        .forEach(
+            (path, found) -> {
+              String content = files.get(path);
+              if (content == null) {
+                return;
+              }
+              String next = content;
+              for (String text : found) {
+                String before = next;
+                next = disambiguated(next, text);
+                if (!next.equals(before)) {
+                  notes.add(
+                      path
+                          + ": tells apart the elements that say \""
+                          + text
+                          + "\" (the button by role)");
+                }
+              }
+              if (!next.equals(content)) {
+                changed.put(path, next);
+              }
+            });
     files.putAll(changed);
     return new ImportFixer.Fixes(changed, notes);
   }
@@ -1554,6 +1541,41 @@ final class BuildRepairs {
       }
     }
     return paths;
+  }
+
+  // The line naming a test file in vitest's output: " FAIL  src/a.test.tsx > A > b" (details) or
+  // " ❯ src/a.test.tsx (12 tests | 8 failed) 81ms" (summary).
+  private static final Pattern VITEST_FILE_LINE =
+      Pattern.compile(
+          "^\\s*(?:FAIL\\s+(\\S+?)(?:\\s+>|\\s+\\[|$)|❯\\s+(\\S+\\.[cm]?[jt]sx?)\\s+\\()");
+
+  /**
+   * What vitest said about each test file: every match of {@code message} (its first group, or the
+   * whole match) under the file named last before it. vitest names the file either in a detailed
+   * {@code FAIL path > test} block or in its summary list ({@code ❯ path (n tests | m failed)},
+   * then {@code × test} and {@code → message}); run 34's ambiguous queries came only in the
+   * summary, and no fix saw them in five rounds.
+   *
+   * @param buildOutput the build's output
+   * @param message what to look for on a line
+   * @return the messages found, per test file, in order
+   */
+  static Map<String, Set<String>> vitestMessages(String buildOutput, Pattern message) {
+    Map<String, Set<String>> found = new LinkedHashMap<>();
+    String file = null;
+    for (String line : (buildOutput == null ? "" : buildOutput).split("\n")) {
+      Matcher f = VITEST_FILE_LINE.matcher(line);
+      if (f.find()) {
+        file = f.group(1) != null ? f.group(1) : f.group(2);
+      }
+      Matcher m = message.matcher(line);
+      if (file != null && m.find()) {
+        found
+            .computeIfAbsent(file, k -> new LinkedHashSet<>())
+            .add(m.groupCount() > 0 ? m.group(1) : m.group());
+      }
+    }
+    return found;
   }
 
   // The index of the ")" closing a call whose arguments start at {@code start}, or -1.

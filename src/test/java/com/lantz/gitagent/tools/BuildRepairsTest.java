@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -1695,6 +1696,40 @@ class BuildRepairsTest {
             page + ": tells apart the elements that say \"Create Employee\" (the button by role)");
     assertThat(files.get(other)).isEqualTo("screen.getByText('Save');\n");
     assertThat(BuildRepairs.ambiguousTextQueries(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void vitestMessages_bothFormats() {
+    String out =
+        " FAIL  src/a.test.tsx > A > b\n"
+            + "TestingLibraryElementError: Found multiple elements with the text: Save\n"
+            + " ❯ tests/pages/VenueDetailPage.test.tsx (12 tests | 8 failed) 8153ms\n"
+            + "   × VenueDetailPage > shows loading state while fetching 1049ms\n"
+            + "     → Found multiple elements with the text: Community Hall\n"
+            + "   × VenueDetailPage > renders 1004ms\n"
+            + "     → Found multiple elements with the text: City Park Pavilion\n"
+            + " ❯ tests/b.test.ts (3 tests | 1 failed) 20ms\n"
+            + "     → expected 1 to be 2\n"
+            + "Found multiple elements with the text: Nowhere\n";
+    java.util.regex.Pattern ambiguous =
+        java.util.regex.Pattern.compile("Found multiple elements with the text: (.+?)\\s*$");
+    assertThat(BuildRepairs.vitestMessages(out, ambiguous))
+        .containsExactly(
+            Map.entry("src/a.test.tsx", Set.of("Save")),
+            Map.entry(
+                "tests/pages/VenueDetailPage.test.tsx",
+                Set.of("Community Hall", "City Park Pavilion")),
+            Map.entry("tests/b.test.ts", Set.of("Nowhere")));
+    assertThat(BuildRepairs.vitestMessages(null, ambiguous)).isEmpty();
+    assertThat(BuildRepairs.vitestMessages("Found multiple elements with the text: X\n", ambiguous))
+        .isEmpty();
+    // The summary format is enough for ambiguousTextQueries to act.
+    Map<String, String> files = new LinkedHashMap<>();
+    String venue = "tests/pages/VenueDetailPage.test.tsx";
+    files.put(venue, "expect(screen.getByText('Community Hall')).toBeInTheDocument();\n");
+    assertThat(BuildRepairs.ambiguousTextQueries(out, files).changed()).containsOnlyKeys(venue);
+    assertThat(files.get(venue))
+        .isEqualTo("expect(screen.getAllByText('Community Hall')[0]).toBeInTheDocument();\n");
   }
 
   @Test

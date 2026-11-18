@@ -316,6 +316,56 @@ class MockitoRepairsTest {
   }
 
   @Test
+  void invocationCounts() {
+    String test = "src/test/java/p/EventServiceTest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        test,
+        "class EventServiceTest {\n"
+            + "  @Test\n"
+            + "  void create() {\n"
+            + "    service.create(req);\n"
+            + "    verify(venueRepository, times(2)).findById(1L);\n"
+            + "    verify(eventRepository).save(any());\n"
+            + "  }\n"
+            + "  @Test\n"
+            + "  void update() {\n"
+            + "    verify(venueRepository).findById(1L);\n"
+            + "  }\n"
+            + "  @Test\n"
+            + "  void other() {\n"
+            + "    verify(venueRepository, times(2)).findById(1L);\n"
+            + "  }\n"
+            + "}\n");
+    String out =
+        "FAILED "
+            + test
+            + " EventServiceTest.create(): org.mockito.exceptions.verification.TooFewActualInvocations:"
+            + " venueRepository.findById(1L); Wanted 2 times: But was 1 time: (at"
+            + " p.EventServiceTest.create(EventServiceTest.java:5))\n"
+            + "FAILED "
+            + test
+            + " EventServiceTest.update(): org.mockito.exceptions.verification.TooManyActualInvocations:"
+            + " venueRepository.findById(1L); Wanted 1 time: But was 2 times: (at"
+            + " p.EventServiceTest.update(EventServiceTest.java:10))\n"
+            + "FAILED src/test/java/p/GoneTest.java GoneTest.x():"
+            + " org.mockito.exceptions.verification.TooManyActualInvocations: a.b(); Wanted 1 time:"
+            + " But was 2 times:\n";
+    ImportFixer.Fixes fixes = MockitoRepairs.invocationCounts(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    assertThat(files.get(test))
+        .contains(
+            "  void create() {\n    service.create(req);\n    verify(venueRepository).findById(1L);")
+        .contains("verify(eventRepository).save(any());")
+        .contains("  void update() {\n    verify(venueRepository, times(2)).findById(1L);")
+        .contains("  void other() {\n    verify(venueRepository, times(2)).findById(1L);");
+    assertThat(fixes.notes())
+        .containsExactly(test + ": verifies as many calls as the code makes (2)");
+    assertThat(MockitoRepairs.invocationCounts(out, files).changed()).isEmpty();
+    assertThat(MockitoRepairs.invocationCounts(null, files).changed()).isEmpty();
+  }
+
+  @Test
   void discardedSaves() {
     Map<String, String> files = new LinkedHashMap<>();
     String impl = "src/main/java/p/FooServiceImpl.java";
