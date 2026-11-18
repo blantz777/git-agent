@@ -222,4 +222,49 @@ class BuildScoreTest {
                 .stage())
         .isEqualTo(BuildScore.LATER);
   }
+
+  @Test
+  void vitest_scoredByFailedTests() {
+    String out =
+        " ❯ src/pages/A.test.tsx (12 tests | 11 failed) 11292ms\n"
+            + "   × A > renders the name 1090ms\n"
+            + "     → Unable to find an element with the text: Test Product.\n"
+            + "   × A > shows stock 10ms\n"
+            + "   × A > shows cost 10ms\n"
+            + "   × A > shows supplier 10ms\n"
+            + " Test Files  1 failed | 3 passed (4)\n"
+            + "      Tests  11 failed | 40 passed (51)\n";
+    BuildScore s = failed(out);
+    assertThat(s.stage()).isEqualTo(BuildScore.LATER);
+    assertThat(s.errors()).isEqualTo(11);
+    assertThat(s.firstErrors())
+        .containsExactly(
+            "× A > renders the name 1090ms", "× A > shows stock 10ms", "× A > shows cost 10ms");
+    assertThat(s.describe()).isEqualTo("compiles; a later step fails, 11 failed tests");
+    // Run 35: 42 failing tests and 10 both scored "11 error lines", so no round counted as
+    // progress.
+    BuildScore fewer = failed(out.replace("Tests  11 failed", "Tests  3 failed"));
+    assertThat(fewer.betterThan(s)).isTrue();
+    assertThat(failed(out.replace("Tests  11 failed", "Tests  1 failed")).describe())
+        .isEqualTo("compiles; a later step fails, 1 failed test");
+  }
+
+  @Test
+  void progress() {
+    BuildScore three = new BuildScore(BuildScore.LATER, 3, List.of("× a"));
+    BuildScore five = new BuildScore(BuildScore.LATER, 5, List.of("× a"));
+    assertThat(three.progressedFrom(five)).isTrue();
+    assertThat(five.progressedFrom(three)).isFalse();
+    assertThat(three.progressedFrom(three)).isFalse();
+    // Fixing a syntax error shows the errors it hid: more lines, but progress.
+    BuildScore syntax =
+        new BuildScore(
+            BuildScore.CODE,
+            1,
+            List.of("src/A.java:3: error: class, interface, enum, or record expected"));
+    BuildScore hidden =
+        new BuildScore(BuildScore.CODE, 9, List.of("src/A.java:9: error: cannot find symbol"));
+    assertThat(hidden.progressedFrom(syntax)).isTrue();
+    assertThat(syntax.progressedFrom(hidden)).isFalse();
+  }
 }

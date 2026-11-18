@@ -1637,6 +1637,44 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("two rounds in a row without progress stop the repairs")
+    void stalledRoundsStop() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(5);
+      props.getCreateApp().setWebBuildCommand("echo 'src/a.ts(1,1): error TS1: bad'; exit 1");
+      List<String> coderCalls = new ArrayList<>();
+      AppGenerator g =
+          generator(
+              p -> "1. src/a.ts — fix",
+              p -> {
+                coderCalls.add(p);
+                return "const y = " + coderCalls.size() + ";";
+              });
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.rounds()).isEqualTo(2);
+      assertThat(coderCalls).hasSize(2);
+      assertThat(out.notes().get(out.notes().size() - 1))
+          .isEqualTo("stopped after round 2: 2 rounds in a row didn't improve the build");
+    }
+
+    @Test
+    @DisplayName("stall-rounds 0 keeps every round")
+    void stalledRoundsOff() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(3);
+      props.getCreateApp().setStallRounds(0);
+      props.getCreateApp().setWebBuildCommand("echo 'src/a.ts(1,1): error TS1: bad'; exit 1");
+      AppGenerator g = generator(p -> "1. src/a.ts — fix", p -> "const y = 1;");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.rounds()).isEqualTo(3);
+      assertThat(out.notes()).noneMatch(n -> n.startsWith("stopped after"));
+    }
+
+    @Test
     @DisplayName("a round that makes the build worse is undone")
     void worseRoundUndone() throws Exception {
       Files.createDirectories(repo.toPath().resolve("src"));

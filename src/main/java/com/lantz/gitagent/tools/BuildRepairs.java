@@ -716,6 +716,71 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  private static final Pattern PACKAGE_LINE = Pattern.compile("(?m)^package\\s+([\\w.]+)\\s*;");
+
+  private static final Pattern TYPE_DECLARATION =
+      Pattern.compile(
+          "(?m)^(?:(?:public|final|abstract|sealed|non-sealed|static)\\s+)*"
+              + "(?:class|interface|enum|record|@interface)\\s+(\\w+)");
+
+  /**
+   * Moves the types a model pasted after a Java file's own into files of their own. Run 35: a
+   * repair rewrote {@code ProductServiceImpl.java} with four DTO records after the class, each from
+   * its {@code package} line on; javac's "class, interface, enum, or record expected" stopped the
+   * build, and five rounds were each undone. A type whose file exists is dropped (that file is the
+   * one the rest of the app was built against); one without a file gets it.
+   *
+   * @param files the project's files; changed and new files are updated here
+   * @return the changed and new files and a note per repaired file
+   */
+  static ImportFixer.Fixes concatenatedJavaTypes(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : List.copyOf(files.entrySet())) {
+      String path = e.getKey();
+      String content = e.getValue();
+      if (content == null || !path.endsWith(".java")) {
+        continue;
+      }
+      List<Integer> starts = new ArrayList<>();
+      List<String> packages = new ArrayList<>();
+      Matcher m = PACKAGE_LINE.matcher(content);
+      while (m.find()) {
+        starts.add(m.start());
+        packages.add(m.group(1));
+      }
+      String ownDir = packages.isEmpty() ? "" : packages.get(0).replace('.', '/') + "/";
+      int slash = path.lastIndexOf('/') + 1;
+      if (starts.size() < 2 || !path.substring(0, slash).endsWith(ownDir)) {
+        continue;
+      }
+      String root = path.substring(0, slash - ownDir.length());
+      List<String> moved = new ArrayList<>();
+      for (int i = 1; i < starts.size(); i++) {
+        String part =
+            content.substring(
+                starts.get(i), i + 1 < starts.size() ? starts.get(i + 1) : content.length());
+        Matcher type = TYPE_DECLARATION.matcher(part);
+        if (!type.find()) {
+          continue;
+        }
+        String target = root + packages.get(i).replace('.', '/') + "/" + type.group(1) + ".java";
+        if (files.get(target) != null) {
+          moved.add(type.group(1) + " already had its file");
+        } else {
+          files.put(target, part);
+          changed.put(target, part);
+          moved.add(type.group(1) + " → " + target);
+        }
+      }
+      String own = content.substring(0, starts.get(1));
+      files.put(path, own);
+      changed.put(path, own);
+      notes.add(path + ": moved out the types pasted after it (" + String.join("; ", moved) + ")");
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   static final String JEST_DOM_VERSION = "^6.6.3";
   static final String JEST_DOM_IMPORT = "import '@testing-library/jest-dom/vitest';";
 

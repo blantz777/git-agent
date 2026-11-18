@@ -388,6 +388,7 @@ public class GitAgentProperties {
         "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p .";
     private Duration buildTimeout = Duration.ofMinutes(20);
     private int repairRounds = 5;
+    private int stallRounds = 2;
     private double coverageMinimum;
     private double webCoverageMinimum;
     private boolean editRepairs = true;
@@ -788,6 +789,25 @@ public class GitAgentProperties {
      */
     public void setRepairRounds(int repairRounds) {
       this.repairRounds = repairRounds;
+    }
+
+    /**
+     * Repair rounds in a row that may end without improving the build before the repairs stop; 0
+     * never stops early.
+     *
+     * @return the rounds
+     */
+    public int getStallRounds() {
+      return stallRounds;
+    }
+
+    /**
+     * Sets {@link #getStallRounds()}.
+     *
+     * @param stallRounds the value
+     */
+    public void setStallRounds(int stallRounds) {
+      this.stallRounds = stallRounds;
     }
 
     /**

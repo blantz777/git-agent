@@ -223,13 +223,21 @@ public class BuildVerifier {
   private static final Pattern KEY_LINE =
       Pattern.compile("(?i)error|^\\s*FAIL\\b|^\\s*[×✗]|^\\s*→|FAILED");
 
+  // A test run's summary, which BuildScore counts failures by: vitest's "Test Files  8 failed |
+  // 15 passed (23)" and "Tests  57 failed | 392 passed (449)", Gradle's "84 tests completed, 25
+  // failed".
+  private static final Pattern SUMMARY_LINE =
+      Pattern.compile("^\\s*Test(?:s| Files)\\s+\\d+ failed|\\d+ tests? completed, \\d+ failed");
+
   /**
    * The end of a build's output, preceded by the lines before it that say what failed. A test run's
    * last lines are often one Testing Library DOM dump, so the tail alone hid every failure's name
-   * and message from the repairs (run 30).
+   * and message from the repairs (run 30). Test summaries before the tail are always kept: vitest
+   * writes its summary on stdout, which comes before the failures on stderr (run 35).
    *
    * @param text the whole output
-   * @return at most {@value #KEY_LINES} failure lines, then the last {@value #OUTPUT_TAIL_LINES}
+   * @return at most {@value #KEY_LINES} failure lines and the test summaries, then the last {@value
+   *     #OUTPUT_TAIL_LINES}
    */
   static String condense(String text) {
     List<String> lines = text.stripTrailing().lines().dropWhile(String::isBlank).toList();
@@ -244,6 +252,9 @@ public class BuildVerifier {
             .limit(KEY_LINES)
             .toList();
     List<String> out = new ArrayList<>(key);
+    lines.subList(0, lines.size() - OUTPUT_TAIL_LINES).stream()
+        .filter(l -> SUMMARY_LINE.matcher(l).find() && !key.contains(l))
+        .forEach(out::add);
     out.add("…");
     out.addAll(tail);
     return String.join("\n", out);

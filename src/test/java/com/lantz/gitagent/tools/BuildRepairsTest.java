@@ -1814,4 +1814,44 @@ class BuildRepairsTest {
     assertThat(BuildRepairs.alertNames(out, tests).changed()).isEmpty();
     assertThat(BuildRepairs.ambiguousTextQueries(out, tests).changed()).isEmpty();
   }
+
+  @Test
+  void concatenatedJavaTypes() {
+    String dir = "src/main/java/com/example/w/";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        dir + "service/impl/ProductServiceImpl.java",
+        "package com.example.w.service.impl;\n\nclass ProductServiceImpl {\n}\n"
+            + "package com.example.w.dto.product;\n\nimport java.math.BigDecimal;\n\n"
+            + "public record ProductCreateRequest(String sku, BigDecimal unitCost) {}\n"
+            + "package com.example.w.dto.product;\n\n"
+            + "/** Stock. */\npublic record ProductStockItem(Long productId) {}\n");
+    files.put(
+        dir + "dto/product/ProductCreateRequest.java",
+        "package com.example.w.dto.product;\n\nrecord ProductCreateRequest() {}\n");
+    files.put(
+        dir + "Fine.java",
+        "package com.example.w;\n\n// package com.example.other;\nclass Fine {}\n");
+    files.put(dir + "Gone.java", null);
+    ImportFixer.Fixes fixes = BuildRepairs.concatenatedJavaTypes(files);
+    assertThat(files.get(dir + "service/impl/ProductServiceImpl.java"))
+        .isEqualTo("package com.example.w.service.impl;\n\nclass ProductServiceImpl {\n}\n");
+    // A type that has its own file keeps it; one that doesn't gets one.
+    assertThat(files.get(dir + "dto/product/ProductCreateRequest.java"))
+        .isEqualTo("package com.example.w.dto.product;\n\nrecord ProductCreateRequest() {}\n");
+    assertThat(files.get(dir + "dto/product/ProductStockItem.java"))
+        .isEqualTo(
+            "package com.example.w.dto.product;\n\n/** Stock. */\npublic record ProductStockItem(Long productId) {}\n");
+    assertThat(fixes.changed())
+        .containsOnlyKeys(
+            dir + "service/impl/ProductServiceImpl.java",
+            dir + "dto/product/ProductStockItem.java");
+    assertThat(fixes.notes())
+        .containsExactly(
+            dir
+                + "service/impl/ProductServiceImpl.java: moved out the types pasted after it"
+                + " (ProductCreateRequest already had its file; ProductStockItem → "
+                + dir
+                + "dto/product/ProductStockItem.java)");
+  }
 }

@@ -1780,8 +1780,21 @@ public class AppGenerator {
     // After a round that made the build worse, the next one escalates its diagnosis and tries
     // two repairs (run 24: four rounds in a row were undone, each the same way).
     boolean stuck = false;
+    // Rounds in a row that didn't improve the build (run 35: the web app's last four rounds each
+    // rewrote ten files over 20–60 minutes and ended where they began).
+    int stalled = 0;
     while (result.status() == BuildVerifier.Status.FAILED && round < cfg.getRepairRounds()) {
+      if (cfg.getStallRounds() > 0 && stalled >= cfg.getStallRounds()) {
+        notes.add(
+            "stopped after round "
+                + round
+                + ": "
+                + stalled
+                + " rounds in a row didn't improve the build");
+        break;
+      }
       round++;
+      BuildScore before = score;
       result =
           withoutModel(spec, repoDir, command, files, result, touched, notes, "round " + round);
       score = BuildScore.of(result, files);
@@ -1903,10 +1916,11 @@ public class AppGenerator {
         score = best.score();
         notes.add(what + score.describe() + firstErrors(score) + kept);
       }
+      stalled = score.progressedFrom(before) ? 0 : stalled + 1;
     }
     // Run 22: the last round's tests lacked @AutoConfigureMockMvc, which the fixes without a model
     // add, but no round followed to run them.
-    if (round == cfg.getRepairRounds()) {
+    if (round == cfg.getRepairRounds() || stalled > 0 && round > 0) {
       result =
           withoutModel(
               spec, repoDir, command, files, result, touched, notes, "after round " + round);
@@ -2075,6 +2089,7 @@ public class AppGenerator {
         List.of(
             BuildRepairs.trailingProse(files),
             BuildRepairs.conflictMarkers(files),
+            BuildRepairs.concatenatedJavaTypes(files),
             BuildRepairs.namedAppExport(files),
             BuildRepairs.responseStatusGetStatus(buildOutput, files),
             BuildRepairs.jackson2Imports(buildOutput, files),

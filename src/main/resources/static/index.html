@@ -259,14 +259,28 @@
     renderLog();
   }
 
+  // A log entry's level is its second column ("2026-11-18T09:05:37.647-05:00  INFO 88722 --- …"),
+  // never a word in the message: a generated NotFoundException.java is not an error. A line with no
+  // timestamp (a stack trace's "at …" or "Caused by: …") belongs to the entry above it.
+  const LOG_ENTRY = /^\d{4}-\d\d-\d\dT\S+\s+(ERROR|WARN|INFO|DEBUG|TRACE)\s/;
+
+  function logLevels(lines) {
+    let level = "INFO";
+    return lines.map((line) => {
+      const m = LOG_ENTRY.exec(line);
+      if (m) level = m[1];
+      return { line, level };
+    });
+  }
+
   function renderLog() {
     const filter = $("log-filter").value.toLowerCase();
     const problems = $("log-problems").checked;
-    const shown = logLines.filter((l) =>
-      (!filter || l.toLowerCase().includes(filter)) && (!problems || /\b(WARN|ERROR)\b|Exception/.test(l)));
+    const shown = logLevels(logLines).filter(({ line, level }) =>
+      (!filter || line.toLowerCase().includes(filter)) && (!problems || level === "WARN" || level === "ERROR"));
     const pre = $("log-text");
-    pre.innerHTML = shown.map((l) => /\bERROR\b|Exception/.test(l) ? `<span class="err">${esc(l)}</span>`
-      : /\bWARN\b/.test(l) ? `<span class="warn">${esc(l)}</span>` : esc(l)).join("\n") || "(no matching lines)";
+    pre.innerHTML = shown.map(({ line, level }) => level === "ERROR" ? `<span class="err">${esc(line)}</span>`
+      : level === "WARN" ? `<span class="warn">${esc(line)}</span>` : esc(line)).join("\n") || "(no matching lines)";
     pre.scrollTop = pre.scrollHeight;
   }
 

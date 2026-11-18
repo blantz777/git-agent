@@ -62,6 +62,12 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
 
   private static final Pattern FAILED_TEST = Pattern.compile("^FAILED \\S+ \\S+");
 
+  // vitest's summary: "      Tests  11 failed | 40 passed (51)" (not "Test Files  1 failed").
+  private static final Pattern VITEST_FAILED = Pattern.compile("(?m)^\\s*Tests\\s+(\\d+) failed");
+
+  // vitest names each failed test: "   × A > renders the name 1090ms".
+  private static final Pattern VITEST_FAILED_TEST = Pattern.compile("^× ");
+
   // vitest: " FAIL  src/a.test.tsx > A > b", or "Tests  1 failed | 134 passed".
   private static final Pattern FAILING_TEST_FILE =
       Pattern.compile("^FAIL\\s|^×|Tests\\s+\\d+ failed");
@@ -93,7 +99,9 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     // Tests that ran mean the setup works, whatever their messages say (run 23: Hibernate's "Could
     // not resolve attribute" in a failed context was scored as setup, so three rounds that made the
     // tests compile were undone).
-    List<String> setup = tests.find() ? List.of() : distinct(output, SETUP_ERROR);
+    Matcher vitest = VITEST_FAILED.matcher(output);
+    boolean testsRan = tests.find() | vitest.find();
+    List<String> setup = testsRan ? List.of() : distinct(output, SETUP_ERROR);
     if (!setup.isEmpty()) {
       return new BuildScore(SETUP, setup.size(), first(setup));
     }
@@ -108,17 +116,16 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
       List<String> named = distinct(output, FAILED_TEST);
       return new BuildScore(LATER, Integer.parseInt(tests.group(1)), first(named));
     }
+    if (vitest.find(0)) {
+      // Run 35: 42 failing tests and 10 both made "11 error lines", so no round counted as
+      // progress or as worse. Score by failed tests, show the named ones.
+      return new BuildScore(
+          LATER, Integer.parseInt(vitest.group(1)), first(distinct(output, VITEST_FAILED_TEST)));
+    }
     List<String> later = distinct(output, LATER_ERROR);
     return new BuildScore(LATER, later.size(), first(later));
   }
 
-  /**
-   * Whether this build is worse than {@code before}: it stops at an earlier step, or has more
-   * errors at the same step.
-   *
-   * @param before the build before the round
-   * @return {@code true} if the round made it worse
-   */
   /**
    * Whether this build is better than {@code other}: {@code other} is worse than it, and it isn't
    * worse than {@code other}.
@@ -130,6 +137,24 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     return other.worseThan(this) && !worseThan(other);
   }
 
+  /**
+   * Whether a repair round that led from {@code before} to this build got anywhere: it is better,
+   * or it fixed the syntax errors that hid the rest ({@link #worseThan}).
+   *
+   * @param before the build before the round
+   * @return {@code true} if the round made progress
+   */
+  boolean progressedFrom(BuildScore before) {
+    return betterThan(before) || (stage == before.stage && before.syntaxOnly() && !syntaxOnly());
+  }
+
+  /**
+   * Whether this build is worse than {@code before}: it stops at an earlier step, or has more
+   * errors at the same step.
+   *
+   * @param before the build before the round
+   * @return {@code true} if the round made it worse
+   */
   boolean worseThan(BuildScore before) {
     if (stage == before.stage && before.syntaxOnly() && !syntaxOnly()) {
       // javac stops at syntax errors: fixing them shows the errors they hid (run 9: one stray
@@ -190,7 +215,9 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     if (stage == COVERAGE) {
       return step + " " + errors + (errors == 1 ? " point" : " points") + " short";
     }
-    boolean tests = stage == LATER && firstErrors.stream().anyMatch(e -> e.startsWith("FAILED "));
+    boolean tests =
+        stage == LATER
+            && firstErrors.stream().anyMatch(e -> e.startsWith("FAILED ") || e.startsWith("× "));
     String unit = tests ? " failed test" : " error line";
     return step + ", " + errors + unit + (errors == 1 ? "" : "s");
   }

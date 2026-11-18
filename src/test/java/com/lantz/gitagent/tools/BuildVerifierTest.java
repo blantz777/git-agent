@@ -132,6 +132,27 @@ class BuildVerifierTest {
   }
 
   @Test
+  void condense_keepsTestSummaries() {
+    // Run 35: vitest prints its summary on stdout and the failures on stderr, which comes last;
+    // with 57 failures the summary was neither in the tail nor in the first key lines.
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < 100; i++) {
+      out.append("   × A > test ").append(i).append(" 1ms\n");
+    }
+    out.append(" Test Files  8 failed | 15 passed (23)\n");
+    out.append("      Tests  57 failed | 392 passed (449)\n");
+    out.append("84 tests completed, 25 failed\n");
+    for (int i = 0; i < 200; i++) {
+      out.append("    at frame ").append(i).append('\n');
+    }
+    String kept = BuildVerifier.condense(out.toString());
+    assertThat(kept)
+        .contains("      Tests  57 failed | 392 passed (449)\n84 tests completed, 25 failed\n…\n");
+    assertThat(kept.lines().count())
+        .isEqualTo(BuildVerifier.KEY_LINES + 3 + 1 + BuildVerifier.OUTPUT_TAIL_LINES);
+  }
+
+  @Test
   void missingTreeDir_failedCouldNotRun() {
     File missing = tmp.resolve("missing").toFile();
     BuildVerifier.Result r = verifier("true").verify(missing);
