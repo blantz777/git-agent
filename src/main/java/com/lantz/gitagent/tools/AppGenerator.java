@@ -509,7 +509,8 @@ public class AppGenerator {
         cfg.getSpringBootVersion(),
         cfg.getDependencyManagementVersion(),
         cfg.getJavaVersion(),
-        cfg.getCoverageMinimum());
+        cfg.getCoverageMinimum(),
+        cfg.getWebCoverageMinimum());
   }
 
   /**
@@ -1782,33 +1783,43 @@ public class AppGenerator {
       }
       Set<String> failing = errorFiles(result.output(), files);
       String missingClasses = missingClassLines(result.output(), spec.javaPackage(), files);
+      // Every test passes and only the coverage gate fails: write tests for the untested files.
+      boolean coverage = score.stage() == BuildScore.COVERAGE;
       // Run 18: tests used SalaryRecordServiceImpl, which the coder never wrote; five tests-only
       // rounds rewrote the tests. A missing class of the app's is code to write, not a test fix.
       boolean testsOnly =
-          !failing.isEmpty()
-              && failing.stream().allMatch(AppGenerator::isTestFile)
-              && missingClasses.isEmpty();
+          coverage
+              || !failing.isEmpty()
+                  && failing.stream().allMatch(AppGenerator::isTestFile)
+                  && missingClasses.isEmpty();
       boolean escalated = stuck && !testsOnly && cfg.isEscalate();
       String diagnosis =
-          testsOnly
-              ? testRepairLines(failing)
-              : ToolSupport.chatProse(
-                      escalated ? escalationModel : plannerModel,
-                      String.format(
-                          REPAIR_PLAN,
-                          spec.description(),
-                          techNotes(spec.type(), spec.port(), spec.javaPackage()),
-                          String.join("\n", files.keySet()),
-                          command,
-                          result.output()))
-                  + missingClasses
-                  + missingMethodLines(result.output(), files)
-                  + childrenPropLines(result.output(), files)
-                  + returnTypeLines(result.output(), files)
-                  + MockitoRepairs.unstubbedLookupLines(result.output(), files)
-                  + namedFileLines(result.output(), files);
+          coverage
+              ? CoverageGate.repairLines(files)
+              : testsOnly
+                  ? testRepairLines(failing)
+                  : ToolSupport.chatProse(
+                          escalated ? escalationModel : plannerModel,
+                          String.format(
+                              REPAIR_PLAN,
+                              spec.description(),
+                              techNotes(spec.type(), spec.port(), spec.javaPackage()),
+                              String.join("\n", files.keySet()),
+                              command,
+                              result.output()))
+                      + missingClasses
+                      + missingMethodLines(result.output(), files)
+                      + childrenPropLines(result.output(), files)
+                      + returnTypeLines(result.output(), files)
+                      + MockitoRepairs.unstubbedLookupLines(result.output(), files)
+                      + namedFileLines(result.output(), files);
+      // A coverage line names the file it tests too: take only the new tests as actions.
       List<Action> actions =
-          focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
+          coverage
+              ? CoverageGate.newTests(files).keySet().stream()
+                  .map(p -> new Action(p, false))
+                  .toList()
+              : focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
       log.info(
           "AppGenerator: repair round {} of {} — {} file(s){}; before: {}",
           round,
@@ -1830,10 +1841,32 @@ public class AppGenerator {
           best = trial;
         }
       }
+      // A coverage round's new tests are independent: keep those that pass rather than undo all.
+      String kept = "";
+      if (coverage && best != null && best.score().worseThan(score)) {
+        Set<String> failed = CoverageGate.failing(best.result().output(), best.changes().keySet());
+        Map<String, String> passing = new LinkedHashMap<>(best.changes());
+        passing.keySet().removeAll(failed);
+        if (!passing.isEmpty() && passing.size() < best.changes().size()) {
+          Trial retry = trial(best.index(), passing, spec, repoDir, command, files);
+          if (retry != null && !retry.score().worseThan(score)) {
+            kept =
+                " — kept "
+                    + passing.size()
+                    + " of "
+                    + best.changes().size()
+                    + " new tests (dropped the failing "
+                    + String.join(
+                        ", ", best.changes().keySet().stream().filter(failed::contains).toList())
+                    + ")";
+            best = retry;
+          }
+        }
+      }
       String what =
           "round "
               + round
-              + (testsOnly ? " (tests only, " : " (")
+              + (coverage ? " (coverage, new tests: " : testsOnly ? " (tests only, " : " (")
               + actions.size()
               + (actions.size() == 1 ? " file" : " files")
               + (escalated ? "; escalated diagnosis" : "")
@@ -1861,7 +1894,7 @@ public class AppGenerator {
         best.changes().keySet().forEach(p -> touchedAdd(touched, p));
         result = best.result();
         score = best.score();
-        notes.add(what + score.describe() + firstErrors(score));
+        notes.add(what + score.describe() + firstErrors(score) + kept);
       }
     }
     // Run 22: the last round's tests lacked @AutoConfigureMockMvc, which the fixes without a model
@@ -2889,9 +2922,12 @@ public class AppGenerator {
         continue;
       }
       String task =
-          testsOnly
-              ? String.format(TEST_REPAIR_TASK, buildOutput, codeUnderTest(path, files), path)
-              : String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path);
+          !testsOnly
+              ? String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path)
+              // A test that doesn't exist yet (the coverage gate's) is written from its subject.
+              : files.containsKey(path)
+                  ? String.format(TEST_REPAIR_TASK, buildOutput, codeUnderTest(path, files), path)
+                  : testTask(path, files);
       // Repairs reason first and edit long files (fixFile); the plain coder rewrites them whole.
       String content =
           plain

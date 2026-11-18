@@ -232,8 +232,16 @@ tested on its own:
    While one app builds, the other's files are written. ultra64's Ollama is not set to serve two
    requests at once: both of its models (~62 of 64 GB) are loaded, and more parallel slots would
    multiply their context memory.
-6. **Coverage gate.** `coverage-minimum` (> 0) adds a JaCoCo line-coverage gate to a generated
-   backend's `build.gradle.kts`. It's off (0) until builds pass reliably.
+6. **Coverage gate.** `coverage-minimum` (0.8) adds a JaCoCo line-coverage gate to a generated
+   backend's `build.gradle.kts`, and `web-coverage-minimum` (0.6) a Vitest v8 gate (thresholds,
+   entry point, declarations and tests excluded) to a React app's `vite.config.ts`; the planner
+   and coder are told to plan a test for each service, controller, hook, component and page
+   (`Scaffolds.notes`). A build where every test passes but the gate fails scores as
+   `BuildScore.COVERAGE` (between failing tests and passing; errors = points short), and its repair
+   round asks no planner: it writes tests, from the code they cover (`testTask`), for up to 5 files
+   no test names, largest first (`CoverageGate.newTests`), keeping those that pass if some fail.
+   Turned on 2026-11-17 after run 31 built clean (on a copy, its API had 93.9% line coverage and
+   its web app 26.5%: 18 of its files had no test).
 
 Multiple types are separated by `+` or `,` (e.g. `react+backend`); each gets its own repo under
 `{workspace}/new/{repoName}/`, committed and ready to push. Arguments: `description` and `type`
@@ -404,7 +412,8 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `edit-repairs` / `edit-min-lines` | `true` / `40` | A file this long is repaired by search/replace edits (`EditBlocks`) |
 | `escalate` / `best-of-two` | `true` / `true` | After a round that made the build worse: escalation-model diagnosis; two repairs, the better kept |
 | `parallel-types` | `true` | Scaffold the web app and the API at the same time |
-| `coverage-minimum` | `0` | JaCoCo line-coverage gate in a generated backend; 0 = none |
+| `coverage-minimum` | `0.8` | JaCoCo line-coverage gate in a generated backend; 0 = none |
+| `web-coverage-minimum` | `0.6` | Vitest line-coverage gate in a generated React app; 0 = none |
 
 ### Skills
 

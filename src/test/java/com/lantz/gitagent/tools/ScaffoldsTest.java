@@ -11,7 +11,8 @@ import org.junit.jupiter.api.Test;
 class ScaffoldsTest {
 
   private static final Scaffolds.Values VALUES =
-      new Scaffolds.Values("shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.0);
+      new Scaffolds.Values(
+          "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.0, 0.0);
 
   @Test
   void backend_buildFilesAppAndConfig() {
@@ -47,7 +48,8 @@ class ScaffoldsTest {
   @Test
   void backend_coverageGateWhenAMinimumIsSet() {
     Scaffolds.Values gated =
-        new Scaffolds.Values("shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.8);
+        new Scaffolds.Values(
+            "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.8, 0.0);
     assertThat(Scaffolds.files(AppType.BACKEND, gated).get("build.gradle.kts"))
         .contains("jacoco")
         .contains("minimum = \"0.8\".toBigDecimal()")
@@ -153,5 +155,28 @@ class ScaffoldsTest {
         .contains("src/main.tsx")
         .contains("export function App")
         .contains("BrowserRouter");
+  }
+
+  @Test
+  void react_coverageGateWhenAMinimumIsSet() {
+    Map<String, String> plain = Scaffolds.files(AppType.REACT, VALUES);
+    assertThat(plain.get("vite.config.ts")).doesNotContain("coverage:").doesNotContain("{{");
+    assertThat(plain.get("package.json")).contains("\"@vitest/coverage-v8\": \"2.1.8\"");
+    Scaffolds.Values gated =
+        new Scaffolds.Values("shop-web", 8180, "", "3.5.16", "1.1.7", 21, 0.0, 0.6);
+    assertThat(Scaffolds.files(AppType.REACT, gated).get("vite.config.ts"))
+        .contains("coverage: {")
+        .contains("enabled: true")
+        .contains("provider: 'v8'")
+        .contains("thresholds: { lines: 60 }")
+        .contains("'src/main.tsx'")
+        .contains("'src/**/*.d.ts'")
+        .doesNotContain("{{");
+    assertThat(Scaffolds.notes(AppType.REACT, gated)).contains("at least 60% of lines");
+    assertThat(Scaffolds.notes(AppType.REACT, VALUES)).doesNotContain("% of lines");
+    Scaffolds.Values backend =
+        new Scaffolds.Values(
+            "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.8, 0.0);
+    assertThat(Scaffolds.notes(AppType.BACKEND, backend)).contains("at least 80% of lines");
   }
 }

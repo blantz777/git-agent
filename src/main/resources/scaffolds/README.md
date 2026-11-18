@@ -11,6 +11,7 @@ fills these placeholders:
 | `{{javaPackage}}` | the base Java package |
 | `{{springBootVersion}}`, `{{dependencyManagementVersion}}`, `{{javaVersion}}` | `git-agent.create-app.*` |
 | `{{jacocoPlugin}}`, `{{coverageGate}}` | the JaCoCo plugin and gate when `git-agent.create-app.coverage-minimum` > 0, else empty |
+| `{{webCoverage}}` (React `vite.config.ts`) | Vitest v8 coverage with a line threshold when `git-agent.create-app.web-coverage-minimum` > 0, else empty |
 | `__package__` (in paths) | the base package as a path |
 
 Keep versions pinned: a generated app should build the same way every time.

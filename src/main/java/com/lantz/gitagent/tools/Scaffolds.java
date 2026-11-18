@@ -4,6 +4,7 @@ import com.lantz.gitagent.tools.CreateAppTool.AppType;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -33,6 +34,7 @@ final class Scaffolds {
    * @param dependencyManagementVersion the dependency-management plugin version
    * @param javaVersion the Java toolchain version
    * @param coverageMinimum the backend's JaCoCo line-coverage gate, 0 for none
+   * @param webCoverageMinimum the React app's Vitest line-coverage gate, 0 for none
    */
   record Values(
       String repoName,
@@ -41,7 +43,8 @@ final class Scaffolds {
       String springBootVersion,
       String dependencyManagementVersion,
       int javaVersion,
-      double coverageMinimum) {}
+      double coverageMinimum,
+      double webCoverageMinimum) {}
 
   private Scaffolds() {}
 
@@ -94,6 +97,27 @@ final class Scaffolds {
    * @return the note, or empty for a stack without a scaffold
    */
   static String notes(AppType type, Values values) {
+    String note = scaffoldNote(type, values);
+    double minimum =
+        switch (type) {
+          case BACKEND -> values.coverageMinimum();
+          case REACT -> values.webCoverageMinimum();
+          case REACT_NATIVE -> 0;
+        };
+    return minimum > 0 ? note + " " + coverageNote(type, minimum) : note;
+  }
+
+  // What the build requires of the tests, so the plan has a test for each file that has code.
+  private static String coverageNote(AppType type, double minimum) {
+    return "The build fails unless the tests cover at least "
+        + percent(minimum)
+        + "% of lines: plan a test file for every "
+        + (type == AppType.BACKEND
+            ? "service, controller and exception handler."
+            : "service or API module, hook, component and page.");
+  }
+
+  private static String scaffoldNote(AppType type, Values values) {
     return switch (type) {
       case BACKEND ->
           "Already written for you (do not list or rewrite them): build.gradle.kts,"
@@ -159,7 +183,10 @@ final class Scaffolds {
         .replace("{{dependencyManagementVersion}}", v.dependencyManagementVersion())
         .replace("{{javaVersion}}", Integer.toString(v.javaVersion()))
         .replace("{{jacocoPlugin}}", gated ? "\n    jacoco" : "")
-        .replace("{{coverageGate}}", gated ? coverageGate(v.coverageMinimum()) : "");
+        .replace("{{coverageGate}}", gated ? coverageGate(v.coverageMinimum()) : "")
+        .replace(
+            "{{webCoverage}}",
+            v.webCoverageMinimum() > 0 ? webCoverage(v.webCoverageMinimum()) : "");
   }
 
   private static String coverageGate(double minimum) {
@@ -181,6 +208,33 @@ final class Scaffolds {
         tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
         """
         .formatted(String.format(Locale.ROOT, "%s", minimum));
+  }
+
+  // Vitest's gate: v8 coverage of the app's own code (not the entry point, declarations or tests),
+  // failing the run below the line threshold, which Vitest takes in percent.
+  private static String webCoverage(double minimum) {
+    return String.join(
+        "\n    ",
+        "",
+        "coverage: {",
+        "  enabled: true,",
+        "  provider: 'v8',",
+        "  include: ['src/**/*.{ts,tsx}'],",
+        "  exclude: [",
+        "    'src/main.tsx',",
+        "    'src/setupTests.ts',",
+        "    'src/**/*.d.ts',",
+        "    'src/**/*.{test,spec}.{ts,tsx}',",
+        "    'src/**/__tests__/**',",
+        "    'src/test/**',",
+        "  ],",
+        "  thresholds: { lines: " + percent(minimum) + " },",
+        "},");
+  }
+
+  // 0.6 → "60", 0.875 → "87.5".
+  private static String percent(double share) {
+    return BigDecimal.valueOf(share).movePointRight(2).stripTrailingZeros().toPlainString();
   }
 
   static String read(String resource) {

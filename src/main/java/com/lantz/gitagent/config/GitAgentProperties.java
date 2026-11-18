@@ -370,7 +370,7 @@ public class GitAgentProperties {
    * create_app} scaffolds and {@code enhance_app} changes. A settings holder: one field per
    * property, hence the many fields.
    */
-  @SuppressWarnings("PMD.TooManyFields")
+  @SuppressWarnings({"PMD.TooManyFields", "PMD.ExcessivePublicCount"})
   public static class CreateApp {
 
     /** Creates the settings with defaults; Spring binds overrides after construction. */
@@ -389,6 +389,7 @@ public class GitAgentProperties {
     private Duration buildTimeout = Duration.ofMinutes(20);
     private int repairRounds = 5;
     private double coverageMinimum;
+    private double webCoverageMinimum;
     private boolean editRepairs = true;
     private boolean escalate = true;
     private boolean bestOfTwo = true;
@@ -750,6 +751,25 @@ public class GitAgentProperties {
      */
     public void setCoverageMinimum(double coverageMinimum) {
       this.coverageMinimum = coverageMinimum;
+    }
+
+    /**
+     * Returns the line-coverage share a generated React app's build must reach (a Vitest gate in
+     * its {@code vite.config.ts}), or 0 for no gate.
+     *
+     * @return the minimum, 0 to 1
+     */
+    public double getWebCoverageMinimum() {
+      return webCoverageMinimum;
+    }
+
+    /**
+     * Sets the line-coverage share a generated React app's build must reach, 0 for no gate.
+     *
+     * @param webCoverageMinimum the minimum, 0 to 1
+     */
+    public void setWebCoverageMinimum(double webCoverageMinimum) {
+      this.webCoverageMinimum = webCoverageMinimum;
     }
 
     /**

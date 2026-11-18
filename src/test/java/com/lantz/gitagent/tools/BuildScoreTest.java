@@ -192,4 +192,34 @@ class BuildScoreTest {
     assertThat(new BuildScore(BuildScore.CODE, 1, List.of()).worseThan(code3)).isFalse();
     assertThat(new BuildScore(BuildScore.TESTS, 9, List.of()).worseThan(code3)).isFalse();
   }
+
+  @Test
+  void coverageShort_betweenFailingTestsAndPassing() {
+    BuildScore jacoco =
+        failed(
+            "> Task :jacocoTestCoverageVerification FAILED\n"
+                + "> Rule violated for bundle shop-api: lines covered ratio is 0.72, but expected"
+                + " minimum is 0.80\n"
+                + "BUILD FAILED in 40s\n");
+    assertThat(jacoco.stage()).isEqualTo(BuildScore.COVERAGE);
+    assertThat(jacoco.errors()).isEqualTo(8);
+    assertThat(jacoco.describe()).isEqualTo("all tests pass; coverage is 8 points short");
+    BuildScore vitest =
+        failed(
+            " Test Files  9 passed (9)\n"
+                + "ERROR: Coverage for lines (59.5%) does not meet global threshold (60%)\n");
+    assertThat(vitest.stage()).isEqualTo(BuildScore.COVERAGE);
+    assertThat(vitest.describe()).isEqualTo("all tests pass; coverage is 1 point short");
+    // Closer is better; failing tests are worse than any shortfall; passing beats both.
+    assertThat(vitest.betterThan(jacoco)).isTrue();
+    assertThat(failed("84 tests completed, 1 failed\n").worseThan(jacoco)).isTrue();
+    assertThat(new BuildScore(BuildScore.PASSED, 0, List.of()).betterThan(vitest)).isTrue();
+    // A failing test with the gate's message is still a failing test.
+    assertThat(
+            failed(
+                    " FAIL  src/a.test.tsx > A > b\n"
+                        + "ERROR: Coverage for lines (50%) does not meet global threshold (60%)\n")
+                .stage())
+        .isEqualTo(BuildScore.LATER);
+  }
 }

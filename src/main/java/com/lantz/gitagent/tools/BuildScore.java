@@ -32,8 +32,14 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
   /** Everything compiles; a later step fails (tests running, bundling) or the cause is unknown. */
   static final int LATER = 3;
 
+  /**
+   * Every test passes, but the tests cover less than the coverage gate's minimum; errors are the
+   * percentage points short ({@link CoverageGate#shortfall}).
+   */
+  static final int COVERAGE = 4;
+
   /** The build passed. */
-  static final int PASSED = 4;
+  static final int PASSED = 5;
 
   /** Error lines shown per round in the report. */
   static final int SHOWN = 3;
@@ -55,6 +61,10 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
       Pattern.compile("\\d+ tests? completed, (\\d+) failed");
 
   private static final Pattern FAILED_TEST = Pattern.compile("^FAILED \\S+ \\S+");
+
+  // vitest: " FAIL  src/a.test.tsx > A > b", or "Tests  1 failed | 134 passed".
+  private static final Pattern FAILING_TEST_FILE =
+      Pattern.compile("^FAIL\\s|^×|Tests\\s+\\d+ failed");
 
   private static final Pattern ABSOLUTE_PREFIX = Pattern.compile("^.*?/(?=(src|app|test)/)");
 
@@ -86,6 +96,11 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     List<String> setup = tests.find() ? List.of() : distinct(output, SETUP_ERROR);
     if (!setup.isEmpty()) {
       return new BuildScore(SETUP, setup.size(), first(setup));
+    }
+    tests.reset();
+    int shortfall = CoverageGate.shortfall(output);
+    if (shortfall > 0 && !tests.find() && distinct(output, FAILING_TEST_FILE).isEmpty()) {
+      return new BuildScore(COVERAGE, shortfall, first(distinct(output, CoverageGate.GATE_LINE)));
     }
     tests.reset();
     if (tests.find()) {
@@ -166,10 +181,14 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
           case CODE -> "the app's code doesn't compile";
           case TESTS -> "only tests don't compile";
           case LATER -> "compiles; a later step fails";
+          case COVERAGE -> "all tests pass; coverage is";
           default -> "passes";
         };
     if (stage == PASSED || errors == 0) {
       return step;
+    }
+    if (stage == COVERAGE) {
+      return step + " " + errors + (errors == 1 ? " point" : " points") + " short";
     }
     boolean tests = stage == LATER && firstErrors.stream().anyMatch(e -> e.startsWith("FAILED "));
     String unit = tests ? " failed test" : " error line";
