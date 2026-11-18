@@ -592,6 +592,61 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  private static final Pattern CONFLICT_START = Pattern.compile("<{7}(\\s.*)?");
+  private static final Pattern CONFLICT_MIDDLE = Pattern.compile("={7}");
+  private static final Pattern CONFLICT_END = Pattern.compile(">{7}(\\s.*)?");
+
+  /**
+   * A Java or script file without merge-conflict marker lines. A coder answer that mixes in
+   * search/replace edit syntax leaves {@code =======} in the code (run 32: one in a hook, which tsc
+   * stopped at, and which every repair round's edits tripped over). In a {@code <<<<<<<} … {@code
+   * =======} … {@code >>>>>>>} block the part after the middle marker is kept, as in an edit block;
+   * a lone marker line is dropped.
+   *
+   * @param path the file's path
+   * @param content its content
+   * @return the content without those lines
+   */
+  static String withoutConflictMarkers(String path, String content) {
+    if (content == null || !path.matches(".*\\.(java|kt|ts|tsx|js|jsx|mjs|css)$")) {
+      return content;
+    }
+    StringBuilder out = new StringBuilder();
+    boolean skipping = false;
+    for (String line : content.split("\n", -1)) {
+      String bare = line.stripTrailing();
+      if (CONFLICT_START.matcher(bare).matches()) {
+        skipping = true;
+      } else if (CONFLICT_MIDDLE.matcher(bare).matches() || CONFLICT_END.matcher(bare).matches()) {
+        skipping = false;
+      } else if (!skipping) {
+        out.append(line).append('\n');
+      }
+    }
+    return out.substring(0, Math.max(0, out.length() - 1));
+  }
+
+  /**
+   * Drops merge-conflict marker lines from every Java and script file ({@link
+   * #withoutConflictMarkers}).
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes conflictMarkers(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String fixed = withoutConflictMarkers(e.getKey(), e.getValue());
+      if (fixed != null && !fixed.equals(e.getValue())) {
+        changed.put(e.getKey(), fixed);
+        notes.add(e.getKey() + ": dropped merge-conflict marker lines");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   static final String JEST_DOM_VERSION = "^6.6.3";
   static final String JEST_DOM_IMPORT = "import '@testing-library/jest-dom/vitest';";
 

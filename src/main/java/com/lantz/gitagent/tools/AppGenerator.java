@@ -611,7 +611,12 @@ public class AppGenerator {
       Pattern.compile("\\s*(?:Write|Now write) the complete (?:corrected )?content of: \\S+\\s*$");
 
   private String clean(String path, String content) {
-    return checkedJson(path, tidyExports(path, BuildRepairs.withoutVoidLines(path, content)));
+    return checkedJson(
+        path,
+        tidyExports(
+            path,
+            BuildRepairs.withoutVoidLines(
+                path, BuildRepairs.withoutConflictMarkers(path, content))));
   }
 
   /**
@@ -2067,6 +2072,7 @@ public class AppGenerator {
     for (ImportFixer.Fixes f :
         List.of(
             BuildRepairs.trailingProse(files),
+            BuildRepairs.conflictMarkers(files),
             BuildRepairs.namedAppExport(files),
             BuildRepairs.responseStatusGetStatus(buildOutput, files),
             BuildRepairs.jackson2Imports(buildOutput, files),
@@ -2155,6 +2161,9 @@ public class AppGenerator {
     ImportFixer.Fixes exists = MockitoRepairs.existenceStubs(buildOutput, files);
     changed.putAll(exists.changed());
     notes.addAll(exists.notes());
+    ImportFixer.Fixes saves = MockitoRepairs.discardedSaves(buildOutput, files);
+    changed.putAll(saves.changed());
+    notes.addAll(saves.notes());
     ImportFixer.Fixes args = MockitoRepairs.argumentMatchers(files);
     changed.putAll(args.changed());
     notes.addAll(args.notes());

@@ -356,6 +356,30 @@ class BuildRepairsTest {
   }
 
   @Test
+  void conflictMarkers() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/useA.ts", "const a = 1;\n\nuseEffect(() => {\n=======\n  run();\n}, []);\n");
+    files.put(
+        "src/B.java",
+        "class B {\n<<<<<<< SEARCH\n  int x = 1;\n=======\n  int x = 2;\n>>>>>>> REPLACE\n}\n");
+    files.put("src/C.tsx", "// =======\nconst s = '=======';\n");
+    files.put("README.md", "Title\n=======\n");
+    files.put("src/Deleted.ts", null);
+    ImportFixer.Fixes fixes = BuildRepairs.conflictMarkers(files);
+    assertThat(files.get("src/useA.ts"))
+        .isEqualTo("const a = 1;\n\nuseEffect(() => {\n  run();\n}, []);\n");
+    assertThat(files.get("src/B.java")).isEqualTo("class B {\n  int x = 2;\n}\n");
+    assertThat(files.get("src/C.tsx")).isEqualTo("// =======\nconst s = '=======';\n");
+    assertThat(files.get("README.md")).isEqualTo("Title\n=======\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            "src/useA.ts: dropped merge-conflict marker lines",
+            "src/B.java: dropped merge-conflict marker lines");
+    assertThat(BuildRepairs.withoutConflictMarkers("a.ts", null)).isNull();
+    assertThat(BuildRepairs.withoutConflictMarkers("a.ts", ">>>>>>> theirs\nx\n")).isEqualTo("x\n");
+  }
+
+  @Test
   void jestDomMatchers_setupFile() {
     String out =
         "src/App.test.tsx(104,7): error TS2339: Property 'toBeInTheDocument' does not exist on"

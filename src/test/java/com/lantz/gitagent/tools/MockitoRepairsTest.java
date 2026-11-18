@@ -316,6 +316,57 @@ class MockitoRepairsTest {
   }
 
   @Test
+  void discardedSaves() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String impl = "src/main/java/p/FooServiceImpl.java";
+    files.put(
+        impl,
+        "class FooServiceImpl {\n"
+            + "  FooDto create(FooDto dto) {\n"
+            + "    Foo entity = toEntity(dto);\n"
+            + "    fooRepository.save(entity);\n"
+            + "    auditLog.save(entity);\n"
+            + "    return toDto(entity);\n"
+            + "  }\n"
+            + "  FooDto update(Foo foo) {\n"
+            + "    foo = fooRepository.save(foo);\n"
+            + "    fooRepository.saveAndFlush(foo);\n"
+            + "    return toDto(foo);\n"
+            + "  }\n"
+            + "}\n");
+    files.put("src/main/java/p/Other.java", "class Other {\n    fooRepository.save(x);\n}\n");
+    files.put(
+        SERVICE_TEST,
+        "class FooServiceTest {\n"
+            + "  @Test\n"
+            + "  void create() {\n"
+            + "    when(fooRepository.save(any(Foo.class))).thenReturn(saved);\n"
+            + "  }\n"
+            + "}\n");
+    String out =
+        "FAILED "
+            + SERVICE_TEST
+            + " FooServiceTest.create(): org.opentest4j.AssertionFailedError: expected: <1> but"
+            + " was: <null> (at p.FooServiceTest.create(FooServiceTest.java:12))\n"
+            + "FAILED src/test/java/p/GoneTest.java GoneTest.x(): boom\n";
+    ImportFixer.Fixes fixes = MockitoRepairs.discardedSaves(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(impl);
+    assertThat(files.get(impl))
+        .contains("    entity = fooRepository.save(entity);\n")
+        .contains("    auditLog.save(entity);\n")
+        .contains("    foo = fooRepository.save(foo);\n")
+        .contains("    foo = fooRepository.saveAndFlush(foo);\n");
+    assertThat(fixes.notes())
+        .containsExactly(impl + ": keeps what the repository's save returns (2)");
+    assertThat(MockitoRepairs.discardedSaves(out, files).changed()).isEmpty();
+    assertThat(MockitoRepairs.discardedSaves(null, files).changed()).isEmpty();
+    // A test that doesn't stub save with a return value changes nothing.
+    files.put(SERVICE_TEST, "class FooServiceTest {}\n");
+    files.put(impl, "class FooServiceImpl {\n    fooRepository.save(e);\n}\n");
+    assertThat(MockitoRepairs.discardedSaves(out, files).changed()).isEmpty();
+  }
+
+  @Test
   void injectMocksInitializers() {
     String test =
         "class FooTest {\n  @Mock private Repo repo;\n\n  @InjectMocks\n"

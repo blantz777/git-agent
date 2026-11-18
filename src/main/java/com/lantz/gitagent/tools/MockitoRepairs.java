@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -783,6 +784,67 @@ final class MockitoRepairs {
     }
     String stub = decl.group(1) + "  when(" + guard + "(any())).thenReturn(true);\n";
     return content.substring(0, decl.end()) + stub + content.substring(decl.end());
+  }
+
+  // A failed test's file: "FAILED src/test/java/p/FooServiceTest.java FooServiceTest.m(): …".
+  private static final Pattern FAILED_TEST_FILE =
+      Pattern.compile("(?m)^FAILED (\\S+/(\\w+)Test\\.java) ");
+
+  // A save the test stubs: "when(fooRepository.save(any(Foo.class))).thenReturn(saved)".
+  private static final Pattern STUBBED_SAVE =
+      Pattern.compile("when\\(\\s*(\\w+)\\.(?:save|saveAndFlush)\\(");
+
+  /**
+   * Keeps what a repository's {@code save} returns in the service a failing test covers. A service
+   * that calls {@code repo.save(entity);} and maps {@code entity} works against JPA, which sets the
+   * id on the same object, but a test stubbing {@code save} with {@code thenReturn(saved)} sees the
+   * unsaved entity (run 32: "expected: &lt;1&gt; but was: &lt;null&gt;" on the id). The statement
+   * becomes {@code entity = repo.save(entity);}, the usual Spring Data idiom.
+   *
+   * @param buildOutput the failed build's output, with its "Failed tests" section
+   * @param files the project's files; changed files are updated here
+   * @return the changed services and a note each
+   */
+  static ImportFixer.Fixes discardedSaves(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    Matcher m = FAILED_TEST_FILE.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String test = files.get(m.group(1));
+      if (test == null) {
+        continue;
+      }
+      Set<String> repos = new LinkedHashSet<>();
+      Matcher s = STUBBED_SAVE.matcher(test);
+      while (s.find()) {
+        repos.add(s.group(1));
+      }
+      for (String name : List.of(m.group(2) + ".java", m.group(2) + "Impl.java")) {
+        String main = mainFile(name, files);
+        if (main == null || repos.isEmpty()) {
+          continue;
+        }
+        Matcher d =
+            Pattern.compile(
+                    "(?m)^([ \\t]*)("
+                        + String.join("|", repos)
+                        + ")\\.(save|saveAndFlush)\\((\\w+)\\);")
+                .matcher(files.get(main));
+        int n = 0;
+        StringBuilder sb = new StringBuilder();
+        while (d.find()) {
+          d.appendReplacement(sb, "$1$4 = $2.$3($4);");
+          n++;
+        }
+        if (n > 0) {
+          d.appendTail(sb);
+          files.put(main, sb.toString());
+          changed.put(main, sb.toString());
+          notes.add(main + ": keeps what the repository's save returns (" + n + ")");
+        }
+      }
+    }
+    return new ImportFixer.Fixes(changed, notes);
   }
 
   private static int matchingBrace(String content, int open) {
