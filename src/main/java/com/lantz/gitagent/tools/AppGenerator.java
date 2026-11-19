@@ -1880,7 +1880,7 @@ public class AppGenerator {
       boolean escalated = stuck && !testsOnly && cfg.isEscalate();
       String diagnosis =
           coverage
-              ? CoverageGate.repairLines(files)
+              ? CoverageGate.repairLines(files, result.output())
               : testsOnly
                   ? testRepairLines(failing)
                   : ToolSupport.chatProse(
@@ -1901,7 +1901,7 @@ public class AppGenerator {
       // A coverage line names the file it tests too: take only the new tests as actions.
       List<Action> actions =
           coverage
-              ? CoverageGate.newTests(files).keySet().stream()
+              ? CoverageGate.newTests(files, result.output()).keySet().stream()
                   .map(p -> new Action(p, false))
                   .toList()
               : focus(parseActions(diagnosis, spec.repoName()), result.output(), files);

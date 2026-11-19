@@ -194,6 +194,22 @@ final class Scaffolds {
 
         tasks.test { finalizedBy(tasks.jacocoTestReport) }
 
+        // One line per class with untested lines, most first, so a repair round knows where to add tests.
+        tasks.jacocoTestReport {
+            reports { csv.required = true }
+            doLast {
+                val csv = reports.csv.outputLocation.get().asFile
+                if (csv.exists()) {
+                    csv.readLines().drop(1).map { it.split(",") }
+                        .groupBy { it[1].replace('.', '/') + "/" + it[2].substringBefore('.') }
+                        .mapValues { (_, rows) -> rows.sumOf { it[7].toInt() } to rows.sumOf { it[7].toInt() + it[8].toInt() } }
+                        .filter { it.value.first > 0 }
+                        .entries.sortedByDescending { it.value.first }.take(8)
+                        .forEach { println("COVERAGE src/main/java/${it.key}.java missed ${it.value.first} of ${it.value.second} lines") }
+                }
+            }
+        }
+
         tasks.jacocoTestCoverageVerification {
             violationRules {
                 rule {

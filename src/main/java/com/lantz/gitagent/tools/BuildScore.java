@@ -17,8 +17,20 @@ import java.util.regex.Pattern;
  * @param stage {@link #SETUP} … {@link #PASSED}
  * @param errors error lines at that step (distinct)
  * @param firstErrors the first few error lines, paths cut to the repo, for the report
+ * @param allSyntax every error line, shown or not, is a parse error ({@link #syntaxOnly})
  */
-record BuildScore(int stage, int errors, List<String> firstErrors) {
+record BuildScore(int stage, int errors, List<String> firstErrors, boolean allSyntax) {
+
+  /**
+   * A score that knows only the error lines it shows.
+   *
+   * @param stage the step
+   * @param errors error lines at that step
+   * @param firstErrors the first few error lines
+   */
+  BuildScore(int stage, int errors, List<String> firstErrors) {
+    this(stage, errors, firstErrors, false);
+  }
 
   /** Dependencies or the build setup failed: npm install, Gradle resolution, a build script. */
   static final int SETUP = 0;
@@ -100,7 +112,9 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
     if (!compile.isEmpty()) {
       Set<String> failing = AppGenerator.errorFiles(output, files);
       boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
-      return new BuildScore(testsOnly ? TESTS : CODE, compile.size(), first(compile));
+      // Run 38: five parse errors on five lines; only three are shown, so check them all here.
+      boolean allSyntax = compile.stream().allMatch(e -> SYNTAX_ERROR.matcher(e).find());
+      return new BuildScore(testsOnly ? TESTS : CODE, compile.size(), first(compile), allSyntax);
     }
     Matcher tests = TESTS_FAILED.matcher(output);
     // Vite's 'Could not resolve "./A.module.css" from "src/A.tsx"' comes after tsc passed: not
@@ -195,7 +209,7 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
   boolean syntaxOnly() {
     return (stage == CODE || stage == TESTS)
         && !firstErrors.isEmpty()
-        && (errors <= firstErrors.size() || oneLine())
+        && (allSyntax || errors <= firstErrors.size() || oneLine())
         && firstErrors.stream().allMatch(e -> SYNTAX_ERROR.matcher(e).find());
   }
 

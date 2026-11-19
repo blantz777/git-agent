@@ -142,14 +142,118 @@ final class CoverageGate {
    * @return test path → the file it tests
    */
   static Map<String, String> newTests(Map<String, String> files) {
+    return newTests(files, "");
+  }
+
+  /**
+   * The tests a round writes or extends for the gate: up to {@link #MAX_NEW_TESTS}, first new tests
+   * of the untested files, then the existing tests of the files the build reports least covered
+   * ({@link #underCovered}).
+   *
+   * @param files the project's files
+   * @param buildOutput the build's output
+   * @return test path → the file it tests
+   */
+  static Map<String, String> newTests(Map<String, String> files, String buildOutput) {
     Map<String, String> tests = new LinkedHashMap<>();
-    for (String source : untested(files)) {
+    List<String> sources = new ArrayList<>(untested(files));
+    sources.addAll(underCovered(buildOutput, files));
+    for (String source : sources) {
       if (tests.size() == MAX_NEW_TESTS) {
         break;
       }
-      tests.putIfAbsent(testPath(source, files), source);
+      tests.putIfAbsent(existingTest(source, files), source);
     }
     return tests;
+  }
+
+  // JaCoCo, as the scaffold's report task prints it: "COVERAGE src/main/java/p/A.java missed 12 of
+  // 40 lines".
+  private static final Pattern JACOCO_CLASS =
+      Pattern.compile("(?m)^COVERAGE (\\S+) missed (\\d+) of (\\d+) lines");
+
+  // Vitest's text table: "  AthletesPage.tsx |   40.00 |   30.00 |   50.00 |   40.00 | 12-40".
+  private static final Pattern VITEST_ROW =
+      Pattern.compile(
+          "(?m)^\\s*([\\w.-]+\\.tsx?)\\s*\\|\\s*[\\d.]+\\s*\\|\\s*[\\d.]+\\s*\\|\\s*[\\d.]+"
+              + "\\s*\\|\\s*([\\d.]+)\\s*\\|");
+
+  /**
+   * The tested files the build reports missing lines in, most lines missed first: JaCoCo's lines
+   * from the scaffold's report task, or Vitest's coverage table (lines missed estimated from the
+   * file's length). Run 38: every class had a test, so a round looking only for untested files
+   * found nothing to do at 70% of an 80% gate.
+   *
+   * @param buildOutput the build's output
+   * @param files the project's files
+   * @return the files, worst first; none that no test covers ({@link #untested})
+   */
+  static List<String> underCovered(String buildOutput, Map<String, String> files) {
+    Map<String, Double> missed = new LinkedHashMap<>();
+    String output = buildOutput == null ? "" : buildOutput;
+    Matcher j = JACOCO_CLASS.matcher(output);
+    while (j.find()) {
+      if (files.containsKey(j.group(1))) {
+        missed.merge(j.group(1), Double.parseDouble(j.group(2)), Double::sum);
+      }
+    }
+    Matcher v = VITEST_ROW.matcher(output);
+    while (v.find()) {
+      double share = 1 - Double.parseDouble(v.group(2)) / 100;
+      String path = byName(v.group(1), files);
+      if (share > 0 && path != null) {
+        missed.merge(path, share * files.get(path).lines().count(), Double::sum);
+      }
+    }
+    List<String> untested = untested(files);
+    return missed.entrySet().stream()
+        .filter(e -> testable(e.getKey(), files.get(e.getKey())))
+        .filter(e -> !untested.contains(e.getKey()))
+        .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+        .map(Map.Entry::getKey)
+        .toList();
+  }
+
+  // What the build says about a file's coverage, for the plan line.
+  private static String coverageOf(String source, String buildOutput) {
+    String output = buildOutput == null ? "" : buildOutput;
+    Matcher j = JACOCO_CLASS.matcher(output);
+    while (j.find()) {
+      if (j.group(1).equals(source)) {
+        return "missed " + j.group(2) + " of " + j.group(3) + " lines";
+      }
+    }
+    String name = source.substring(source.lastIndexOf('/') + 1);
+    Matcher v = VITEST_ROW.matcher(output);
+    while (v.find()) {
+      if (v.group(1).equals(name)) {
+        return new java.math.BigDecimal(v.group(2)).stripTrailingZeros().toPlainString()
+            + "% of its lines run";
+      }
+    }
+    return "some lines no test runs";
+  }
+
+  // The app's file with this name, if only one has it (Vitest's table shows names under folders).
+  private static String byName(String name, Map<String, String> files) {
+    List<String> matches = files.keySet().stream().filter(p -> p.endsWith("/" + name)).toList();
+    return matches.size() == 1 ? matches.get(0) : null;
+  }
+
+  // The test a file already has, by the usual path or a test file named after it; else where its
+  // new test goes.
+  private static String existingTest(String source, Map<String, String> files) {
+    String usual = testPath(source, files);
+    if (files.containsKey(usual)) {
+      return usual;
+    }
+    String stem = stem(source);
+    return files.keySet().stream()
+        .filter(AppGenerator::isTestFile)
+        .filter(t -> stem(t).equals(stem) || stem(t).equals(stem + "Test"))
+        .sorted()
+        .findFirst()
+        .orElse(usual);
   }
 
   /**
@@ -159,16 +263,36 @@ final class CoverageGate {
    * @return the numbered lines, each starting on a new line; empty if every file is tested
    */
   static String repairLines(Map<String, String> files) {
+    return repairLines(files, "");
+  }
+
+  /**
+   * The round's plan lines: one per test to write ({@link #untested}) or extend ({@link
+   * #underCovered}).
+   *
+   * @param files the project's files
+   * @param buildOutput the build's output
+   * @return the numbered lines, each starting on a new line; empty if there is nothing to do
+   */
+  static String repairLines(Map<String, String> files, String buildOutput) {
     StringBuilder sb = new StringBuilder();
-    List<Map.Entry<String, String>> tests = new ArrayList<>(newTests(files).entrySet());
+    List<Map.Entry<String, String>> tests =
+        new ArrayList<>(newTests(files, buildOutput).entrySet());
     for (int i = 0; i < tests.size(); i++) {
-      sb.append('\n')
-          .append(i + 1)
-          .append(". ")
-          .append(tests.get(i).getKey())
-          .append(" — write the test for ")
-          .append(tests.get(i).getValue())
-          .append(", which no test covers (the build's coverage minimum is not met)");
+      String test = tests.get(i).getKey();
+      String source = tests.get(i).getValue();
+      sb.append('\n').append(i + 1).append(". ").append(test);
+      if (files.containsKey(test)) {
+        sb.append(" — add tests for the lines of ")
+            .append(source)
+            .append(" that no test runs yet (")
+            .append(coverageOf(source, buildOutput))
+            .append("); keep the tests it has");
+      } else {
+        sb.append(" — write the test for ")
+            .append(source)
+            .append(", which no test covers (the build's coverage minimum is not met)");
+      }
     }
     return sb.toString();
   }

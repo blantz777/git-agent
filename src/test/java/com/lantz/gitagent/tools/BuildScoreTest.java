@@ -197,6 +197,45 @@ class BuildScoreTest {
   }
 
   @Test
+  void manyTscSyntaxErrorsHideTypeErrors() {
+    // Run 38: five parse errors on different lines in one page; fixing them showed six type errors
+    // in tests, and both rounds that did it were undone as "worse".
+    BuildScore syntax =
+        failed(
+            """
+            src/pages/E.tsx(32,7): error TS1005: 'try' expected.
+            src/pages/E.tsx(40,3): error TS1128: Declaration or statement expected.
+            src/pages/E.tsx(40,4): error TS1128: Declaration or statement expected.
+            src/pages/E.tsx(40,8): error TS1005: ';' expected.
+            src/pages/E.tsx(160,1): error TS1128: Declaration or statement expected.
+            """);
+    BuildScore types =
+        failed(
+            """
+            src/pages/A.tsx(27,8): error TS2304: Cannot find name 'Routes'.
+            src/pages/A.tsx(28,10): error TS2304: Cannot find name 'Route'.
+            src/pages/A.tsx(29,10): error TS2304: Cannot find name 'Route'.
+            src/pages/A.tsx(30,10): error TS2304: Cannot find name 'X'.
+            src/pages/A.tsx(31,10): error TS2304: Cannot find name 'Y'.
+            src/pages/A.tsx(32,10): error TS2304: Cannot find name 'Z'.
+            """);
+    assertThat(syntax.errors()).isEqualTo(5);
+    assertThat(syntax.syntaxOnly()).isTrue();
+    assertThat(types.worseThan(syntax)).isFalse();
+    assertThat(types.progressedFrom(syntax)).isTrue();
+    // One type error among the parse errors: not syntax only.
+    BuildScore mixed =
+        failed(
+            """
+            src/pages/E.tsx(32,7): error TS1005: 'try' expected.
+            src/pages/E.tsx(40,3): error TS1128: Declaration or statement expected.
+            src/pages/E.tsx(40,4): error TS1128: Declaration or statement expected.
+            src/pages/A.tsx(27,8): error TS2304: Cannot find name 'Routes'.
+            """);
+    assertThat(mixed.syntaxOnly()).isFalse();
+  }
+
+  @Test
   void betterThan() {
     BuildScore code3 = new BuildScore(BuildScore.CODE, 3, List.of());
     assertThat(new BuildScore(BuildScore.CODE, 1, List.of()).betterThan(code3)).isTrue();
