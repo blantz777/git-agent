@@ -2759,7 +2759,11 @@ public class AppGenerator {
     List<String> lines = buildOutput.lines().toList();
     for (String path : files.keySet()) {
       if (lines.stream()
-          .anyMatch(l -> names(l, path) && ERROR_WORD.matcher(l.replace(path, "")).find())) {
+          .anyMatch(
+              l ->
+                  names(l, path)
+                      && (ERROR_WORD.matcher(l.replace(path, "")).find()
+                          || VITEST_FAILING_FILE.matcher(l).find()))) {
         found.add(path);
       }
     }
@@ -2785,6 +2789,11 @@ public class AppGenerator {
 
   /** "error" as a word outside the path (a file named ErrorAlert.tsx doesn't make a line one). */
   private static final Pattern ERROR_WORD = Pattern.compile("\\berror\\b");
+
+  // Vitest names a failing test file without the word "error": " FAIL  src/a.test.tsx > A > b"
+  // or " ❯ src/a.test.tsx (6 tests | 2 failed)" (run 37: five rounds fixed one or two of six).
+  private static final Pattern VITEST_FAILING_FILE =
+      Pattern.compile("^\\s*FAIL\\s|\\(\\d+ tests? \\| \\d+ failed\\)");
 
   /**
    * Whether a path is a test: under {@code src/test/}, in a {@code __tests__} folder, or named

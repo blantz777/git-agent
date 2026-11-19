@@ -791,6 +791,17 @@ import java.util.List;
       assertThat(AppGenerator.errorFiles("/abs/src/test/java/p/FooTest.java:3: error: x", files))
           .containsExactly("src/test/java/p/FooTest.java");
       assertThat(AppGenerator.errorFiles(null, files)).isEmpty();
+      // Run 37: vitest names failing test files without the word "error", so each round fixed
+      // only the one or two whose messages happened to say it, of six failing.
+      files.put("src/pages/A.test.tsx", "x");
+      files.put("src/pages/B.test.tsx", "x");
+      files.put("src/pages/C.test.tsx", "x");
+      String vitest =
+          " ❯ src/pages/A.test.tsx (6 tests | 2 failed) 1200ms\n"
+              + " FAIL  src/pages/B.test.tsx > B > saves\n"
+              + " ✓ src/pages/C.test.tsx (4 tests) 300ms\n";
+      assertThat(AppGenerator.errorFiles(vitest, files))
+          .containsExactly("src/pages/A.test.tsx", "src/pages/B.test.tsx");
     }
 
     @Test
