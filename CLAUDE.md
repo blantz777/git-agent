@@ -232,8 +232,8 @@ tested on its own:
    While one app builds, the other's files are written. ultra64's Ollama is not set to serve two
    requests at once: both of its models (~62 of 64 GB) are loaded, and more parallel slots would
    multiply their context memory.
-6. **Coverage gate.** `coverage-minimum` (0.8) adds a JaCoCo line-coverage gate to a generated
-   backend's `build.gradle.kts`, and `web-coverage-minimum` (0.6) a Vitest v8 gate (thresholds,
+6. **Coverage gate.** `coverage-minimum` (0.9; 0.8 until 2026-11-19) adds a JaCoCo line-coverage gate to a generated
+   backend's `build.gradle.kts`, and `web-coverage-minimum` (0.9; 0.6 until 2026-11-19) a Vitest v8 gate (thresholds,
    entry point, declarations and tests excluded) to a React app's `vite.config.ts`; the planner
    and coder are told to plan a test for each service, controller, hook, component and page
    (`Scaffolds.notes`). A build where every test passes but the gate fails scores as
@@ -412,8 +412,8 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `edit-repairs` / `edit-min-lines` | `true` / `40` | A file this long is repaired by search/replace edits (`EditBlocks`) |
 | `escalate` / `best-of-two` | `true` / `true` | After a round that made the build worse: escalation-model diagnosis; two repairs, the better kept |
 | `parallel-types` | `true` | Scaffold the web app and the API at the same time |
-| `coverage-minimum` | `0.8` | JaCoCo line-coverage gate in a generated backend; 0 = none |
-| `web-coverage-minimum` | `0.6` | Vitest line-coverage gate in a generated React app; 0 = none |
+| `coverage-minimum` | `0.9` | JaCoCo line-coverage gate in a generated backend; 0 = none |
+| `web-coverage-minimum` | `0.9` | Vitest line-coverage gate in a generated React app; 0 = none |
 
 ### Run queue (`git-agent.queue.*`)
 
