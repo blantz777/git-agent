@@ -83,6 +83,8 @@ class StatusControllerTest {
     assertThat(s.get("tools")).isEqualTo(List.of("review_file"));
     Map<String, Object> runs = map(s.get("runs"));
     assertThat((List<ToolRun>) runs.get("inFlight")).isEmpty();
+    assertThat((List<ToolRun>) runs.get("queued")).isEmpty();
+    assertThat((List<ToolRunTracker.LaneStatus>) config.get("queue")).isEmpty();
     assertThat((List<ToolRun>) runs.get("recent"))
         .singleElement()
         .extracting(ToolRun::detail)

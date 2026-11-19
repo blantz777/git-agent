@@ -57,7 +57,7 @@ curl -s localhost:8082/actuator/health
 ```
 
 Status page at `http://defiant.blantz.net:8082/` (`static/index.html`): Ollama role cards
-(planner/coder/critic → model, endpoint, context, live up/down), in-flight tool runs with elapsed
+(planner/coder/critic → model, endpoint, context, live up/down), queued runs (each lane's line, first in line first, with time waited), in-flight tool runs with elapsed
 time, the last 50 finished runs (outcome, duration, report headline or exception, proposal
 branch), the effective config, and a log viewer (the end of `git-agent.log-file`, default
 `logs/git-agent.log`, the launchd `StandardOutPath`; `run.sh` starts it fresh at each launchd start and
@@ -414,6 +414,13 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `parallel-types` | `true` | Scaffold the web app and the API at the same time |
 | `coverage-minimum` | `0.8` | JaCoCo line-coverage gate in a generated backend; 0 = none |
 | `web-coverage-minimum` | `0.6` | Vitest line-coverage gate in a generated React app; 0 = none |
+
+### Run queue (`git-agent.queue.*`)
+
+| Property | Default | Notes |
+|---|---|---|
+| `lanes.<name>.tools` | `apps`: `create_app,enhance_app` | Tools that wait in this lane (`RunLane`, held by `ToolRunTracker`); a tool in no lane starts at once |
+| `lanes.<name>.slots` | `1` | Runs of the lane's tools at once; the rest wait first come, first served (a fair semaphore), shown as queued on the status page. The caller's MCP call stays open while it waits; a wait that is interrupted ends as an error and holds no slot. In memory only, like the run history; enhancement #4's job queue is meant to replace it |
 
 ### Skills
 

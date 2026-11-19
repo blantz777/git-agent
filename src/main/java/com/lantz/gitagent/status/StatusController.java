@@ -22,7 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <ul>
  *   <li>{@code GET /api/status} — service identity and uptime, effective configuration, the tool
- *       list, and in-flight / recent tool runs. Cheap; the page polls it every few seconds.
+ *       list (with the queue's lanes), and queued / in-flight / recent tool runs. Cheap; the page
+ *       polls it every few seconds.
  *   <li>{@code GET /api/status/ollama} — the {@link OllamaHealthIndicator} check (one {@code
  *       /api/tags} call per endpoint, 5 s timeout each). Polled less often.
  * </ul>
@@ -120,6 +121,7 @@ public class StatusController {
     config.put("git", git);
     config.put("verify", verify);
     config.put("limits", limits);
+    config.put("queue", tracker.lanes());
 
     List<String> toolNames = new ArrayList<>();
     for (ToolDefinition t : tools.toolDefinitions()) {
@@ -128,6 +130,7 @@ public class StatusController {
 
     Map<String, Object> runs = new LinkedHashMap<>();
     runs.put("inFlight", tracker.inFlight());
+    runs.put("queued", tracker.queued());
     runs.put("recent", tracker.recent());
 
     Map<String, Object> out = new LinkedHashMap<>();

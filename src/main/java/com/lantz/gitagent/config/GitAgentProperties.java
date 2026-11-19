@@ -1,7 +1,9 @@
 package com.lantz.gitagent.config;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -30,6 +32,7 @@ public class GitAgentProperties {
   private String newRepoUrlTemplate = "ssh://git@synology.blantz.net:2222/brian/{name}.git";
   private Verify verify = new Verify();
   private CreateApp createApp = new CreateApp();
+  private Queue queue = new Queue();
   private Map<String, List<String>> toolSkills = new HashMap<>();
 
   /**
@@ -344,6 +347,92 @@ public class GitAgentProperties {
    */
   public void setCreateApp(CreateApp createApp) {
     this.createApp = createApp;
+  }
+
+  /**
+   * Returns the run queue's settings ({@code git-agent.queue.*}).
+   *
+   * @return the queue settings
+   */
+  public Queue getQueue() {
+    return queue;
+  }
+
+  /**
+   * Sets the run queue's settings.
+   *
+   * @param queue the queue settings
+   */
+  public void setQueue(Queue queue) {
+    this.queue = queue;
+  }
+
+  /**
+   * Binds {@code git-agent.queue.*}: the lanes tool runs wait in ({@code
+   * git-agent.queue.lanes.<name>.tools}, {@code .slots}). A tool in no lane runs at once.
+   */
+  public static class Queue {
+    private Map<String, QueueLane> lanes = new LinkedHashMap<>();
+
+    /**
+     * Returns the lanes by name.
+     *
+     * @return name → lane
+     */
+    public Map<String, QueueLane> getLanes() {
+      return lanes;
+    }
+
+    /**
+     * Sets the lanes.
+     *
+     * @param lanes name → lane
+     */
+    public void setLanes(Map<String, QueueLane> lanes) {
+      this.lanes = lanes;
+    }
+  }
+
+  /** One lane: the tools that wait in it and how many of their runs may run at once. */
+  public static class QueueLane {
+    private List<String> tools = new ArrayList<>();
+    private int slots = 1;
+
+    /**
+     * Returns the MCP tool names that wait in this lane.
+     *
+     * @return the tool names
+     */
+    public List<String> getTools() {
+      return tools;
+    }
+
+    /**
+     * Sets the tool names.
+     *
+     * @param tools the MCP tool names
+     */
+    public void setTools(List<String> tools) {
+      this.tools = tools;
+    }
+
+    /**
+     * Returns how many runs may run at once.
+     *
+     * @return the slots (default 1)
+     */
+    public int getSlots() {
+      return slots;
+    }
+
+    /**
+     * Sets how many runs may run at once.
+     *
+     * @param slots the slots
+     */
+    public void setSlots(int slots) {
+      this.slots = slots;
+    }
   }
 
   /**

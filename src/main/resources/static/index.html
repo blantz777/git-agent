@@ -117,6 +117,7 @@
     .badge.ok { background: #14532d; color: #86efac; }
     .badge.error { background: #7f1d1d; color: #fecaca; }
     .badge.running { background: #1e3a8a; color: #bfdbfe; }
+    .badge.queued { background: #713f12; color: #fde68a; }
 
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; color: #a5b4fc; }
     .tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
@@ -133,6 +134,9 @@
 
   <h2 class="section-title">Ollama backends <span class="count" id="ollama-checked"></span></h2>
   <div class="grid" id="ollama"></div>
+
+  <h2 class="section-title">Queued runs <span class="count" id="queued-count"></span></h2>
+  <div class="table-wrap" id="queued"></div>
 
   <h2 class="section-title">In-flight runs <span class="count" id="inflight-count"></span></h2>
   <div class="table-wrap" id="inflight"></div>
@@ -306,6 +310,29 @@
           <td class="nowrap"><span class="badge running">${esc(r.tool)}</span></td>
           ${argsCell(r)}
           <td class="nowrap">${esc(when(r.started))}</td>
+          <td class="nowrap">${duration(now - new Date(r.started).getTime())}${r.waitedMs ? ` <span class="muted">(waited ${duration(r.waitedMs)})</span>` : ""}</td>
+        </tr>`).join("")}</tbody></table>`;
+  }
+
+  // Runs waiting their turn in a lane (git-agent.queue.lanes): first in line first.
+  function renderQueued() {
+    const now = Date.now() + clockSkew;
+    const queued = status.runs.queued || [];
+    const lanes = status.config.queue || [];
+    $("queued-count").textContent = lanes.length
+      ? lanes.map((l) => `${l.name}: ${l.running} of ${l.slots} running, ${l.waiting} waiting`).join(" · ")
+      : "no lanes: every run starts at once";
+    const laneOf = (tool) => (lanes.find((l) => l.tools.includes(tool)) || {}).name || "";
+    $("queued").innerHTML = queued.length === 0
+      ? `<div class="empty">Nothing waiting.</div>`
+      : `<table><thead><tr><th>Place</th><th>#</th><th>Tool</th><th>Lane</th><th>Arguments</th><th>Arrived</th><th>Waiting</th></tr></thead><tbody>
+        ${queued.map((r, i) => `<tr>
+          <td class="nowrap">${i + 1}</td>
+          <td class="nowrap muted">${r.id}</td>
+          <td class="nowrap"><span class="badge queued">${esc(r.tool)}</span></td>
+          <td class="nowrap">${esc(laneOf(r.tool))}</td>
+          ${argsCell(r)}
+          <td class="nowrap">${esc(when(r.started))}</td>
           <td class="nowrap">${duration(now - new Date(r.started).getTime())}</td>
         </tr>`).join("")}</tbody></table>`;
   }
@@ -324,7 +351,7 @@
           <td class="nowrap"><code>${esc(r.tool)}</code></td>
           ${argsCell(r)}
           <td class="nowrap">${esc(when(r.finished))}</td>
-          <td class="nowrap">${duration(r.durationMs)}</td>
+          <td class="nowrap">${duration(r.durationMs)}${r.waitedMs ? ` <span class="muted">(waited ${duration(r.waitedMs)})</span>` : ""}</td>
           <td class="detail">${esc(r.detail)}${r.branch ? `<br><code>${esc(r.branch)}</code>` : ""}</td>
         </tr>`).join("")}</tbody></table>`;
   }
@@ -374,6 +401,7 @@
       fetchedAt = Date.now();
       clockSkew = new Date(status.service.now).getTime() - fetchedAt;
       renderConfig();
+      renderQueued();
       renderInflight();
       renderRecent();
       renderOllama();
@@ -400,7 +428,7 @@
   setInterval(loadStatus, STATUS_MS);
   setInterval(loadOllama, OLLAMA_MS);
   // tick elapsed times between polls (only the in-flight table, so selecting text in the others works)
-  setInterval(() => { if (status) { renderInflight(); renderHeader(); } }, 1000);
+  setInterval(() => { if (status) { renderQueued(); renderInflight(); renderHeader(); } }, 1000);
 </script>
 </body>
 </html>

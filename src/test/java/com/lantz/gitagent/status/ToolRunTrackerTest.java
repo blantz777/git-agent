@@ -5,22 +5,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.gitagent.config.GitAgentProperties;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
 class ToolRunTrackerTest {
 
   /** Clock that only moves when told to. */
   static final class StepClock extends Clock {
-    Instant now = Instant.parse("2026-10-28T12:00:00Z");
+    volatile Instant now = Instant.parse("2026-10-28T12:00:00Z");
 
     void advance(Duration d) {
       now = now.plus(d);
@@ -230,6 +233,107 @@ class ToolRunTrackerTest {
     assertThat(ToolRunTracker.proposalBranch("read-only review, no branch")).isNull();
     assertThat(ToolRunTracker.proposalBranch("pushed git-agent/add-unit-tests/dev/1-x."))
         .isEqualTo("git-agent/add-unit-tests/dev/1-x");
+  }
+
+  /** Waits up to five seconds for {@code condition}. */
+  private static void await(BooleanSupplier condition) throws InterruptedException {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!condition.getAsBoolean()) {
+      assertThat(System.nanoTime()).as("timed out").isLessThan(end);
+      Thread.sleep(5);
+    }
+  }
+
+  @Test
+  void lane_queuesRunsBeyondItsSlots() throws Exception {
+    ToolRunTracker t =
+        new ToolRunTracker(
+            clock, List.of(new RunLane("apps", 1, List.of("create_app", "enhance_app"))));
+    CountDownLatch firstRunning = new CountDownLatch(1);
+    CountDownLatch releaseFirst = new CountDownLatch(1);
+    try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      Future<String> first =
+          pool.submit(
+              () ->
+                  t.track(
+                      "create_app",
+                      args("description", "a"),
+                      () -> {
+                        firstRunning.countDown();
+                        releaseFirst.await();
+                        return "## A";
+                      }));
+      firstRunning.await();
+      Future<String> second =
+          pool.submit(() -> t.track("enhance_app", args("name", "b"), () -> "## B"));
+      await(() -> t.queued().size() == 1);
+      // A tool in no lane doesn't wait.
+      assertThat(t.track("review_file", null, () -> "## R")).isEqualTo("## R");
+      clock.advance(Duration.ofMinutes(5));
+      ToolRun waiting = t.queued().get(0);
+      assertThat(waiting.tool()).isEqualTo("enhance_app");
+      assertThat(waiting.outcome()).isEqualTo(ToolRun.QUEUED);
+      assertThat(waiting.durationMs()).isEqualTo(300_000);
+      assertThat(t.inFlight()).extracting(ToolRun::tool).containsExactly("create_app");
+      assertThat(t.lanes())
+          .containsExactly(
+              new ToolRunTracker.LaneStatus("apps", 1, List.of("create_app", "enhance_app"), 1, 1));
+      releaseFirst.countDown();
+      assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo("## B");
+      assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("## A");
+    }
+    assertThat(t.queued()).isEmpty();
+    ToolRun b = t.recent().get(0);
+    assertThat(b.tool()).isEqualTo("enhance_app");
+    assertThat(b.waitedMs()).isEqualTo(300_000);
+    assertThat(b.started()).isEqualTo(clock.instant());
+    assertThat(t.lanes().get(0).running()).isZero();
+  }
+
+  @Test
+  void lane_interruptedWhileQueued_recordsAnErrorAndKeepsItsSlots() throws Exception {
+    ToolRunTracker t =
+        new ToolRunTracker(clock, List.of(new RunLane("apps", 1, List.of("create_app"))));
+    CountDownLatch firstRunning = new CountDownLatch(1);
+    CountDownLatch releaseFirst = new CountDownLatch(1);
+    try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      Future<String> first =
+          pool.submit(
+              () ->
+                  t.track(
+                      "create_app",
+                      null,
+                      () -> {
+                        firstRunning.countDown();
+                        releaseFirst.await();
+                        return "## A";
+                      }));
+      firstRunning.await();
+      Future<String> second = pool.submit(() -> t.track("create_app", null, () -> "## B"));
+      await(() -> t.queued().size() == 1);
+      second.cancel(true);
+      await(() -> t.queued().isEmpty() && !t.recent().isEmpty());
+      assertThat(t.recent().get(0).outcome()).isEqualTo(ToolRun.ERROR);
+      assertThat(t.recent().get(0).detail()).startsWith("InterruptedException");
+      releaseFirst.countDown();
+      first.get(5, TimeUnit.SECONDS);
+    }
+    // The cancelled run never held a slot, so the lane is free again.
+    assertThat(t.lanes().get(0).running()).isZero();
+    assertThat(t.track("create_app", null, () -> "## C")).isEqualTo("## C");
+  }
+
+  @Test
+  void lanesFromProperties() throws Exception {
+    GitAgentProperties props = new GitAgentProperties();
+    assertThat(new ToolRunTracker(props).lanes()).isEmpty();
+    GitAgentProperties.QueueLane apps = new GitAgentProperties.QueueLane();
+    apps.setTools(List.of("create_app"));
+    apps.setSlots(2);
+    props.getQueue().getLanes().put("apps", apps);
+    assertThat(new ToolRunTracker(props).lanes())
+        .containsExactly(new ToolRunTracker.LaneStatus("apps", 2, List.of("create_app"), 0, 0));
+    assertThat(new GitAgentProperties.QueueLane().getSlots()).isEqualTo(1);
   }
 
   @Test

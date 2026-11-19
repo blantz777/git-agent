@@ -1,6 +1,7 @@
 package com.lantz.gitagent.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.lantz.gitagent.config.GitAgentProperties;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -15,9 +16,11 @@ import java.util.Map;
 import java.util.StringJoiner;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,6 +29,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>Held in memory only, so the history starts empty after a restart. A run keeps going after the
  * router gives up on it (its own timeout), and this tracker still shows how it ended.
+ *
+ * <p>A tool in a {@link RunLane} waits its turn there: the call is shown as queued until a slot is
+ * free, then runs. The caller's MCP call stays open while it waits.
  */
 @Component
 public class ToolRunTracker {
@@ -45,10 +51,38 @@ public class ToolRunTracker {
   private final AtomicLong ids = new AtomicLong();
   private final Map<Long, ToolRun> inFlight = new ConcurrentHashMap<>();
   private final Deque<ToolRun> recent = new ArrayDeque<>();
+  private final Map<Long, ToolRun> queued = new ConcurrentHashMap<>();
+  private final Map<String, RunLane> laneOfTool = new LinkedHashMap<>();
+  private final List<RunLane> lanes;
 
-  /** Creates a tracker on the system clock. */
+  /**
+   * One lane on the status page.
+   *
+   * @param name the lane's name
+   * @param slots runs it allows at once
+   * @param tools the tools that wait in it
+   * @param running its runs running now
+   * @param waiting its runs waiting now
+   */
+  public record LaneStatus(String name, int slots, List<String> tools, int running, int waiting) {}
+
+  /** Creates a tracker on the system clock, with no lanes. */
   public ToolRunTracker() {
     this(Clock.systemUTC());
+  }
+
+  /**
+   * Creates a tracker on the system clock with the lanes of {@code git-agent.queue.lanes}.
+   *
+   * @param props the settings
+   */
+  @Autowired
+  public ToolRunTracker(GitAgentProperties props) {
+    this(
+        Clock.systemUTC(),
+        props.getQueue().getLanes().entrySet().stream()
+            .map(e -> new RunLane(e.getKey(), e.getValue().getSlots(), e.getValue().getTools()))
+            .toList());
   }
 
   /**
@@ -57,7 +91,21 @@ public class ToolRunTracker {
    * @param clock source of start/finish times
    */
   ToolRunTracker(Clock clock) {
+    this(clock, List.of());
+  }
+
+  /**
+   * Creates a tracker on the given clock with lanes. Package-private for tests.
+   *
+   * @param clock source of start/finish times
+   * @param lanes the lanes; a tool in none runs at once
+   */
+  ToolRunTracker(Clock clock, List<RunLane> lanes) {
     this.clock = clock;
+    this.lanes = List.copyOf(lanes);
+    for (RunLane lane : this.lanes) {
+      lane.tools().forEach(tool -> laneOfTool.putIfAbsent(tool, lane));
+    }
   }
 
   /**
@@ -72,27 +120,98 @@ public class ToolRunTracker {
    */
   public String track(String tool, JsonNode args, Callable<String> body) throws Exception {
     long id = ids.incrementAndGet();
-    ToolRun run =
+    Instant arrived = clock.instant();
+    ToolRun waiting =
         new ToolRun(
             id,
             tool,
             summarise(args),
             fullArgs(args),
-            clock.instant(),
+            arrived,
             null,
             0,
-            ToolRun.RUNNING,
+            ToolRun.QUEUED,
             null,
-            null);
-    inFlight.put(id, run);
-    try {
-      String result = body.call();
-      finish(run, ToolRun.OK, headline(result), proposalBranch(result));
-      return result;
-    } catch (Exception e) {
-      finish(run, ToolRun.ERROR, error(e), null);
-      throw e;
+            null,
+            0);
+    RunLane lane = laneOfTool.get(tool);
+    if (lane != null) {
+      waitInLine(lane, waiting);
     }
+    try {
+      Instant started = clock.instant();
+      ToolRun run =
+          new ToolRun(
+              id,
+              tool,
+              waiting.args(),
+              waiting.fullArgs(),
+              started,
+              null,
+              0,
+              ToolRun.RUNNING,
+              null,
+              null,
+              Duration.between(arrived, started).toMillis());
+      inFlight.put(id, run);
+      try {
+        String result = body.call();
+        finish(run, ToolRun.OK, headline(result), proposalBranch(result));
+        return result;
+      } catch (Exception e) {
+        finish(run, ToolRun.ERROR, error(e), null);
+        throw e;
+      }
+    } finally {
+      if (lane != null) {
+        lane.permits().release();
+      }
+    }
+  }
+
+  /**
+   * Takes a slot of {@code lane}, waiting in line (shown as queued) when none is free. A wait that
+   * is interrupted ends the run as an error, holding no slot.
+   */
+  private void waitInLine(RunLane lane, ToolRun waiting) throws InterruptedException {
+    // tryAcquire with a timeout keeps the fair order; a plain tryAcquire() would jump the line.
+    if (lane.permits().tryAcquire(0, TimeUnit.SECONDS)) {
+      return;
+    }
+    queued.put(waiting.id(), waiting);
+    try {
+      lane.permits().acquire();
+    } catch (InterruptedException e) {
+      finish(waiting, ToolRun.ERROR, error(e), null);
+      throw e;
+    } finally {
+      queued.remove(waiting.id());
+    }
+  }
+
+  /**
+   * Returns the runs waiting in a lane, first in line first, with {@link ToolRun#durationMs()} as
+   * the time waited so far.
+   *
+   * @return snapshot of the queued runs
+   */
+  public List<ToolRun> queued() {
+    return elapsed(queued.values());
+  }
+
+  /**
+   * Returns each lane with how many of its runs are running and waiting.
+   *
+   * @return the lanes, in configuration order
+   */
+  public List<LaneStatus> lanes() {
+    List<LaneStatus> out = new ArrayList<>();
+    for (RunLane lane : lanes) {
+      int waiting =
+          (int) queued.values().stream().filter(r -> lane.equals(laneOfTool.get(r.tool()))).count();
+      out.add(new LaneStatus(lane.name(), lane.slots(), lane.tools(), lane.running(), waiting));
+    }
+    return out;
   }
 
   /**
@@ -102,12 +221,17 @@ public class ToolRunTracker {
    * @return snapshot of the in-flight runs
    */
   public List<ToolRun> inFlight() {
+    return elapsed(inFlight.values());
+  }
+
+  /** The runs, oldest first (ties by id), with their time so far as {@code durationMs}. */
+  private List<ToolRun> elapsed(Iterable<ToolRun> source) {
     Instant now = clock.instant();
     List<ToolRun> runs = new ArrayList<>();
-    for (ToolRun r : inFlight.values()) {
+    for (ToolRun r : source) {
       runs.add(r.withDuration(Duration.between(r.started(), now).toMillis()));
     }
-    runs.sort(Comparator.comparing(ToolRun::started));
+    runs.sort(Comparator.comparing(ToolRun::started).thenComparingLong(ToolRun::id));
     return runs;
   }
 
@@ -135,7 +259,8 @@ public class ToolRunTracker {
             Duration.between(run.started(), finished).toMillis(),
             outcome,
             detail,
-            branch);
+            branch,
+            run.waitedMs());
     synchronized (recent) {
       recent.addFirst(done);
       if (recent.size() > HISTORY) {
