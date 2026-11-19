@@ -396,6 +396,9 @@ class BuildRepairsTest {
     assertThat(files.get("src/C.ts")).isEqualTo("if (x) {\n  if (x) {\n}\n");
     assertThat(fixes.notes())
         .containsExactly("src/A.module.css: dropped a repeated \".field {\" line (unclosed block)");
+    // Unclosed, but no repeated opener: left for the model.
+    Map<String, String> other = new LinkedHashMap<>(Map.of("src/D.css", ".a {\n  color: red;\n"));
+    assertThat(BuildRepairs.doubledCssOpeners(other).changed()).isEmpty();
   }
 
   @Test

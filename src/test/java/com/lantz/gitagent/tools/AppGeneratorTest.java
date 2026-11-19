@@ -922,6 +922,7 @@ import java.util.List;
           .contains("DepartmentDto.java")
           .doesNotContain("RoleDto")
           .contains("exactly as they are declared")
+          .contains("at most 6 tests, each running a different branch")
           .endsWith(
               "Now write the complete content of: src/test/java/p/service/DepartmentServiceTest.java");
       assertThat(AppGenerator.testSubject("src/pages/__tests__/ListPage.test.tsx"))
@@ -1108,7 +1109,9 @@ import java.util.List;
           .contains("io.spring.dependency-management 1.1.7")
           .contains("server.port=9001")
           .contains("Gradle " + AppGenerator.gradleVersion());
-      assertThat(g.techNotes(AppType.REACT, 9001, "p")).contains("http://localhost:9001");
+      assertThat(g.techNotes(AppType.REACT, 9001, "p"))
+          .contains("http://localhost:9001")
+          .contains("Keep styles short");
       assertThat(g.techNotes(AppType.REACT_NATIVE, 9001, "p"))
           .contains("http://localhost:9001/api");
       assertThat(g.buildCommand(AppType.BACKEND)).startsWith("./gradlew build");
@@ -1527,6 +1530,67 @@ import java.util.List;
       assertThat(rewrite.fixFile(spec(AppType.REACT, ""), "plan", files, "src/short.ts", "bad y"))
           .isEqualTo("const all = 1;");
       assertThat(coderPrompts).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("fixFile: an edit answer that is the whole file is used, not asked for again")
+    void fixFileWholeAnswerReused() throws Exception {
+      // Run 36: answers with no edit blocks were whole files; each was thrown away and asked for
+      // again with thinking on, 4 to 30 minutes apiece (about an hour of the API's repairs).
+      String path = "src/a.ts";
+      String longFile =
+          String.join("\n", java.util.Collections.nCopies(45, "const keep = 1;"))
+              + "\nconst x = BAD;\n";
+      files.put(path, longFile);
+      String whole = longFile.replace("BAD", "2");
+      AppGenerator g = generator(p -> "", p -> "Here is the file:\n```ts\n" + whole + "```\n");
+      assertThat(g.fixFile(spec(AppType.REACT, ""), "plan", files, path, "bad x"))
+          .contains("const x = 2;")
+          .contains("const keep = 1;");
+      assertThat(coderPrompts).hasSize(1);
+      // A fragment is not the file: rewrite it whole.
+      coderPrompts.clear();
+      AppGenerator fragment =
+          generator(
+              p -> "",
+              p -> p.contains("<<<<<<< SEARCH") ? "```ts\nconst x = 2;\n```" : "const all = 1;");
+      assertThat(fragment.fixFile(spec(AppType.REACT, ""), "plan", files, path, "bad x"))
+          .isEqualTo("const all = 1;");
+      assertThat(coderPrompts).hasSize(2);
+      // The file unchanged, or no code at all: rewrite it whole.
+      for (String answer : List.of("```ts\n" + longFile + "```", "   ")) {
+        coderPrompts.clear();
+        AppGenerator same =
+            generator(p -> "", p -> p.contains("<<<<<<< SEARCH") ? answer : "const all = 1;");
+        assertThat(same.fixFile(spec(AppType.REACT, ""), "plan", files, path, "bad x"))
+            .isEqualTo("const all = 1;");
+        assertThat(coderPrompts).hasSize(2);
+      }
+    }
+
+    @Test
+    @DisplayName("repairs stop when the app's repair-minutes budget is spent")
+    void repairBudgetStops() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src"));
+      Files.writeString(repo.toPath().resolve("src/a.ts"), "x");
+      files.put("src/a.ts", "x");
+      props.getCreateApp().setRepairRounds(5);
+      props.getCreateApp().setStallRounds(0);
+      props.getCreateApp().setRepairMinutes(60);
+      props.getCreateApp().setWebBuildCommand("echo 'src/a.ts(1,1): error TS1: bad'; exit 1");
+      AppGenerator g = generator(p -> "1. src/a.ts — fix", p -> "const y = 1;");
+      long[] now = {0};
+      // Each look at the clock is 25 minutes later. Round 1 always runs; rounds 2 and 3 start at
+      // 25 and 50 minutes; round 4 would start at 75.
+      g.setClock(() -> now[0] += 25 * 60_000L);
+      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.rounds()).isEqualTo(3);
+      assertThat(out.notes())
+          .contains("stopped after round 3: the 60-minute repair budget ran out");
+      // 0 minutes: no budget.
+      props.getCreateApp().setRepairMinutes(0);
+      BuildOutcome all = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(all.rounds()).isEqualTo(5);
     }
 
     @Test

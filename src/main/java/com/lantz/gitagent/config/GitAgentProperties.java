@@ -389,6 +389,7 @@ public class GitAgentProperties {
     private Duration buildTimeout = Duration.ofMinutes(20);
     private int repairRounds = 5;
     private int stallRounds = 2;
+    private int repairMinutes = 60;
     private double coverageMinimum;
     private double webCoverageMinimum;
     private boolean editRepairs = true;
@@ -808,6 +809,25 @@ public class GitAgentProperties {
      */
     public void setStallRounds(int stallRounds) {
       this.stallRounds = stallRounds;
+    }
+
+    /**
+     * Minutes an app's repairs may take, from its first build; no round starts after that (run 36's
+     * API repairs took 2.5 hours). 0 never stops early.
+     *
+     * @return the minutes
+     */
+    public int getRepairMinutes() {
+      return repairMinutes;
+    }
+
+    /**
+     * Sets {@link #getRepairMinutes()}.
+     *
+     * @param repairMinutes the value
+     */
+    public void setRepairMinutes(int repairMinutes) {
+      this.repairMinutes = repairMinutes;
     }
 
     /**

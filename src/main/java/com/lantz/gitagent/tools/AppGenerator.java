@@ -238,10 +238,20 @@ public class AppGenerator {
           + "The code this test uses, as it is:\n\n%s\n"
           + "Write the complete corrected content of: %s";
 
+  /**
+   * Most tests asked for per test file. Run 36's web app had 357 tests in 20 files, about 67000
+   * tokens (over half an hour of the coder), and 104 of them failed.
+   */
+  static final int MAX_TESTS_PER_FILE = 6;
+
   private static final String TEST_TASK =
       "The app's code below compiles. Write the tests for it: call the classes, methods,"
           + " constructors and exports exactly as they are declared (names, parameter order and"
-          + " types), stub only what the code under test calls, and test only what exists.\n\n"
+          + " types), stub only what the code under test calls, and test only what exists. Write"
+          + " at most "
+          + MAX_TESTS_PER_FILE
+          + " tests, each running a different branch, so that together they run every branch of"
+          + " the code they cover; no snapshots, and no tests that differ only in their data.\n\n"
           + "The code this test covers, as it is:\n\n%s\n"
           + "Now write the complete content of: %s";
 
@@ -369,6 +379,18 @@ public class AppGenerator {
     this.importFixer = new ImportFixer(this::testClasspath);
   }
 
+  // Milliseconds now, for the repair budget; tests replace it.
+  private java.util.function.LongSupplier clock = System::currentTimeMillis;
+
+  /**
+   * Replaces the clock the repair budget reads ({@code git-agent.create-app.repair-minutes}).
+   *
+   * @param clock milliseconds now
+   */
+  void setClock(java.util.function.LongSupplier clock) {
+    this.clock = clock;
+  }
+
   // ── Stack ─────────────────────────────────────────────────────────────────
 
   /**
@@ -393,7 +415,10 @@ public class AppGenerator {
               + " and every local module you import is a file in the plan. Style with CSS modules"
               + " unless the description names a UI library: a stylesheet imported as an object"
               + " (import styles from './Card.module.css') is named *.module.css, and in tests its"
-              + " class names are the ones written in it. devDependencies hold only what"
+              + " class names are the ones written in it. Keep styles short: src/index.css (under"
+              + " 120 lines) styles the layout, colours, buttons, forms and tables for the whole"
+              + " app; a component's .module.css holds only what is particular to it (under 40"
+              + " lines), and a component with nothing particular has none. devDependencies hold only what"
               + " the build and the tests need: no linters or formatters; with @testing-library/react"
               + " 16 also list its peer @testing-library/dom (screen, waitFor and within come from"
               + " it). Interfaces and type aliases exist only at compile time: never use one as a"
@@ -673,6 +698,11 @@ public class AppGenerator {
       if (!edits.isEmpty() && edited.ok() && !edited.content().equals(current)) {
         return clean(path, edited.content());
       }
+      String whole = edits.isEmpty() ? wholeFileAnswer(path, answer, current) : null;
+      if (whole != null) {
+        log.info("AppGenerator: {}'s repair answer was the whole file; using it", path);
+        return whole;
+      }
       log.info(
           "AppGenerator: edits for {} didn't apply ({} block(s), problems {}); rewriting it whole",
           path,
@@ -681,6 +711,29 @@ public class AppGenerator {
     }
     return writeFile(spec, plan, files, path, task, current, repairCoderModel);
   }
+
+  /**
+   * An edit answer that is the whole file instead: code at least {@link #WHOLE_ANSWER_SHARE} of the
+   * current file's lines, and not the same. In run 36 every answer with no edit blocks was one, and
+   * asking again with thinking on took 4 to 30 minutes each.
+   *
+   * @param path the file's path
+   * @param answer the coder's answer, with no edit blocks
+   * @param current the file's content
+   * @return the cleaned file, or {@code null} if the answer isn't the whole file
+   */
+  private String wholeFileAnswer(String path, String answer, String current) {
+    String code = singleFile(path, LlmText.codeJoined(answer));
+    if (code.isBlank()
+        || code.strip().equals(current.strip())
+        || code.lines().count() < current.lines().count() * WHOLE_ANSWER_SHARE) {
+      return null;
+    }
+    return clean(path, code);
+  }
+
+  /** Share of the current file's lines an edit answer must have to count as the whole file. */
+  static final double WHOLE_ANSWER_SHARE = 0.6;
 
   // A whole-line "export default Name;" and "export { a, b as c };" (not a re-export "from").
   private static final Pattern EXPORT_DEFAULT_NAME =
@@ -1783,7 +1836,19 @@ public class AppGenerator {
     // Rounds in a row that didn't improve the build (run 35: the web app's last four rounds each
     // rewrote ten files over 20–60 minutes and ended where they began).
     int stalled = 0;
+    long started = clock.getAsLong();
     while (result.status() == BuildVerifier.Status.FAILED && round < cfg.getRepairRounds()) {
+      if (round > 0
+          && cfg.getRepairMinutes() > 0
+          && clock.getAsLong() - started > cfg.getRepairMinutes() * 60_000L) {
+        notes.add(
+            "stopped after round "
+                + round
+                + ": the "
+                + cfg.getRepairMinutes()
+                + "-minute repair budget ran out");
+        break;
+      }
       if (cfg.getStallRounds() > 0 && stalled >= cfg.getStallRounds()) {
         notes.add(
             "stopped after round "

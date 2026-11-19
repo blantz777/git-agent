@@ -92,13 +92,15 @@ class MockitoRepairsTest {
             + "  doNothing().when(s).update(eq(1L), org.mockito.ArgumentMatchers.any(A.class));\n"
             + "  verify(s).update(eq(1L), eq(org.mockito.ArgumentMatchers.any(A.class)));\n"
             + "  verify(s).delete(eq(eq(2L)));\n"
+            + "  verify(s).keep(eq(x), eq(y).z(), anyLong());\n"
             + "} }";
     files.put(SERVICE_TEST, test);
     ImportFixer.Fixes fixes = MockitoRepairs.argumentMatchers(files);
     assertThat(files.get(SERVICE_TEST))
         .contains("update(eq(1L), org.mockito.ArgumentMatchers.any(A.class));\n  verify")
         .contains("verify(s).update(eq(1L), org.mockito.ArgumentMatchers.any(A.class));")
-        .contains("verify(s).delete(eq(2L));");
+        .contains("verify(s).delete(eq(2L));")
+        .contains("verify(s).keep(eq(x), eq(y).z(), anyLong());");
     assertThat(fixes.notes())
         .containsExactly(SERVICE_TEST + ": mocked calls' arguments (matchers taken out of eq(…))");
   }
