@@ -642,7 +642,8 @@ final class MockitoRepairs {
   // \"…\" (at pkg.FooServiceImpl.lambda$update$6(FooServiceImpl.java:111))".
   private static final Pattern NOT_FOUND_IN_LAMBDA =
       Pattern.compile(
-          "(?m)^FAILED (\\S+\\.java) \\w+\\.(\\w+)\\(\\): \\S*ResponseStatusException: 404 .*?\\(at"
+          "(?m)^FAILED (\\S+\\.java) \\w+\\.(\\w+)\\(\\):"
+              + " \\S*(?:ResponseStatusException: 404 |NotFound\\w*Exception: ).*?\\(at"
               + " [\\w.$]+\\.lambda\\$\\w+\\$\\d+\\(([\\w$]+\\.java):(\\d+)\\)\\)");
 
   // The lookup an orElseThrow follows: "repo.findById(x)\n    .orElseThrow(".
@@ -807,6 +808,149 @@ final class MockitoRepairs {
     }
     String stub = decl.group(1) + "  when(" + guard + "(any())).thenReturn(true);\n";
     return content.substring(0, decl.end()) + stub + content.substring(decl.end());
+  }
+
+  // A failed test method: "FAILED path FooTest.method(): …".
+  private static final Pattern FAILED_TEST_METHOD =
+      Pattern.compile("(?m)^FAILED (\\S+\\.java) [\\w$]+\\.(\\w+)\\(\\):");
+
+  // The class under test: "@InjectMocks private FooService fooService;".
+  private static final Pattern INJECT_MOCKS_FIELD =
+      Pattern.compile("@InjectMocks\\s+(?:private\\s+|protected\\s+)?(\\w+)\\s+(\\w+)\\s*;");
+
+  // A repository the code asks whether a row exists: "repo.existsById(".
+  private static final Pattern EXISTS_BY_ID = Pattern.compile("\\b(\\w+)\\.existsById\\(");
+
+  /**
+   * Where a failing test calls a service method that checks {@code repo.existsById(id)} and never
+   * {@code repo.findById}, makes the test stub and verify the check the code makes: {@code
+   * when(repo.findById(id)).thenReturn(Optional.of(x))} becomes {@code
+   * when(repo.existsById(id)).thenReturn(true)} ({@code Optional.empty()}: {@code false}), {@code
+   * verify(repo).findById(id)} verifies {@code existsById}, and where the method deletes with
+   * {@code deleteById} and never {@code delete}, {@code verify(repo).delete(x)} verifies {@code
+   * deleteById} (run 39: two delete tests failed through all three repair rounds).
+   *
+   * @param buildOutput the failed build's output, with its "Failed tests" section
+   * @param files the project's files; changed files are updated here
+   * @return the changed tests and a note per test file
+   */
+  static ImportFixer.Fixes existenceLookups(String buildOutput, Map<String, String> files) {
+    Map<String, Integer> counts = new LinkedHashMap<>();
+    Matcher m = FAILED_TEST_METHOD.matcher(buildOutput == null ? "" : buildOutput);
+    while (m.find()) {
+      String test = m.group(1);
+      String content = files.get(test);
+      Matcher inject = INJECT_MOCKS_FIELD.matcher(content == null ? "" : content);
+      String main = inject.find() ? mainFile(inject.group(1) + ".java", files) : null;
+      if (main == null) {
+        continue;
+      }
+      String fixed = withExistenceLookups(content, m.group(2), inject.group(2), files.get(main));
+      if (fixed != null) {
+        files.put(test, fixed);
+        counts.merge(test, 1, Integer::sum);
+      }
+    }
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    counts.forEach(
+        (test, n) -> {
+          changed.put(test, files.get(test));
+          notes.add(test + ": stubs and verifies the existence checks the code makes (" + n + ")");
+        });
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // The test with its method's findById stubs and verifies turned into the existsById check the
+  // service method it calls makes, or null when there is nothing to change.
+  private static String withExistenceLookups(
+      String content, String method, String service, String main) {
+    Matcher decl =
+        Pattern.compile("(?m)^[ \\t]*void " + Pattern.quote(method) + "\\(\\)[^{\\n]*\\{")
+            .matcher(content);
+    int close = decl.find() ? matchingBrace(content, decl.end() - 1) : -1;
+    if (close < 0) {
+      return null;
+    }
+    String body = content.substring(decl.end(), close);
+    Matcher call = Pattern.compile("\\b" + Pattern.quote(service) + "\\.(\\w+)\\(").matcher(body);
+    String code = call.find() ? methodBody(main, call.group(1)) : null;
+    if (code == null) {
+      return null;
+    }
+    String fixed = body;
+    Matcher guard = EXISTS_BY_ID.matcher(code);
+    while (guard.find()) {
+      String repo = guard.group(1);
+      if (!code.contains(repo + ".findById(")) {
+        boolean byId = code.contains(repo + ".deleteById(") && !code.contains(repo + ".delete(");
+        fixed = existenceChecked(fixed, repo, byId);
+      }
+    }
+    return fixed.equals(body)
+        ? null
+        : content.substring(0, decl.end()) + fixed + content.substring(close);
+  }
+
+  // One test body's findById stubs and verifies for repo as existsById, and its delete(x)
+  // verifies and stubs as deleteById when the code deletes by id.
+  private static String existenceChecked(String body, String repo, boolean deletesById) {
+    String r = Pattern.quote(repo);
+    Matcher stub =
+        Pattern.compile(
+                "when\\("
+                    + r
+                    + "\\.findById\\(([^()]*)\\)\\)\\.thenReturn\\(Optional\\.(\\w+)\\(.*?\\)\\);")
+            .matcher(body);
+    StringBuilder sb = new StringBuilder();
+    String id = null;
+    while (stub.find()) {
+      id = stub.group(1);
+      boolean present = !"empty".equals(stub.group(2));
+      stub.appendReplacement(
+          sb,
+          Matcher.quoteReplacement(
+              "when(" + repo + ".existsById(" + id + ")).thenReturn(" + present + ");"));
+    }
+    stub.appendTail(sb);
+    String fixed =
+        sb.toString()
+            .replaceAll(
+                "verify\\(" + r + "((?:\\s*,[^;]*?)?)\\)\\.findById\\(",
+                Matcher.quoteReplacement("verify(" + repo) + "$1).existsById(");
+    if (!deletesById) {
+      return fixed;
+    }
+    Matcher delete =
+        Pattern.compile(
+                "((?:verify\\("
+                    + r
+                    + "(?:\\s*,[^;]*?)?\\)|doNothing\\(\\)\\.when\\("
+                    + r
+                    + "\\))\\.)delete\\((.*?)\\);")
+            .matcher(fixed);
+    sb = new StringBuilder();
+    while (delete.find()) {
+      String arg = delete.group(2).contains("any(") ? "any()" : id;
+      delete.appendReplacement(
+          sb,
+          Matcher.quoteReplacement(
+              arg == null ? delete.group() : delete.group(1) + "deleteById(" + arg + ");"));
+    }
+    delete.appendTail(sb);
+    return sb.toString();
+  }
+
+  // The body of the first method of that name in a class's source, or null.
+  private static String methodBody(String source, String name) {
+    Matcher m =
+        Pattern.compile(
+                "[\\w<>\\[\\]]+\\s+"
+                    + Pattern.quote(name)
+                    + "\\s*\\([^)]*\\)\\s*(?:throws [\\w., ]+)?\\{")
+            .matcher(source);
+    int close = m.find() ? matchingBrace(source, m.end() - 1) : -1;
+    return close < 0 ? null : source.substring(m.end(), close);
   }
 
   // "FAILED path FooTest.m(): org.mockito.exceptions.verification.TooFewActualInvocations:

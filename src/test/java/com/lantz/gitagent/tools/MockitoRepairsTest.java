@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class MockitoRepairsTest {
@@ -283,6 +285,174 @@ class MockitoRepairsTest {
         .doesNotContain("none (")
         .doesNotContain("961.");
     assertThat(MockitoRepairs.unstubbedLookupLines(null, files)).isEmpty();
+  }
+
+  @Test
+  void existenceLookups() {
+    // Run 39: the service guards with existsById and calls deleteById; its tests were written for
+    // findById and delete(entity), so both failed through all three repair rounds.
+    String service = "src/main/java/p/service/IngredientService.java";
+    String test = "src/test/java/p/service/IngredientServiceTest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        service,
+        """
+        class IngredientService {
+            public void delete(Long id) {
+                if (!ingredientRepository.existsById(id)) {
+                    throw new ResourceNotFoundException("Ingredient not found with id " + id);
+                }
+                ingredientRepository.deleteById(id);
+            }
+            public IngredientDto get(Long id) {
+                return ingredientRepository.findById(id).map(this::toDto).orElseThrow();
+            }
+        }
+        """);
+    files.put(
+        test,
+        """
+        class IngredientServiceTest {
+            @Mock private IngredientRepository ingredientRepository;
+            @InjectMocks private IngredientService ingredientService;
+
+            @Test
+            void delete_DeletesIngredient_When_Exists() {
+                when(ingredientRepository.findById(10L)).thenReturn(Optional.of(sampleIngredient));
+
+                ingredientService.delete(10L);
+
+                verify(ingredientRepository).findById(10L);
+                verify(ingredientRepository).delete(sampleIngredient);
+            }
+
+            @Test
+            void delete_ThrowsResourceNotFoundException_When_IngredientNotFound() {
+                when(ingredientRepository.findById(999L)).thenReturn(Optional.empty());
+
+                assertThrows(ResourceNotFoundException.class, () -> ingredientService.delete(999L));
+                verify(ingredientRepository).findById(999L);
+                verify(ingredientRepository, never()).delete(any(Ingredient.class));
+            }
+
+            @Test
+            void get_Missing() {
+                when(ingredientRepository.findById(5L)).thenReturn(Optional.empty());
+                assertThrows(Exception.class, () -> ingredientService.get(5L));
+            }
+        }
+        """);
+    String out =
+        "FAILED "
+            + test
+            + " IngredientServiceTest.delete_DeletesIngredient_When_Exists():"
+            + " p.exception.ResourceNotFoundException: 404 NOT_FOUND \"x\"\n"
+            + "FAILED "
+            + test
+            + " IngredientServiceTest.delete_ThrowsResourceNotFoundException_When_IngredientNotFound():"
+            + " org.mockito.exceptions.verification.WantedButNotInvoked: Wanted but not invoked\n"
+            + "FAILED "
+            + test
+            + " IngredientServiceTest.get_Missing(): java.lang.AssertionError: x\n";
+    ImportFixer.Fixes fixes = MockitoRepairs.existenceLookups(out, files);
+    assertThat(fixes.notes())
+        .containsExactly(test + ": stubs and verifies the existence checks the code makes (2)");
+    String fixed = files.get(test);
+    assertThat(fixed)
+        .contains(
+            """
+                    when(ingredientRepository.existsById(10L)).thenReturn(true);
+
+                    ingredientService.delete(10L);
+
+                    verify(ingredientRepository).existsById(10L);
+                    verify(ingredientRepository).deleteById(10L);
+            """)
+        .contains(
+            """
+                    when(ingredientRepository.existsById(999L)).thenReturn(false);
+
+                    assertThrows(ResourceNotFoundException.class, () -> ingredientService.delete(999L));
+                    verify(ingredientRepository).existsById(999L);
+                    verify(ingredientRepository, never()).deleteById(any());
+            """)
+        // get() really calls findById: its test is left alone.
+        .contains("when(ingredientRepository.findById(5L)).thenReturn(Optional.empty());");
+    // Fixed once: nothing more to do.
+    assertThat(MockitoRepairs.existenceLookups(out, files).changed()).isEmpty();
+    assertThat(MockitoRepairs.existenceLookups(null, files).changed()).isEmpty();
+  }
+
+  @Test
+  void existenceLookups_leftAlone() {
+    String service = "src/main/java/p/AService.java";
+    String test = "src/test/java/p/AServiceTest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        service,
+        """
+        class AService {
+            void both(Long id) { if (!repo.existsById(id)) { throw x; } repo.findById(id); }
+            void plain(Long id) { if (!repo.existsById(id)) { throw x; } repo.delete(repo.getOne(id)); }
+            void byId(Long id) { if (!repo.existsById(id)) { throw x; } repo.deleteById(id); }
+        }
+        """);
+    files.put(
+        test,
+        """
+        class AServiceTest {
+            @InjectMocks AService service;
+            @Test
+            void both() {
+                when(repo.findById(1L)).thenReturn(Optional.of(a));
+                service.both(1L);
+            }
+            @Test
+            void plain() {
+                when(repo.findById(2L)).thenReturn(Optional.of(a));
+                service.plain(2L);
+                verify(repo).delete(a);
+            }
+            @Test
+            void noId() {
+                service.byId(3L);
+                verify(repo).delete(a);
+            }
+            @Test
+            void noCall() {
+                when(repo.findById(4L)).thenReturn(Optional.of(a));
+            }
+            @Test
+            void unknown() {
+                service.gone(5L);
+            }
+        }
+        """);
+    files.put("src/test/java/p/NoInjectTest.java", "class NoInjectTest {}");
+    files.put("src/test/java/p/OtherTest.java", "@InjectMocks Missing missing;");
+    String out =
+        Stream.of(
+                test + " AServiceTest.both()",
+                test + " AServiceTest.plain()",
+                test + " AServiceTest.noId()",
+                test + " AServiceTest.noCall()",
+                test + " AServiceTest.unknown()",
+                test + " AServiceTest.absent()",
+                "src/test/java/p/NoInjectTest.java NoInjectTest.x()",
+                "src/test/java/p/OtherTest.java OtherTest.x()",
+                "src/test/java/p/Gone.java Gone.x()")
+            .map(l -> "FAILED " + l + ": java.lang.AssertionError\n")
+            .collect(Collectors.joining());
+    ImportFixer.Fixes fixes = MockitoRepairs.existenceLookups(out, files);
+    // Only plain() changes: its stub (delete stays, the code calls delete itself).
+    assertThat(fixes.notes())
+        .containsExactly(test + ": stubs and verifies the existence checks the code makes (1)");
+    assertThat(files.get(test))
+        .contains(
+            "when(repo.existsById(2L)).thenReturn(true);\n        service.plain(2L);\n"
+                + "        verify(repo).delete(a);")
+        .contains("when(repo.findById(1L))")
+        .contains("service.byId(3L);\n        verify(repo).delete(a);");
   }
 
   @Test

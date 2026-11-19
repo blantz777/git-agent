@@ -2239,6 +2239,10 @@ public class AppGenerator {
     ImportFixer.Fixes inject = MockitoRepairs.injectMocksInitializers(files);
     changed.putAll(inject.changed());
     notes.addAll(inject.notes());
+    // Before the verify and stub fixes: it rewrites the findById calls they would patch around.
+    ImportFixer.Fixes lookups = MockitoRepairs.existenceLookups(buildOutput, files);
+    changed.putAll(lookups.changed());
+    notes.addAll(lookups.notes());
     ImportFixer.Fixes verifies = MockitoRepairs.unwantedVerifies(buildOutput, files);
     changed.putAll(verifies.changed());
     notes.addAll(verifies.notes());
