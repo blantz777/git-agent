@@ -1300,7 +1300,7 @@ import java.util.List;
           .isEqualTo(
               "**Build check:** passed after 1 repair round (`good.txt` `bad.txt`)  \n\n"
                   + "Repair rounds:\n"
-                  + "- first build: compiles; a later step fails\n"
+                  + "- first build: compiles; a build step fails\n"
                   + "- round 1 (3 files): passes\n");
     }
 
@@ -1813,7 +1813,7 @@ import java.util.List;
           .isEqualTo(
               "**Build check:** FAILED — see build output below after 1 repair round  \n\n"
                   + "Repair rounds:\n"
-                  + "- first build: compiles; a later step fails\n"
+                  + "- first build: compiles; a build step fails\n"
                   + "- round 1: no file to change; stopped\n");
     }
 

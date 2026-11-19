@@ -2089,6 +2089,7 @@ public class AppGenerator {
         List.of(
             BuildRepairs.trailingProse(files),
             BuildRepairs.conflictMarkers(files),
+            BuildRepairs.doubledCssOpeners(files),
             BuildRepairs.concatenatedJavaTypes(files),
             BuildRepairs.namedAppExport(files),
             BuildRepairs.responseStatusGetStatus(buildOutput, files),

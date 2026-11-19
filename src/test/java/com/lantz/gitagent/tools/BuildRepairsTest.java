@@ -381,6 +381,24 @@ class BuildRepairsTest {
   }
 
   @Test
+  void doubledCssOpeners() {
+    // Run 36: ".field {" written twice left the block unclosed; postcss stopped the bundle there.
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/A.module.css", ".field {\n  .field {\n  display: flex;\n}\n\n.b {\n}\n");
+    // Balanced: real nesting is left alone.
+    files.put("src/B.css", ".a {\n  .a {\n    color: red;\n  }\n}\n");
+    files.put("src/C.ts", "if (x) {\n  if (x) {\n}\n");
+    files.put("src/Deleted.css", null);
+    ImportFixer.Fixes fixes = BuildRepairs.doubledCssOpeners(files);
+    assertThat(files.get("src/A.module.css"))
+        .isEqualTo(".field {\n  display: flex;\n}\n\n.b {\n}\n");
+    assertThat(files.get("src/B.css")).isEqualTo(".a {\n  .a {\n    color: red;\n  }\n}\n");
+    assertThat(files.get("src/C.ts")).isEqualTo("if (x) {\n  if (x) {\n}\n");
+    assertThat(fixes.notes())
+        .containsExactly("src/A.module.css: dropped a repeated \".field {\" line (unclosed block)");
+  }
+
+  @Test
   void jestDomMatchers_setupFile() {
     String out =
         "src/App.test.tsx(104,7): error TS2339: Property 'toBeInTheDocument' does not exist on"

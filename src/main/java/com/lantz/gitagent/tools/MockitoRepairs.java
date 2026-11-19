@@ -27,14 +27,15 @@ final class MockitoRepairs {
   // Mockito's argument matchers.
   private static final Pattern MATCHER =
       Pattern.compile(
-          "^(?:(?:ArgumentMatchers|Mockito)\\.)?(?:any\\w*|eq|isA|isNull|isNotNull|notNull|argThat"
+          "^(?:(?:org\\.mockito\\.)?(?:ArgumentMatchers|Mockito)\\.)?(?:any\\w*|eq|isA|isNull|isNotNull|notNull|argThat"
               + "|same|refEq|nullable|startsWith|endsWith|contains|matches|\\w+That)\\s*\\(");
 
   // A mocked call's argument list starts at the last "(": "when(mock.m(", "given(mock.m(",
-  // "verify(mock).m(", "verify(mock, times(2)).m(".
+  // "verify(mock).m(", "verify(mock, times(2)).m(", and a void method's "doThrow(e).when(mock).m(".
   private static final Pattern MOCK_CALL =
       Pattern.compile(
-          "\\b(?:when|given)\\(\\s*\\w+\\.\\w+\\(|\\bverify\\(\\s*\\w+\\s*(?:,[^;]*?)?\\)\\s*\\.\\w+\\(");
+          "\\b(?:when|given)\\(\\s*\\w+\\.\\w+\\(|\\bverify\\(\\s*\\w+\\s*(?:,[^;]*?)?\\)\\s*\\.\\w+\\("
+              + "|\\.(?:when|given)\\(\\s*\\w+\\s*\\)\\s*\\.\\w+\\(");
 
   private static final Pattern IDENTIFIER = Pattern.compile("[a-z]\\w*");
 
@@ -70,6 +71,7 @@ final class MockitoRepairs {
       String fixed = content;
       boolean usedAny = false;
       boolean usedEq = false;
+      boolean unwrapped = false;
       for (int i = calls.size() - 1; i >= 0; i--) {
         int open = calls.get(i)[0];
         int close = calls.get(i)[1];
@@ -88,8 +90,10 @@ final class MockitoRepairs {
             usedAny = true;
             anyMatcher = true;
           } else {
-            out.add(arg);
-            anyMatcher |= MATCHER.matcher(arg).find();
+            String bare = withoutEqAround(arg);
+            unwrapped |= !bare.equals(arg);
+            out.add(bare);
+            anyMatcher |= MATCHER.matcher(bare).find();
           }
         }
         if (anyMatcher) {
@@ -118,10 +122,29 @@ final class MockitoRepairs {
           e.getKey()
               + ": mocked calls' arguments"
               + (usedAny ? " (any(…) for request objects read from JSON)" : "")
-              + (usedEq ? " (eq(…) beside matchers)" : ""));
+              + (usedEq ? " (eq(…) beside matchers)" : "")
+              + (unwrapped ? " (matchers taken out of eq(…))" : ""));
     }
     files.putAll(changed);
     return new ImportFixer.Fixes(changed, notes);
+  }
+
+  private static final Pattern EQ_START =
+      Pattern.compile("^(?:(?:org\\.mockito\\.)?ArgumentMatchers\\.)?eq\\(");
+
+  // "eq(any(A.class))" or "eq(eq(2L))" → the inner matcher: eq() of a matcher records two.
+  private static String withoutEqAround(String arg) {
+    String current = arg;
+    Matcher eq = EQ_START.matcher(current);
+    while (eq.find() && matchingParen(current, eq.end() - 1) == current.length() - 1) {
+      String inner = current.substring(eq.end(), current.length() - 1).strip();
+      if (!MATCHER.matcher(inner).find()) {
+        break;
+      }
+      current = inner;
+      eq = EQ_START.matcher(current);
+    }
+    return current;
   }
 
   /**

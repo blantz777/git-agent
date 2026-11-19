@@ -83,12 +83,12 @@ class BuildScoreTest {
     assertThat(s.stage()).isEqualTo(BuildScore.LATER);
     assertThat(s.errors()).isEqualTo(1);
     assertThat(failed("PathElementException: Could not resolve attribute 'x' of 'E'\n").stage())
-        .isEqualTo(BuildScore.LATER);
+        .isEqualTo(BuildScore.BUNDLE);
     assertThat(failed("Could not resolve all files for configuration\n").stage())
         .isEqualTo(BuildScore.SETUP);
     // Run 24: Vite's missing stylesheet comes after tsc passed.
     assertThat(failed("Could not resolve \"./A.module.css\" from \"src/A.tsx\"\n").stage())
-        .isEqualTo(BuildScore.LATER);
+        .isEqualTo(BuildScore.BUNDLE);
     String bad = "ATest.java:219: error: illegal character: '`'";
     assertThat(new BuildScore(BuildScore.TESTS, 8, List.of(bad, bad, bad)).syntaxOnly()).isTrue();
     assertThat(
@@ -107,8 +107,30 @@ class BuildScoreTest {
     assertThat(s.stage()).isEqualTo(BuildScore.LATER);
     assertThat(s.errors()).isEqualTo(1);
     BuildScore unknown = failed(null);
-    assertThat(unknown.stage()).isEqualTo(BuildScore.LATER);
-    assertThat(unknown.describe()).isEqualTo("compiles; a later step fails");
+    assertThat(unknown.stage()).isEqualTo(BuildScore.BUNDLE);
+    assertThat(unknown.describe()).isEqualTo("compiles; a build step fails");
+  }
+
+  @Test
+  void bundlingFailsBeforeTestsRun() {
+    // Run 36: fixing a stylesheet's "Unclosed block" let 104 failing tests run; scored against the
+    // bundler's 3 error lines, that was undone as worse twice, and the repairs stopped there.
+    BuildScore css =
+        failed(
+            "error during build:\n"
+                + "[vite:css] [postcss] src/components/A.module.css:1:1: Unclosed block\n"
+                + "    at Input.error (node_modules/postcss/lib/input.js:135:16)\n");
+    assertThat(css.stage()).isEqualTo(BuildScore.BUNDLE);
+    assertThat(css.describe()).isEqualTo("compiles; a build step fails, 2 error lines");
+    BuildScore tests = failed("   × A > b 7ms\n      Tests  104 failed | 3 passed (107)\n");
+    assertThat(tests.stage()).isEqualTo(BuildScore.LATER);
+    assertThat(tests.worseThan(css)).isFalse();
+    assertThat(tests.progressedFrom(css)).isTrue();
+    assertThat(css.worseThan(tests)).isTrue();
+    // Gradle and vitest name failing tests without a summary too: those ran.
+    assertThat(failed(" FAIL  src/a.test.tsx > A > b\n").stage()).isEqualTo(BuildScore.LATER);
+    assertThat(failed("FAILURE: Build failed with an exception.\nBUILD FAILED in 6s\n").stage())
+        .isEqualTo(BuildScore.BUNDLE);
   }
 
   @Test

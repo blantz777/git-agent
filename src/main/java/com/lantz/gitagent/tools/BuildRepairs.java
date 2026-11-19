@@ -661,6 +661,42 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  /**
+   * Drops a stylesheet rule's opening line that the coder wrote twice in a row, such as {@code
+   * ".field {"} then {@code "  .field {"}, when that leaves the file's braces unclosed (run 36:
+   * postcss stopped the bundle at "Unclosed block", and two repair rounds didn't see it). A file
+   * whose braces balance is real nesting and is left alone.
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes doubledCssOpeners(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String css = e.getValue();
+      if (css == null || !e.getKey().endsWith(".css") || count(css, '{') <= count(css, '}')) {
+        continue;
+      }
+      List<String> lines = new ArrayList<>(List.of(css.split("\n", -1)));
+      for (int i = 1; i < lines.size(); i++) {
+        String opener = lines.get(i).strip();
+        if (opener.endsWith("{") && opener.equals(lines.get(i - 1).strip())) {
+          lines.remove(i);
+          changed.put(e.getKey(), String.join("\n", lines));
+          notes.add(e.getKey() + ": dropped a repeated \"" + opener + "\" line (unclosed block)");
+          break;
+        }
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  private static long count(String text, char c) {
+    return text.chars().filter(ch -> ch == c).count();
+  }
+
   private static final Pattern CONFLICT_START = Pattern.compile("<{7}(\\s.*)?");
   private static final Pattern CONFLICT_MIDDLE = Pattern.compile("={7}");
   private static final Pattern CONFLICT_END = Pattern.compile(">{7}(\\s.*)?");

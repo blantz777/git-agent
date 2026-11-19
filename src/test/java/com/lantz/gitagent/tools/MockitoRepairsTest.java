@@ -49,6 +49,8 @@ class MockitoRepairsTest {
             + "    Unknown u = null;\n"
             + "    when(service.unknown(u)).thenReturn(x);\n"
             + "    when(service.literal(Foo.BAR)).thenReturn(x);\n"
+            // Run 36: a void method's stub, "doThrow(…).when(mock).m(…)".
+            + "    doThrow(new RuntimeException()).when(service).put(99L, request);\n"
             + "  }\n}\n";
     files.put(CONTROLLER_TEST, test);
     files.put("src/test/java/p/Plain.java", "class Plain { void a() { when(s.m(1, any())); } }");
@@ -74,8 +76,31 @@ class MockitoRepairsTest {
         .contains("when(service.map(new HashMap<String, Long>(), anyLong()))")
         .contains("when(service.lambda(argThat(r -> r.size() > 1), eq(2)))")
         .contains("when(service.unknown(u))")
-        .contains("when(service.literal(Foo.BAR))");
+        .contains("when(service.literal(Foo.BAR))")
+        .contains(".when(service).put(eq(99L), any(FooRequest.class));");
     assertThat(MockitoRepairs.argumentMatchers(files).changed()).isEmpty();
+  }
+
+  @Test
+  void argumentMatchers_qualifiedMatchers() {
+    // Run 36: "org.mockito.ArgumentMatchers.any(X.class)" wasn't seen as a matcher, so it was
+    // wrapped in eq(…), and Mockito counted 3 matchers for 2 arguments.
+    Map<String, String> files = requests();
+    String test =
+        "import org.mockito.Mock;\n"
+            + "class S { void a() {\n"
+            + "  doNothing().when(s).update(eq(1L), org.mockito.ArgumentMatchers.any(A.class));\n"
+            + "  verify(s).update(eq(1L), eq(org.mockito.ArgumentMatchers.any(A.class)));\n"
+            + "  verify(s).delete(eq(eq(2L)));\n"
+            + "} }";
+    files.put(SERVICE_TEST, test);
+    ImportFixer.Fixes fixes = MockitoRepairs.argumentMatchers(files);
+    assertThat(files.get(SERVICE_TEST))
+        .contains("update(eq(1L), org.mockito.ArgumentMatchers.any(A.class));\n  verify")
+        .contains("verify(s).update(eq(1L), org.mockito.ArgumentMatchers.any(A.class));")
+        .contains("verify(s).delete(eq(2L));");
+    assertThat(fixes.notes())
+        .containsExactly(SERVICE_TEST + ": mocked calls' arguments (matchers taken out of eq(…))");
   }
 
   @Test

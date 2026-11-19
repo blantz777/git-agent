@@ -29,17 +29,24 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
   /** The app's code compiles; only tests don't. */
   static final int TESTS = 2;
 
-  /** Everything compiles; a later step fails (tests running, bundling) or the cause is unknown. */
-  static final int LATER = 3;
+  /**
+   * Everything compiles, but a step before the tests fails (bundling, a stylesheet) or the cause is
+   * unknown. Below {@link #LATER}: in run 36 fixing a stylesheet let 104 failing tests run, and
+   * scored as one stage that was "worse" than the bundler's 3 error lines.
+   */
+  static final int BUNDLE = 3;
+
+  /** Everything compiles and the tests ran; some fail, or a step after them does. */
+  static final int LATER = 4;
 
   /**
    * Every test passes, but the tests cover less than the coverage gate's minimum; errors are the
    * percentage points short ({@link CoverageGate#shortfall}).
    */
-  static final int COVERAGE = 4;
+  static final int COVERAGE = 5;
 
   /** The build passed. */
-  static final int PASSED = 5;
+  static final int PASSED = 6;
 
   /** Error lines shown per round in the report. */
   static final int SHOWN = 3;
@@ -61,6 +68,9 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
       Pattern.compile("\\d+ tests? completed, (\\d+) failed");
 
   private static final Pattern FAILED_TEST = Pattern.compile("^FAILED \\S+ \\S+");
+
+  // Gradle names a failed test "FooTest > bar() FAILED", or "FAILED path Test.method()".
+  private static final Pattern FAILED = Pattern.compile("(?<!BUILD )\\bFAILED\\b");
 
   // vitest's summary: "      Tests  11 failed | 40 passed (51)" (not "Test Files  1 failed").
   private static final Pattern VITEST_FAILED = Pattern.compile("(?m)^\\s*Tests\\s+(\\d+) failed");
@@ -123,7 +133,9 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
           LATER, Integer.parseInt(vitest.group(1)), first(distinct(output, VITEST_FAILED_TEST)));
     }
     List<String> later = distinct(output, LATER_ERROR);
-    return new BuildScore(LATER, later.size(), first(later));
+    boolean namedTests =
+        !distinct(output, FAILING_TEST_FILE).isEmpty() || !distinct(output, FAILED).isEmpty();
+    return new BuildScore(namedTests ? LATER : BUNDLE, later.size(), first(later));
   }
 
   /**
@@ -205,6 +217,7 @@ record BuildScore(int stage, int errors, List<String> firstErrors) {
           case SETUP -> "dependencies or build setup fail";
           case CODE -> "the app's code doesn't compile";
           case TESTS -> "only tests don't compile";
+          case BUNDLE -> "compiles; a build step fails";
           case LATER -> "compiles; a later step fails";
           case COVERAGE -> "all tests pass; coverage is";
           default -> "passes";
