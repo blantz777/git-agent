@@ -390,6 +390,7 @@ public class GitAgentProperties {
     private int repairRounds = 5;
     private int stallRounds = 2;
     private int repairMinutes = 60;
+    private boolean crudTemplates = true;
     private double coverageMinimum;
     private double webCoverageMinimum;
     private boolean editRepairs = true;
@@ -819,6 +820,27 @@ public class GitAgentProperties {
      */
     public int getRepairMinutes() {
       return repairMinutes;
+    }
+
+    /**
+     * Whether git-agent writes each entity's CRUD code and tests from templates ({@code
+     * DomainModel}, {@code CrudBackend}, {@code CrudWeb}), leaving the coder only the app's own
+     * rules and pages; off, or when the description's entities can't be read, the coder writes
+     * every file.
+     *
+     * @return whether CRUD templates are used
+     */
+    public boolean isCrudTemplates() {
+      return crudTemplates;
+    }
+
+    /**
+     * Sets {@link #isCrudTemplates()}.
+     *
+     * @param crudTemplates the value
+     */
+    public void setCrudTemplates(boolean crudTemplates) {
+      this.crudTemplates = crudTemplates;
     }
 
     /**

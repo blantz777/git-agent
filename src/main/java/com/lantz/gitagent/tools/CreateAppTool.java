@@ -198,8 +198,15 @@ public class CreateAppTool {
       }
     }
 
+    // One domain model for every repo, so the web app and the API agree on the CRUD.
+    DomainModel model =
+        props.getCreateApp().isCrudTemplates()
+                && (types.contains(AppType.BACKEND) || types.contains(AppType.REACT))
+            ? generator.domainModel(description)
+            : null;
     boolean pair = types.contains(AppType.BACKEND) && multi;
-    String contract = pair ? generator.contract(description, backendPort) : "";
+    String contract =
+        pair ? generator.contract(contractDescription(description, model), backendPort) : "";
 
     StringBuilder result = new StringBuilder();
     result.append("# App scaffolded: ").append(name).append("\n\n");
@@ -213,6 +220,18 @@ public class CreateAppTool {
               ? "**API contract:** none — the planner's contract wasn't valid OpenAPI twice\n"
               : "**API contract:** `" + AppGenerator.CONTRACT_FILE + "` in each repo\n");
     }
+    result.append(
+        model == null
+            ? props.getCreateApp().isCrudTemplates()
+                ? "**CRUD templates:** not used — the entities couldn't be read from the"
+                    + " description; the coder wrote every file\n"
+                : ""
+            : "**CRUD templates:** written by git-agent for "
+                + model.entities().size()
+                + " entities ("
+                + String.join(
+                    ", ", model.entities().stream().map(DomainModel.Entity::name).toList())
+                + "); the coder wrote the rules and pages beyond them\n");
     result.append('\n');
 
     List<AppGenerator.Spec> specs = new ArrayList<>();
@@ -225,7 +244,8 @@ public class CreateAppTool {
               type,
               backendPort,
               contract,
-              AppGenerator.javaPackage(repoName)));
+              AppGenerator.javaPackage(repoName),
+              type == AppType.REACT_NATIVE ? null : model));
     }
     List<ScaffoldResult> scaffolded = scaffoldAll(specs);
     for (int i = 0; i < specs.size(); i++) {
@@ -233,6 +253,26 @@ public class CreateAppTool {
     }
 
     return result.toString().strip();
+  }
+
+  /**
+   * The description the contract is written from: with a domain model, the CRUD endpoints it fixes,
+   * so the contract adds only what the app has beyond them.
+   *
+   * @param description what the app does
+   * @param model its entities, or null
+   * @return the description for the contract
+   */
+  static String contractDescription(String description, DomainModel model) {
+    if (model == null) {
+      return description;
+    }
+    return description
+        + "\n\nEvery entity's CRUD is fixed: GET /api/<plural> (filters ?<ref>Id=), POST"
+        + " /api/<plural> (201), GET, PUT and DELETE /api/<plural>/{id} (DELETE answers 204);"
+        + " the JSON has id, the fields, and <ref>Id for each reference; errors are"
+        + " {\"status\", \"message\"}. The entities:\n"
+        + model.summary();
   }
 
   /**
@@ -393,7 +433,7 @@ public class CreateAppTool {
                 spec.type().label,
                 spec.description(),
                 repoName,
-                generator.techNotes(spec.type(), spec.port(), spec.javaPackage()),
+                generator.techNotes(spec),
                 contractBlock));
 
     // Stage 2: Write the scaffold, then generate the plan's files layer by layer, compiling and
@@ -408,24 +448,22 @@ public class CreateAppTool {
     List<String> skipped = new ArrayList<>();
     List<String> layerNotes = new ArrayList<>();
     List<String> paths = AppGenerator.generationOrder(AppGenerator.parsePlanPaths(plan, repoName));
-    if (paths.isEmpty()) {
+    if (paths.isEmpty() && spec.model() != null) {
+      log.info("CreateAppTool: no files beyond the CRUD templates for {}", repoName);
+    } else if (paths.isEmpty()) {
       log.warn("CreateAppTool: no file paths in plan — falling back to single-call generation");
       String generated =
           ToolSupport.chat(
               coderModel,
               String.format(
-                  CODER_PREAMBLE,
-                  spec.description(),
-                  repoName,
-                  generator.techNotes(spec.type(), spec.port(), spec.javaPackage()),
-                  plan));
+                  CODER_PREAMBLE, spec.description(), repoName, generator.techNotes(spec), plan));
       parseFiles(LlmText.prose(generated)).forEach(files::putIfAbsent);
       AppGenerator.PROVIDED.forEach(files::remove);
     } else {
       List<String> todo = new ArrayList<>();
       for (String path : paths) {
         if (AppGenerator.PROVIDED.contains(path)
-            || files.containsKey(path)
+            || files.containsKey(path) && !generator.rewritable(spec, path)
             || generator.scaffolded(spec, path)) {
           continue;
         }
@@ -465,7 +503,7 @@ public class CreateAppTool {
     log.info("CreateAppTool: wrote {} files to {}", written, repoDir);
     // The scaffold's files are always written; nothing beyond them means the coder produced
     // nothing.
-    if (written <= scaffolded) {
+    if (written <= scaffolded && spec.model() == null) {
       GitWorkspace.deleteTree(repoDir.toPath());
       throw new IllegalStateException(
           "The Coder produced no usable files for " + repoName + " — nothing was created");
@@ -499,14 +537,24 @@ public class CreateAppTool {
   private String generate(
       AppGenerator.Spec spec, String plan, Map<String, String> files, String path) {
     log.info("CreateAppTool: generating {}/{}", spec.repoName(), path);
+    // A templated file the coder fills in (an entity's rules, the custom routes): rewritten
+    // from its current content, keeping what other files call.
+    String current = files.get(path);
     String task =
-        AppGenerator.isTestFile(path)
-            ? AppGenerator.testTask(path, files)
-            : "Now write the complete content of: " + path;
-    String content = generator.writeFile(spec, plan, files, path, task, null);
+        current != null
+            ? "Rewrite "
+                + path
+                + " to do what the plan and the description ask of it, keeping its package,"
+                + " names and signatures, which other files use. Now write the complete content"
+                + " of: "
+                + path
+            : AppGenerator.isTestFile(path)
+                ? AppGenerator.testTask(path, files)
+                : "Now write the complete content of: " + path;
+    String content = generator.writeFile(spec, plan, files, path, task, current);
     if (content.isBlank()) {
       log.warn("CreateAppTool: empty answer for {}/{}; asking again", spec.repoName(), path);
-      content = generator.writeFile(spec, plan, files, path, task, null);
+      content = generator.writeFile(spec, plan, files, path, task, current);
     }
     return content;
   }

@@ -361,7 +361,93 @@ class CreateAppToolTest {
       props.setWorkspace(tmp.resolve("ws").toString());
       props.setNewRepoUrlTemplate("ssh://git.example.test/{name}.git");
       props.getCreateApp().setBuildEnabled(false);
+      // The coder writes every file here; crudTemplates() turns the templates on.
+      props.getCreateApp().setCrudTemplates(false);
       git = new GitRunner(props);
+    }
+
+    @Test
+    @DisplayName("CRUD templates: git-agent writes the CRUD, the coder only the rules and extras")
+    void crudTemplates() throws Exception {
+      props.getCreateApp().setCrudTemplates(true);
+      String pkg = "src/main/java/com/example/items/";
+      List<String> plannerPrompts = new CopyOnWriteArrayList<>();
+      CreateAppTool t =
+          tool(
+              p -> {
+                plannerPrompts.add(p);
+                if (p.contains("list the kinds of data")) {
+                  return plannerPrompts.size() == 1
+                      ? "{\"entities\": []}"
+                      : "{\"entities\": [{\"name\": \"Item\", \"fields\": [{\"name\":"
+                          + " \"name\", \"type\": \"string\", \"required\": true}]}]}";
+                }
+                return "1. "
+                    + pkg
+                    + "service/ItemRules.java — names are unique per day\n2. "
+                    + pkg
+                    + "service/impl/ItemServiceImpl.java — the service\n3. "
+                    + pkg
+                    + "controller/ReportController.java — a report\n";
+              },
+              p -> "package com.example.items;\n\npublic class Written {}\n");
+
+      String report = t.createApp("Items with a report", "items", "backend");
+
+      // The first model answer had no entities; the retry said so.
+      assertThat(plannerPrompts.get(1)).contains("couldn't be used: no entities");
+      assertThat(report).contains("**CRUD templates:** written by git-agent for 1 entities (Item)");
+      File repo = newDir("items");
+      assertThat(new File(repo, pkg + "model/Item.java")).exists();
+      assertThat(new File(repo, pkg + "service/ItemService.java")).exists();
+      assertThat(new File(repo, pkg + "service/impl/ItemServiceImpl.java")).doesNotExist();
+      // The planner was told what is written and where rules go.
+      assertThat(plannerPrompts.get(2)).contains("com.example.items.service.<Entity>Rules");
+      // The coder rewrote the rules from their template and wrote the report; nothing else.
+      assertThat(coderPrompts).hasSize(2);
+      assertThat(coderPrompts.get(0))
+          .contains("Current content of " + pkg + "service/ItemRules.java")
+          .contains("Rewrite " + pkg + "service/ItemRules.java");
+      assertThat(coderPrompts.get(1)).contains(pkg + "controller/ReportController.java");
+    }
+
+    @Test
+    @DisplayName("CRUD templates: no entities twice means the coder writes everything")
+    void crudTemplatesFallBack() throws Exception {
+      props.getCreateApp().setCrudTemplates(true);
+      CreateAppTool t =
+          tool(
+              p -> p.contains("list the kinds of data") ? "no json" : "1. src/App.tsx — the app\n",
+              p -> "export function App() { return null; }\n");
+
+      String report = t.createApp("A todo app", "todo", "react");
+
+      assertThat(report).contains("**CRUD templates:** not used");
+      assertThat(newDir("todo").toPath().resolve("src/App.tsx")).exists();
+      assertThat(newDir("todo").toPath().resolve("src/types.ts")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("CRUD templates: nothing beyond the CRUD to write is fine")
+    void crudTemplatesOnly() throws Exception {
+      props.getCreateApp().setCrudTemplates(true);
+      CreateAppTool t =
+          tool(
+              p ->
+                  p.contains("list the kinds of data")
+                      ? "{\"entities\": [{\"name\": \"Note\", \"fields\": [{\"name\":"
+                          + " \"title\", \"type\": \"string\"}]}]}"
+                      : "Nothing else is needed.",
+              p -> "x");
+
+      String report = t.createApp("Notes", "notes", "react");
+
+      assertThat(report).contains("for 1 entities (Note)");
+      assertThat(coderPrompts).isEmpty();
+      assertThat(newDir("notes").toPath().resolve("src/pages/NoteListPage.tsx")).exists();
+      assertThat(newDir("notes").toPath().resolve("src/App.tsx").toFile())
+          .content()
+          .contains("<span className=\"brand\">Notes</span>");
     }
 
     private CreateAppTool tool(String plan, Function<String, String> coder) {

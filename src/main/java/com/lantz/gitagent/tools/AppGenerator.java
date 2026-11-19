@@ -272,7 +272,20 @@ public class AppGenerator {
       AppType type,
       int port,
       String contract,
-      String javaPackage) {}
+      String javaPackage,
+      DomainModel model) {
+
+    /** An app whose CRUD the coder writes too (no domain model). */
+    Spec(
+        String description,
+        String repoName,
+        AppType type,
+        int port,
+        String contract,
+        String javaPackage) {
+      this(description, repoName, type, port, contract, javaPackage, null);
+    }
+  }
 
   /**
    * One planned file action.
@@ -400,6 +413,20 @@ public class AppGenerator {
    * @param port the backend's port
    * @return the notes
    */
+  String techNotes(Spec spec) {
+    String notes = techNotes(spec.type(), spec.port(), spec.javaPackage());
+    if (spec.model() == null) {
+      return notes;
+    }
+    return notes
+        + "\n\n"
+        + switch (spec.type()) {
+          case BACKEND -> CrudBackend.notes(spec.model(), spec.javaPackage());
+          case REACT -> CrudWeb.notes(spec.model());
+          case REACT_NATIVE -> "";
+        };
+  }
+
   String techNotes(AppType type, int port, String javaPackage) {
     String scaffold = Scaffolds.notes(type, scaffoldValues("", port, javaPackage));
     return stackNotes(type, port, javaPackage) + (scaffold.isEmpty() ? "" : " " + scaffold);
@@ -510,8 +537,59 @@ public class AppGenerator {
    * @return path → content; empty for a stack without a scaffold
    */
   Map<String, String> starterFiles(Spec spec) {
-    return Scaffolds.files(
-        spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()));
+    Map<String, String> files =
+        new LinkedHashMap<>(
+            Scaffolds.files(
+                spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage())));
+    files.putAll(crudFiles(spec));
+    return files;
+  }
+
+  /**
+   * The CRUD files git-agent writes for an app with a domain model ({@link CrudBackend}, {@link
+   * CrudWeb}); for the backend, the scaffold's {@code application.properties} with quoted names.
+   *
+   * @param spec the app
+   * @return path → content; empty without a model
+   */
+  Map<String, String> crudFiles(Spec spec) {
+    if (spec.model() == null) {
+      return Map.of();
+    }
+    return switch (spec.type()) {
+      case BACKEND -> {
+        Map<String, String> files =
+            new LinkedHashMap<>(CrudBackend.files(spec.model(), spec.javaPackage()));
+        String properties = "src/main/resources/application.properties";
+        String scaffold =
+            Scaffolds.files(
+                    spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()))
+                .get(properties);
+        if (scaffold != null) {
+          files.put(properties, scaffold + CrudBackend.PROPERTIES);
+        }
+        yield files;
+      }
+      case REACT -> CrudWeb.files(spec.model(), appTitle(spec.repoName()));
+      case REACT_NATIVE -> Map.of();
+    };
+  }
+
+  // "team-task-tracker-web" → "Team task tracker".
+  static String appTitle(String repoName) {
+    String base = repoName.replaceFirst("-(web|api|mobile)$", "");
+    return DomainModel.words(DomainModel.camel(base));
+  }
+
+  /**
+   * Whether the coder may rewrite this templated file: an entity's rules, the custom routes.
+   *
+   * @param spec the app
+   * @param path the file's path
+   * @return whether it is the coder's to fill in
+   */
+  boolean rewritable(Spec spec, String path) {
+    return spec.model() != null && (CrudBackend.rewritable(path) || CrudWeb.rewritable(path));
   }
 
   /**
@@ -524,7 +602,72 @@ public class AppGenerator {
    */
   boolean scaffolded(Spec spec, String path) {
     return Scaffolds.covers(
-        spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()), path);
+            spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()), path)
+        || crudCovers(crudFiles(spec).keySet(), path);
+  }
+
+  /**
+   * Whether a planned file stands for a templated CRUD file under another folder or with an {@code
+   * Impl} suffix ({@code service/impl/TaskServiceImpl.java} for {@code service/TaskService.java}),
+   * so the app never has two of it. A file the coder may rewrite isn't covered.
+   *
+   * @param templated the templated files' paths
+   * @param path the planned path
+   * @return whether to skip it
+   */
+  static boolean crudCovers(Set<String> templated, String path) {
+    if (CrudBackend.rewritable(path) || CrudWeb.rewritable(path)) {
+      return false;
+    }
+    String name = path.substring(path.lastIndexOf('/') + 1).replace("Impl.", ".");
+    return templated.stream()
+        .filter(t -> !CrudBackend.rewritable(t) && !CrudWeb.rewritable(t))
+        .anyMatch(t -> t.substring(t.lastIndexOf('/') + 1).equals(name));
+  }
+
+  private static final String MODEL_PROMPT =
+      "/think Read this app description and list the kinds of data it stores, as JSON, for"
+          + " generating each one's create, list, edit and delete code.\n\nApp description:"
+          + " %s\n\nAnswer with only a JSON object: {\"entities\": [{\"name\": \"Task\","
+          + " \"fields\": [{\"name\": \"title\", \"type\": \"string\", \"required\":"
+          + " true}]}]}\nField types: string (short text), text (long text), email, int, decimal,"
+          + " boolean, date, datetime, enum (with \"values\": [\"A\", \"B\"], and \"enum\": a"
+          + " type name, the same for fields that share the values), ref (a reference to another"
+          + " entity, with \"ref\": its name; name the field after the role, such as"
+          + " \"assignee\", not \"assigneeId\").\nFlags: \"required\", \"unique\" (no two"
+          + " rows share it), \"positive\" (a number above zero), \"notPast\" (a date not"
+          + " before today).\nOne entity per thing the description has users create, list, edit"
+          + " or delete. No id fields. No entity for a computed report, summary, total, progress,"
+          + " shopping list or day or week view: those are written separately from the entities."
+          + " Entity names are singular nouns, not Java or TypeScript keywords.";
+
+  /**
+   * Has the planner list the description's entities, with one retry naming what was wrong.
+   *
+   * @param description what the app does
+   * @return the model, or null when neither answer was usable (the coder then writes the CRUD)
+   */
+  DomainModel domainModel(String description) {
+    String prompt = String.format(MODEL_PROMPT, description);
+    String problem = null;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      String ask =
+          problem == null
+              ? prompt
+              : prompt
+                  + "\n\nYour last answer couldn't be used: "
+                  + problem
+                  + ". Answer again with only the corrected JSON.";
+      try {
+        DomainModel model = DomainModel.parse(ToolSupport.chatProse(plannerModel, ask));
+        log.info("AppGenerator: domain model\n{}", model.summary());
+        return model;
+      } catch (IllegalArgumentException e) {
+        problem = e.getMessage();
+        log.warn("AppGenerator: domain model not usable ({})", problem);
+      }
+    }
+    return null;
   }
 
   private Scaffolds.Values scaffoldValues(String repoName, int port, String javaPackage) {
@@ -624,7 +767,7 @@ public class AppGenerator {
         FILE_PROMPT,
         spec.description(),
         spec.repoName(),
-        techNotes(spec.type(), spec.port(), spec.javaPackage()),
+        techNotes(spec),
         contractBlock,
         plan.strip(),
         context,
@@ -1888,7 +2031,7 @@ public class AppGenerator {
                           String.format(
                               REPAIR_PLAN,
                               spec.description(),
-                              techNotes(spec.type(), spec.port(), spec.javaPackage()),
+                              techNotes(spec),
                               String.join("\n", files.keySet()),
                               command,
                               result.output()))

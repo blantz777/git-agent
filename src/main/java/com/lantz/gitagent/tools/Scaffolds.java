@@ -44,7 +44,26 @@ final class Scaffolds {
       String dependencyManagementVersion,
       int javaVersion,
       double coverageMinimum,
-      double webCoverageMinimum) {}
+      double webCoverageMinimum) {
+
+    /**
+     * The same values for another repo.
+     *
+     * @param name the repo name
+     * @return the values
+     */
+    Values withRepoName(String name) {
+      return new Values(
+          name,
+          port,
+          javaPackage,
+          springBootVersion,
+          dependencyManagementVersion,
+          javaVersion,
+          coverageMinimum,
+          webCoverageMinimum);
+    }
+  }
 
   private Scaffolds() {}
 

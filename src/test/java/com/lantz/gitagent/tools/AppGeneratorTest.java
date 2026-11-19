@@ -1080,6 +1080,23 @@ import java.util.List;
           .isEqualTo("com.example.companymanager");
       assertThat(AppGenerator.javaPackage("Shop_2-web")).isEqualTo("com.example.shop2");
       assertThat(AppGenerator.javaPackage("42-api")).isEqualTo("com.example.app42");
+      assertThat(AppGenerator.appTitle("team-task-tracker-web")).isEqualTo("Team task tracker");
+      assertThat(AppGenerator.appTitle("notes")).isEqualTo("Notes");
+      Set<String> templated =
+          Set.of(
+              "src/main/java/p/service/TaskService.java",
+              "src/main/java/p/service/TaskRules.java",
+              "src/pages/TaskListPage.tsx",
+              CrudWeb.CUSTOM_ROUTES);
+      assertThat(
+              AppGenerator.crudCovers(
+                  templated, "src/main/java/p/service/impl/TaskServiceImpl.java"))
+          .isTrue();
+      assertThat(AppGenerator.crudCovers(templated, "src/pages/tasks/TaskListPage.tsx")).isTrue();
+      assertThat(AppGenerator.crudCovers(templated, "src/main/java/p/service/TaskRules.java"))
+          .isFalse();
+      assertThat(AppGenerator.crudCovers(templated, CrudWeb.CUSTOM_ROUTES)).isFalse();
+      assertThat(AppGenerator.crudCovers(templated, "src/pages/WeekPage.tsx")).isFalse();
       assertThat(AppGenerator.javaPackage("---")).isEqualTo("com.example.app");
       AppGenerator g = generator(p -> "", p -> "");
       Map<String, String> starters = g.starterFiles(spec(AppType.BACKEND, ""));

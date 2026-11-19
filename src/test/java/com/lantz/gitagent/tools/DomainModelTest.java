@@ -1,0 +1,279 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.lantz.gitagent.tools.DomainModel.Entity;
+import com.lantz.gitagent.tools.DomainModel.Field;
+import com.lantz.gitagent.tools.DomainModel.Type;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class DomainModelTest {
+
+  static final String TASKS =
+      """
+      Here is the model:
+      ```json
+      {"entities": [
+        {"name": "task", "fields": [
+          {"name": "project", "type": "ref", "ref": "Project", "required": true},
+          {"name": "assignee", "type": "ref", "ref": "Member"},
+          {"name": "title", "type": "string", "required": true},
+          {"name": "priority", "type": "enum", "values": ["low", "MEDIUM", "High"], "required": true},
+          {"name": "status", "type": "enum", "enum": "TaskStatus", "values": ["TODO", "IN_PROGRESS", "DONE"]},
+          {"name": "estimate_hours", "type": "decimal", "positive": true}
+        ]},
+        {"name": "Member", "fields": [
+          {"name": "id", "type": "int"},
+          {"name": "name", "type": "string", "required": true},
+          {"name": "email", "type": "email", "required": true, "unique": true}
+        ]},
+        {"name": "Project", "fields": [
+          {"name": "name", "type": "string", "required": true, "unique": true},
+          {"name": "description", "type": "text"},
+          {"name": "dueDate", "type": "date", "notPast": true}
+        ]}
+      ]}
+      ```
+      """;
+
+  /** Every field type, required and not, every flag, a self-reference, two references to one. */
+  static final String KITCHEN =
+      """
+      {"entities": [
+        {"name": "Visit", "fields": [
+          {"name": "host", "type": "ref", "ref": "Owner", "required": true},
+          {"name": "guestId", "type": "ref", "ref": "Owner"},
+          {"name": "score", "type": "int"}
+        ]},
+        {"name": "Owner", "fields": [
+          {"name": "name", "type": "string", "required": true, "unique": true},
+          {"name": "nickname", "type": "string"},
+          {"name": "email", "type": "email", "required": true, "unique": true},
+          {"name": "backup email", "type": "email"},
+          {"name": "bio", "type": "text", "required": true},
+          {"name": "notes", "type": "text"},
+          {"name": "age", "type": "int", "required": true, "positive": true, "unique": true},
+          {"name": "rank", "type": "int"},
+          {"name": "budget", "type": "decimal", "required": true},
+          {"name": "rating", "type": "decimal", "positive": true},
+          {"name": "active", "type": "boolean", "required": true},
+          {"name": "vip", "type": "boolean"},
+          {"name": "born", "type": "date", "required": true},
+          {"name": "due", "type": "date", "notPast": true},
+          {"name": "seen at", "type": "datetime", "required": true},
+          {"name": "next visit", "type": "datetime", "notPast": true},
+          {"name": "level", "type": "enum", "values": ["LOW", "HIGH"], "required": true},
+          {"name": "mood", "type": "enum", "values": ["HAPPY", "SAD"]},
+          {"name": "mentor", "type": "ref", "ref": "Owner"},
+          {"name": "default", "type": "string"}
+        ]}
+      ]}
+      """;
+
+  @Test
+  void edges() {
+    assertThat(DomainModel.plural("Person")).isEqualTo("people");
+    assertThat(DomainModel.plural("SalesPerson")).isEqualTo("salesPeople");
+    assertThat(DomainModel.pascal("2nd place")).isEqualTo("X2ndPlace");
+    assertThat(DomainModel.pascal(" - ")).isEmpty();
+    assertThat(DomainModel.camel("")).isEmpty();
+    assertThat(DomainModel.words("")).isEmpty();
+    assertThat(DomainModel.constant("1st")).isEqualTo("V_1ST");
+    assertThat(DomainModel.constant("")).isEmpty();
+    assertThatThrownBy(() -> DomainModel.parse(null)).hasMessageContaining("no JSON");
+    assertThatThrownBy(() -> DomainModel.parse("} {")).hasMessageContaining("no JSON");
+    assertThatThrownBy(() -> DomainModel.parse("{\"entities\": {}}"))
+        .hasMessageContaining("no entities");
+    assertThatThrownBy(() -> DomainModel.parse("{\"entities\": [{\"name\": \"\"}]}"))
+        .hasMessageContaining("empty or reserved");
+    DomainModel model =
+        DomainModel.parse(
+            """
+            {"entities": [{"name": "A", "fields": [
+              {"name": "", "type": "string"},
+              {"name": "title", "type": "int"},
+              {"name": "title", "type": "string"},
+              {"name": "Id", "type": "ref", "ref": "A"},
+              {"name": "kind", "type": "enum", "values": ["x", "", "X"]}
+            ]},
+            {"name": "B", "fields": [{"name": "kind", "type": "enum", "values": ["X"]}]}]}
+            """);
+    // A field named twice keeps the first; a reference named "Id" is an id, dropped.
+    assertThat(model.entity("A").fields()).extracting(Field::name).containsExactly("title", "kind");
+    assertThat(model.entity("A").label()).isNull();
+    assertThat(model.entity("A").field("kind").values()).containsExactly("X");
+    // The same enum name with the same values is shared.
+    assertThat(model.enums()).hasSize(1);
+  }
+
+  @Test
+  void parse_kitchenSink() {
+    DomainModel model = DomainModel.parse(KITCHEN);
+    assertThat(model.entities()).extracting(Entity::name).containsExactly("Owner", "Visit");
+    assertThat(model.entity("Visit").field("guest").ref()).isEqualTo("Owner");
+    assertThat(model.entity("Owner").field("defaultValue")).isNotNull();
+    assertThat(model.children("Owner"))
+        .containsExactly(
+            List.of("Owner", "mentor"), List.of("Visit", "host"), List.of("Visit", "guest"));
+    assertThat(model.summary())
+        .contains("age int required unique positive")
+        .contains("due date not past");
+    assertThat(model.entity("Owner").field("nope")).isNull();
+    assertThat(model.entity("Nope")).isNull();
+  }
+
+  @Test
+  void parse_normalizesAndOrdersByReferences() {
+    DomainModel model = DomainModel.parse(TASKS);
+    // Referenced entities first: a task needs its project and member.
+    assertThat(model.entities())
+        .extracting(Entity::name)
+        .containsExactly("Member", "Project", "Task");
+    Entity task = model.entity("Task");
+    assertThat(task.plural()).isEqualTo("tasks");
+    assertThat(task.fields())
+        .extracting(Field::name)
+        .containsExactly("project", "assignee", "title", "priority", "status", "estimateHours");
+    Field priority = task.field("priority");
+    assertThat(priority.type()).isEqualTo(Type.ENUM);
+    assertThat(priority.enumName()).isEqualTo("Priority");
+    assertThat(priority.values()).containsExactly("LOW", "MEDIUM", "HIGH");
+    assertThat(task.field("status").enumName()).isEqualTo("TaskStatus");
+    assertThat(task.field("assignee").required()).isFalse();
+    assertThat(task.field("project").ref()).isEqualTo("Project");
+    assertThat(task.field("estimateHours").positive()).isTrue();
+    // "id" is the model's own: dropped.
+    assertThat(model.entity("Member").fields())
+        .extracting(Field::name)
+        .containsExactly("name", "email");
+    assertThat(model.entity("Member").field("email").unique()).isTrue();
+    assertThat(model.entity("Project").field("dueDate").notPast()).isTrue();
+    assertThat(task.label()).isEqualTo("title");
+    assertThat(model.children("Project")).containsExactly(List.of("Task", "project"));
+    assertThat(model.children("Member")).containsExactly(List.of("Task", "assignee"));
+    assertThat(model.children("Task")).isEmpty();
+    assertThat(model.enums())
+        .extracting(DomainModel.EnumType::name)
+        .containsExactly("Priority", "TaskStatus");
+  }
+
+  @Test
+  void naming() {
+    assertThat(DomainModel.plural("Category")).isEqualTo("categories");
+    assertThat(DomainModel.plural("Day")).isEqualTo("days");
+    assertThat(DomainModel.plural("Address")).isEqualTo("addresses");
+    assertThat(DomainModel.plural("MealPlan")).isEqualTo("mealPlans");
+    assertThat(DomainModel.plural("Person")).isEqualTo("people");
+    assertThat(DomainModel.pascal("meal_plan")).isEqualTo("MealPlan");
+    assertThat(DomainModel.pascal("meal plan")).isEqualTo("MealPlan");
+    assertThat(DomainModel.camel("Birth-Date")).isEqualTo("birthDate");
+    assertThat(DomainModel.kebab("mealPlans")).isEqualTo("meal-plans");
+    assertThat(DomainModel.words("estimateHours")).isEqualTo("Estimate hours");
+    assertThat(DomainModel.constant("in progress")).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void parse_typesAndLabels() {
+    DomainModel model =
+        DomainModel.parse(
+            """
+            {"entities": [{"name": "Reading", "fields": [
+              {"name": "value", "type": "number"},
+              {"name": "count", "type": "integer"},
+              {"name": "ok", "type": "bool"},
+              {"name": "at", "type": "timestamp"},
+              {"name": "notes", "type": "longtext"},
+              {"name": "price", "type": "money"},
+              {"name": "mystery", "type": "blob"}
+            ]}]}
+            """);
+    Entity reading = model.entity("Reading");
+    assertThat(reading.fields())
+        .extracting(Field::type)
+        .containsExactly(
+            Type.DECIMAL,
+            Type.INT,
+            Type.BOOLEAN,
+            Type.DATETIME,
+            Type.TEXT,
+            Type.DECIMAL,
+            Type.STRING);
+    // An unknown type is a string, so it names the row.
+    assertThat(reading.label()).isEqualTo("mystery");
+    // No text field at all: the id names the row.
+    assertThat(
+            DomainModel.parse(
+                    "{\"entities\": [{\"name\": \"N\", \"fields\": [{\"name\": \"n\","
+                        + " \"type\": \"int\"}]}]}")
+                .entity("N")
+                .label())
+        .isNull();
+  }
+
+  @Test
+  void parse_rejects() {
+    assertThatThrownBy(() -> DomainModel.parse("no json here"))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> DomainModel.parse("{\"entities\": []}"))
+        .hasMessageContaining("no entities");
+    assertThatThrownBy(
+            () ->
+                DomainModel.parse(
+                    "{\"entities\": [{\"name\": \"A\", \"fields\": [{\"name\": \"b\", \"type\":"
+                        + " \"ref\", \"ref\": \"Nope\"}]}]}"))
+        .hasMessageContaining("Nope");
+    assertThatThrownBy(
+            () ->
+                DomainModel.parse(
+                    "{\"entities\": [{\"name\": \"A\", \"fields\": [{\"name\": \"s\", \"type\":"
+                        + " \"enum\"}]}]}"))
+        .hasMessageContaining("values");
+    assertThatThrownBy(
+            () ->
+                DomainModel.parse(
+                    "{\"entities\": [{\"name\": \"A\", \"fields\": []}, {\"name\": \"a\","
+                        + " \"fields\": []}]}"))
+        .hasMessageContaining("twice");
+    assertThatThrownBy(() -> DomainModel.parse("{\"entities\": [{\"name\": \"A\"}]}"))
+        .hasMessageContaining("fields");
+    // Two required references in a loop can't be created.
+    assertThatThrownBy(
+            () ->
+                DomainModel.parse(
+                    """
+                    {"entities": [
+                      {"name": "A", "fields": [{"name": "b", "type": "ref", "ref": "B", "required": true}]},
+                      {"name": "B", "fields": [{"name": "a", "type": "ref", "ref": "A", "required": true}]}
+                    ]}
+                    """))
+        .hasMessageContaining("loop");
+    // A reserved Java or TypeScript word as an entity name.
+    assertThatThrownBy(
+            () -> DomainModel.parse("{\"entities\": [{\"name\": \"Class\", \"fields\": []}]}"))
+        .hasMessageContaining("reserved");
+  }
+
+  @Test
+  void parse_optionalLoopAllowed() {
+    DomainModel model =
+        DomainModel.parse(
+            """
+            {"entities": [
+              {"name": "A", "fields": [{"name": "b", "type": "ref", "ref": "B"}]},
+              {"name": "B", "fields": [{"name": "a", "type": "ref", "ref": "A", "required": true}]}
+            ]}
+            """);
+    assertThat(model.entities()).extracting(Entity::name).containsExactly("A", "B");
+  }
+
+  @Test
+  void summary_forPrompts() {
+    String summary = DomainModel.parse(TASKS).summary();
+    assertThat(summary)
+        .contains("Member (/api/members): name string required, email email required unique")
+        .contains("Task (/api/tasks): project → Project required, assignee → Member,")
+        .contains("priority Priority [LOW, MEDIUM, HIGH] required");
+  }
+}

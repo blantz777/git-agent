@@ -1,0 +1,80 @@
+package com.lantz.gitagent.tools;
+
+import com.lantz.gitagent.tools.CreateAppTool.AppType;
+import java.io.File;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+/**
+ * Writes whole sample apps (scaffold plus CRUD templates) for a real build, when {@code
+ * CRUD_SAMPLE_DIR} is set: {@code <dir>/<model>-api} and {@code <dir>/<model>-web}. The build of
+ * those apps is the templates' real test; the unit tests only check their shape.
+ */
+@EnabledIfEnvironmentVariable(named = "CRUD_SAMPLE_DIR", matches = ".+")
+class CrudSampleTest {
+
+  static final Map<String, String> MODELS =
+      Map.of(
+          "kitchen",
+          DomainModelTest.KITCHEN,
+          "tasks",
+          DomainModelTest.TASKS,
+          "meals",
+          """
+          {"entities": [
+            {"name": "Recipe", "fields": [
+              {"name": "title", "type": "string", "required": true, "unique": true},
+              {"name": "servings", "type": "int", "required": true, "positive": true},
+              {"name": "prepMinutes", "type": "int", "positive": true},
+              {"name": "category", "type": "enum", "values": ["BREAKFAST", "LUNCH", "DINNER"]},
+              {"name": "vegetarian", "type": "boolean"}
+            ]},
+            {"name": "Ingredient", "fields": [
+              {"name": "recipe", "type": "ref", "ref": "Recipe", "required": true},
+              {"name": "name", "type": "string", "required": true},
+              {"name": "quantity", "type": "decimal", "required": true, "positive": true},
+              {"name": "unit", "type": "enum", "values": ["G", "ML", "PIECE"], "required": true}
+            ]},
+            {"name": "MealPlan", "fields": [
+              {"name": "date", "type": "date", "required": true},
+              {"name": "slot", "type": "enum", "enum": "Category", "values": ["BREAKFAST", "LUNCH", "DINNER"], "required": true},
+              {"name": "recipe", "type": "ref", "ref": "Recipe", "required": true},
+              {"name": "at", "type": "datetime"},
+              {"name": "notes", "type": "text"}
+            ]},
+            {"name": "Table", "fields": [
+              {"name": "order", "type": "int", "unique": true},
+              {"name": "kind", "type": "enum", "enum": "EnumType", "values": ["ROUND", "SQUARE"]},
+              {"name": "column", "type": "string"}
+            ]},
+            {"name": "Person", "fields": [
+              {"name": "email", "type": "email", "unique": true},
+              {"name": "manager", "type": "ref", "ref": "Person"}
+            ]}
+          ]}
+          """);
+
+  @Test
+  void writeSamples() {
+    File dir = new File(System.getenv("CRUD_SAMPLE_DIR"));
+    MODELS.forEach(
+        (name, json) -> {
+          DomainModel model = DomainModel.parse(json);
+          String pkg = "com.example." + name;
+          Scaffolds.Values values =
+              new Scaffolds.Values(name + "-api", 8180, pkg, "3.5.16", "1.1.7", 21, 0.8, 0.6);
+          Map<String, String> api = new LinkedHashMap<>(Scaffolds.files(AppType.BACKEND, values));
+          api.merge(
+              "src/main/resources/application.properties", CrudBackend.PROPERTIES, String::concat);
+          api.putAll(CrudBackend.files(model, pkg));
+          AppGenerator.writeFiles(api, new File(dir, name + "-api"));
+          Map<String, String> web =
+              new LinkedHashMap<>(
+                  Scaffolds.files(AppType.REACT, values.withRepoName(name + "-web")));
+          web.putAll(CrudWeb.files(model, DomainModel.words(name)));
+          AppGenerator.writeFiles(web, new File(dir, name + "-web"));
+        });
+  }
+}
