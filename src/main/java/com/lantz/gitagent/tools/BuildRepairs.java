@@ -1734,7 +1734,9 @@ final class BuildRepairs {
       Pattern.compile(
           "jsonPath\\(\\s*(\"(?:[^\"\\\\]|\\\\.)*\")\\s*,\\s*"
               + "(?:(?:is|equalTo)\\(\\s*(-?\\d+\\.\\d*[dDfF]?)\\s*\\)"
-              + "|closeTo\\(\\s*(-?\\d+(?:\\.\\d*)?[dD]?)\\s*,[^()]*\\))\\s*\\)");
+              + "|(closeTo\\(\\s*-?\\d+(?:\\.\\d*)?[dD]?\\s*,[^()]*\\)))\\s*\\)"
+              + "|jsonPath\\(\\s*(\"(?:[^\"\\\\]|\\\\.)*\")\\s*\\)\\.value\\(\\s*"
+              + "(closeTo\\([^()]*\\))\\s*\\)");
 
   /**
    * Compares a decimal {@code jsonPath} value with {@code .value(…)}, which converts the JSON
@@ -1757,9 +1759,12 @@ final class BuildRepairs {
       StringBuilder sb = new StringBuilder();
       int n = 0;
       while (m.find()) {
-        String value = m.group(2) != null ? m.group(2) : m.group(3);
+        String path = m.group(1) != null ? m.group(1) : m.group(4);
+        String closeTo = m.group(3) != null ? m.group(3) : m.group(5);
+        // closeTo takes a Double; Spring reads a whole number (a BigDecimal 1) as an Integer.
+        String value = closeTo == null ? m.group(2) : closeTo + ", Double.class";
         m.appendReplacement(
-            sb, Matcher.quoteReplacement("jsonPath(" + m.group(1) + ").value(" + value + ")"));
+            sb, Matcher.quoteReplacement("jsonPath(" + path + ").value(" + value + ")"));
         n++;
       }
       if (n > 0) {

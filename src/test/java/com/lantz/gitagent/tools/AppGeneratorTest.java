@@ -802,6 +802,16 @@ import java.util.List;
               + " ✓ src/pages/C.test.tsx (4 tests) 300ms\n";
       assertThat(AppGenerator.errorFiles(vitest, files))
           .containsExactly("src/pages/A.test.tsx", "src/pages/B.test.tsx");
+      // Run 41: Gradle's failed tests say AssertionError, never "error" as a word, so a round
+      // with only failing tests asked the planner, which rewrote five templated files.
+      files.put("src/test/java/p/BarTest.java", "x");
+      String gradle =
+          "FAILED src/test/java/p/FooTest.java FooTest.a(): java.lang.AssertionError: JSON path\n"
+              + "COVERAGE src/main/java/p/Foo.java missed 3 of 53 lines\n"
+              + "FAILED src/test/java/p/BarTest.java BarTest.b(): java.lang.IllegalStateException:"
+              + " Failed to load ApplicationContext\n";
+      assertThat(AppGenerator.errorFiles(gradle, files))
+          .containsExactly("src/test/java/p/FooTest.java");
     }
 
     @Test
@@ -971,6 +981,32 @@ import java.util.List;
           .extracting(Action::path)
           .containsExactly("src/F12.java", "src/F13.java", "new.java");
       assertThat(AppGenerator.focus(many, null, files)).hasSize(AppGenerator.MAX_REPAIR_FILES);
+    }
+
+    @Test
+    @DisplayName("withoutTemplated: git-agent's own files are left alone unless they fail")
+    void withoutTemplated() {
+      List<Action> actions =
+          List.of(
+              new Action("src/main/java/p/service/TaskService.java", false),
+              new Action("src/main/java/p/service/TaskRules.java", false),
+              new Action("src/main/java/p/Application.java", true),
+              new Action("src/main/java/p/config/DataSeeder.java", false),
+              new Action("src/main/java/p/service/ProgressService.java", false));
+      Set<String> templated =
+          Set.of(
+              "src/main/java/p/service/TaskService.java",
+              "src/main/java/p/Application.java",
+              "src/main/java/p/config/DataSeeder.java");
+      assertThat(
+              AppGenerator.withoutTemplated(
+                  actions, templated, Set.of("src/main/java/p/config/DataSeeder.java")))
+          .extracting(Action::path)
+          .containsExactly(
+              "src/main/java/p/service/TaskRules.java",
+              "src/main/java/p/config/DataSeeder.java",
+              "src/main/java/p/service/ProgressService.java");
+      assertThat(AppGenerator.withoutTemplated(actions, Set.of(), Set.of())).isSameAs(actions);
     }
 
     @Test

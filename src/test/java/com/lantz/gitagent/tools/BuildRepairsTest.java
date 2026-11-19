@@ -630,19 +630,25 @@ class BuildRepairsTest {
             + ".andExpect(jsonPath(\"$[0].salary\", closeTo(130000.0, 0.001)))\n"
             + ".andExpect(jsonPath(\"$.min\", equalTo(5.5d)))\n"
             + ".andExpect(jsonPath(\"$.id\", is(1)))\n"
-            + ".andExpect(jsonPath(\"$.name\", is(\"x\")))\n");
+            + ".andExpect(jsonPath(\"$.name\", is(\"x\")))\n"
+            + ".andExpect(jsonPath(\"$.share\").value(closeTo(0.0, 0.001)))\n"
+            + ".andExpect(jsonPath(\"$.done\").value(closeTo(1.0, 0.001), Double.class))\n");
     files.put("README.md", "jsonPath(\"$\", is(1.0))");
     ImportFixer.Fixes fixes = BuildRepairs.jsonPathNumbers(files);
     assertThat(fixes.changed()).containsOnlyKeys(test);
     assertThat(files.get(test))
         .isEqualTo(
             ".andExpect(jsonPath(\"$.budget\").value(2000000.0))\n"
-                + ".andExpect(jsonPath(\"$[0].salary\").value(130000.0))\n"
+                + ".andExpect(jsonPath(\"$[0].salary\").value(closeTo(130000.0, 0.001),"
+                + " Double.class))\n"
                 + ".andExpect(jsonPath(\"$.min\").value(5.5d))\n"
                 + ".andExpect(jsonPath(\"$.id\", is(1)))\n"
-                + ".andExpect(jsonPath(\"$.name\", is(\"x\")))\n");
+                + ".andExpect(jsonPath(\"$.name\", is(\"x\")))\n"
+                // Run 41: a whole BigDecimal is JSON 0 or 1, an Integer closeTo can't take.
+                + ".andExpect(jsonPath(\"$.share\").value(closeTo(0.0, 0.001), Double.class))\n"
+                + ".andExpect(jsonPath(\"$.done\").value(closeTo(1.0, 0.001), Double.class))\n");
     assertThat(fixes.notes())
-        .containsExactly(test + ": compares 3 decimal jsonPath value(s) with value(…)");
+        .containsExactly(test + ": compares 4 decimal jsonPath value(s) with value(…)");
   }
 
   @Test

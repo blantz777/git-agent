@@ -2047,7 +2047,11 @@ public class AppGenerator {
               ? CoverageGate.newTests(files, result.output()).keySet().stream()
                   .map(p -> new Action(p, false))
                   .toList()
-              : focus(parseActions(diagnosis, spec.repoName()), result.output(), files);
+              : focus(
+                  withoutTemplated(
+                      parseActions(diagnosis, spec.repoName()), templated(spec), failing),
+                  result.output(),
+                  files);
       log.info(
           "AppGenerator: repair round {} of {} — {} file(s){}; before: {}",
           round,
@@ -2910,7 +2914,8 @@ public class AppGenerator {
               l ->
                   names(l, path)
                       && (ERROR_WORD.matcher(l.replace(path, "")).find()
-                          || VITEST_FAILING_FILE.matcher(l).find()))) {
+                          || VITEST_FAILING_FILE.matcher(l).find()
+                          || failedTest(l)))) {
         found.add(path);
       }
     }
@@ -2932,6 +2937,16 @@ public class AppGenerator {
       return line.contains(path);
     }
     return Pattern.compile("(^|[\\s/'\"])" + Pattern.quote(path) + "[(:]\\d").matcher(line).find();
+  }
+
+  /**
+   * Whether a line is one of Gradle's failed tests ({@code BuildRepairs.withTestFailures}) the test
+   * itself can fix: not a context that failed to load, which the app's code causes. Run 41: these
+   * say {@code AssertionError}, never "error" as a word, so a round of only failing tests asked the
+   * planner, which rewrote five templated files.
+   */
+  private static boolean failedTest(String line) {
+    return line.startsWith("FAILED ") && !line.contains("ApplicationContext");
   }
 
   /** "error" as a word outside the path (a file named ErrorAlert.tsx doesn't make a line one). */
@@ -3084,6 +3099,43 @@ public class AppGenerator {
     String stem = dot > 0 ? base.substring(0, dot) : base;
     return stem.length() > 2
         && Pattern.compile("\\b" + Pattern.quote(stem) + "\\b").matcher(text).find();
+  }
+
+  /**
+   * The files of a templated app a repair round leaves alone: git-agent's CRUD files (but for the
+   * rewritable rules and routes) and the scaffold's sources, which the sample builds check. Run
+   * 41's first API round rewrote the application class, the seeder and a service for three failing
+   * tests of a coder-written endpoint.
+   *
+   * @param spec the app
+   * @return the paths; empty for an app without a domain model
+   */
+  Set<String> templated(Spec spec) {
+    if (spec.model() == null) {
+      return Set.of();
+    }
+    Set<String> paths = new LinkedHashSet<>();
+    starterFiles(spec).keySet().stream()
+        .filter(p -> p.matches(".*\\.(java|ts|tsx)$") && !rewritable(spec, p))
+        .forEach(paths::add);
+    return paths;
+  }
+
+  /**
+   * Drops the actions on templated files, unless the build names the file in an error.
+   *
+   * @param actions the planned actions
+   * @param templated the templated files
+   * @param failing the files the build output names in errors
+   * @return the actions to keep; {@code actions} itself when none is dropped
+   */
+  static List<Action> withoutTemplated(
+      List<Action> actions, Set<String> templated, Set<String> failing) {
+    List<Action> kept =
+        actions.stream()
+            .filter(a -> !templated.contains(a.path()) || failing.contains(a.path()))
+            .toList();
+    return kept.size() == actions.size() ? actions : kept;
   }
 
   /**
