@@ -388,7 +388,9 @@ class CreateAppToolTest {
                     + pkg
                     + "service/impl/ItemServiceImpl.java — the service\n3. "
                     + pkg
-                    + "controller/ReportController.java — a report\n";
+                    + "controller/ReportController.java — a report\n4. "
+                    + pkg
+                    + "service/item/ItemRules.java — the rules again, in a subpackage\n";
               },
               p -> "package com.example.items;\n\npublic class Written {}\n");
 
@@ -401,6 +403,8 @@ class CreateAppToolTest {
       assertThat(new File(repo, pkg + "model/Item.java")).exists();
       assertThat(new File(repo, pkg + "service/ItemService.java")).exists();
       assertThat(new File(repo, pkg + "service/impl/ItemServiceImpl.java")).doesNotExist();
+      // Run 48: rules planned in a subpackage are the template's rules file, written once.
+      assertThat(new File(repo, pkg + "service/item")).doesNotExist();
       // The planner was told what is written and where rules go.
       assertThat(plannerPrompts.get(2)).contains("com.example.items.service.<Entity>Rules");
       // The coder rewrote the rules from their template and wrote the report; nothing else.
@@ -409,6 +413,28 @@ class CreateAppToolTest {
           .contains("Current content of " + pkg + "service/ItemRules.java")
           .contains("Rewrite " + pkg + "service/ItemRules.java");
       assertThat(coderPrompts.get(1)).contains(pkg + "controller/ReportController.java");
+    }
+
+    @Test
+    @DisplayName("a runaway file (cut off at the token limit) is asked for again, shorter")
+    void runawayFileAskedAgain() throws Exception {
+      String runaway = "export function f() {\n  return 1;\n}\n".repeat(300);
+      CreateAppTool t =
+          tool(
+              p -> "1. src/api/overdue.ts — the overdue loans call\n",
+              p ->
+                  p.contains("Keep it short")
+                      ? "export function listOverdue() {\n  return [];\n}\n"
+                      : runaway);
+
+      t.createApp("A library", "lib", "react");
+
+      // Run 52: a 10-line API module came back as 1,400 lines, cut off mid-function.
+      assertThat(newDir("lib").toPath().resolve("src/api/overdue.ts"))
+          .content()
+          .contains("listOverdue")
+          .hasLineCount(3);
+      assertThat(coderPrompts).anyMatch(p -> p.contains("Keep it short"));
     }
 
     @Test

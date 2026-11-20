@@ -96,7 +96,11 @@ class CrudWebTest {
     assertThat(CrudWeb.notes(model))
         .contains("for each of Member, Project, Task")
         .contains("src/customRoutes.tsx")
-        .contains("- Project (/api/projects):");
+        .contains("- Project (/api/projects):")
+        // Run 54: the examples (a week view, a report) became pages nobody asked for.
+        .contains("add no page the description doesn't name")
+        .doesNotContain("WeekPage")
+        .doesNotContain("week view");
     assertThat(Set.copyOf(files.keySet())).hasSize(files.size());
   }
 

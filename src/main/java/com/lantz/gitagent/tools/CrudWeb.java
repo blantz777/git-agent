@@ -94,13 +94,13 @@ final class CrudWeb {
         + " /<plural>/:id/edit and /<plural>/:id, with a menu; src/index.css styles tables,"
         + " forms, .page-header, .button, .error and .details. The entities:\n"
         + model.summary()
-        + "Write only the pages the description asks for beyond those (a day or week view, a"
-        + " report, a summary, a progress view): each is a new page in src/pages/ using the API"
-        + " modules above, with its test (mock the API module with vi.mock and render the page"
-        + " in a MemoryRouter), plus a rewrite of "
+        + "Beyond those, write only the pages the description names, and add no page the"
+        + " description doesn't name: each is a new page in src/pages/ named for what the"
+        + " description calls it, using the API modules above, with its test (mock the API"
+        + " module with vi.mock and render the page in a MemoryRouter), plus a rewrite of "
         + CUSTOM_ROUTES
         + ", which lists them: `export const customRoutes: CustomRoute[] = [{ path:"
-        + " '/week', label: 'Week', element: <WeekPage /> }]` (label puts it in the menu; leave"
+        + " '/<path>', label: '<Label>', element: <<Name>Page /> }]` (label puts it in the menu; leave"
         + " it out for a page reached by a link). An API call the CRUD modules don't have goes"
         + " in a new module in src/api/ that calls request() from './client'.";
   }

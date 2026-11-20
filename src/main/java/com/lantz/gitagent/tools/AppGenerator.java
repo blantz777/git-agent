@@ -457,7 +457,12 @@ public class AppGenerator {
               + " />} /></Routes></MemoryRouter>. Alerts and statuses take no accessible name from"
               + " their text: find them with getByText or getByRole('alert') plus"
               + " toHaveTextContent. A mock that stands in for a slow call resolves within 50 ms:"
-              + " waitFor and findBy give up after 1000 ms. The Vite dev server runs on"
+              + " waitFor and findBy give up after 1000 ms. A form whose submit handler checks"
+              + " the input itself is <form noValidate onSubmit={submit}>: jsdom, like a browser,"
+              + " won't submit a form with an invalid required or min field, so its checks never"
+              + " run. A test of a page that loads data awaits the loaded data (await"
+              + " screen.findByText(...) or findByDisplayValue) before it types or clicks."
+              + " The Vite dev server runs on"
               + " port 5173 and proxies /api to the backend at http://localhost:"
               + port
               + ".";
@@ -623,6 +628,43 @@ public class AppGenerator {
     return templated.stream()
         .filter(t -> !CrudBackend.rewritable(t) && !CrudWeb.rewritable(t))
         .anyMatch(t -> t.substring(t.lastIndexOf('/') + 1).equals(name));
+  }
+
+  /**
+   * Where a planned file goes: an entity's rules class, or its test, planned under another folder
+   * goes to the template's rules file (or beside it, under {@code src/test}). Run 48 planned {@code
+   * service/ingredient/IngredientRules.java} next to the template's {@code
+   * service/IngredientRules.java}: two beans named {@code ingredientRules}, and no context loads.
+   *
+   * @param templated the templated files' paths
+   * @param path the planned path
+   * @return the path to write; {@code path} itself for any other file
+   */
+  static String placed(Set<String> templated, String path) {
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    boolean test = path.startsWith("src/test/java/") && name.endsWith("Test.java");
+    String mainName = test ? name.replace("Test.java", ".java") : name;
+    return templated.stream()
+        .filter(CrudBackend::rewritable)
+        .filter(t -> t.substring(t.lastIndexOf('/') + 1).equals(mainName))
+        .map(
+            t ->
+                test
+                    ? t.replace("src/main/java/", "src/test/java/").replace(".java", "Test.java")
+                    : t)
+        .findFirst()
+        .orElse(path);
+  }
+
+  /**
+   * Where a planned file of this app goes; see {@link #placed(Set, String)}.
+   *
+   * @param spec the app
+   * @param path the planned path
+   * @return the path to write
+   */
+  String placed(Spec spec, String path) {
+    return spec.model() == null ? path : placed(crudFiles(spec).keySet(), path);
   }
 
   private static final String MODEL_PROMPT =
@@ -847,13 +889,46 @@ public class AppGenerator {
         return whole;
       }
       log.info(
-          "AppGenerator: edits for {} didn't apply ({} block(s), problems {}); rewriting it whole",
+          "AppGenerator: edits for {} didn't apply ({} block(s), problems {}); rewriting it"
+              + " whole{}",
           path,
           edits.size(),
-          edited.problems());
+          edited.problems(),
+          edits.isEmpty() ? answerPreview(answer) : "");
     }
     return writeFile(spec, plan, files, path, task, current, repairCoderModel);
   }
+
+  /** More lines than any file of a generated app needs: a coder answer run away. */
+  static final int RUNAWAY_LINES = 800;
+
+  /**
+   * Whether a generated file is a runaway: longer than {@link #RUNAWAY_LINES}, as when the coder
+   * writes helper after helper until its token limit cuts it off mid-function.
+   *
+   * @param content the generated content
+   * @return whether to ask for it again
+   */
+  static boolean runaway(String content) {
+    return content.lines().count() > RUNAWAY_LINES;
+  }
+
+  /**
+   * The start of an answer with no edit blocks, on one line, for the log: what the repair coder
+   * sent instead.
+   *
+   * @param answer the answer
+   * @return {@code "; answer (N chars): ..."}
+   */
+  static String answerPreview(String answer) {
+    String flat = answer.strip().replaceAll("\\s+", " ");
+    return "; answer ("
+        + answer.length()
+        + " chars): "
+        + flat.substring(0, Math.min(PREVIEW_CHARS, flat.length()));
+  }
+
+  private static final int PREVIEW_CHARS = 300;
 
   /**
    * An edit answer that is the whole file instead: code at least {@link #WHOLE_ANSWER_SHARE} of the

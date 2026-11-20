@@ -101,7 +101,10 @@ class CrudBackendTest {
     assertThat(notes)
         .contains("for each of Member, Project, Task")
         .contains("com.example.t.service.<Entity>Rules")
-        .contains("- Task (/api/tasks):");
+        .contains("- Task (/api/tasks):")
+        // Run 54: examples in the notes became endpoints nobody asked for.
+        .contains("Each extra endpoint the description names, and no other")
+        .doesNotContain("week view");
     assertThat(CrudBackend.snake("mealPlans")).isEqualTo("meal_plans");
   }
 

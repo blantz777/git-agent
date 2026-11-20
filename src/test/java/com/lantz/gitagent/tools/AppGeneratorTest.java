@@ -1133,6 +1133,22 @@ import java.util.List;
           .isFalse();
       assertThat(AppGenerator.crudCovers(templated, CrudWeb.CUSTOM_ROUTES)).isFalse();
       assertThat(AppGenerator.crudCovers(templated, "src/pages/WeekPage.tsx")).isFalse();
+      assertThat(AppGenerator.answerPreview("  I would\n  change   x  "))
+          .isEqualTo("; answer (24 chars): I would change x");
+      assertThat(AppGenerator.answerPreview("y".repeat(500))).hasSize(322);
+      // Run 48: rules (and their tests) planned in a subpackage go to the template's rules file.
+      assertThat(AppGenerator.placed(templated, "src/main/java/p/service/task/TaskRules.java"))
+          .isEqualTo("src/main/java/p/service/TaskRules.java");
+      assertThat(AppGenerator.placed(templated, "src/test/java/p/service/task/TaskRulesTest.java"))
+          .isEqualTo("src/test/java/p/service/TaskRulesTest.java");
+      assertThat(AppGenerator.placed(templated, "src/test/java/p/service/TaskRulesTest.java"))
+          .isEqualTo("src/test/java/p/service/TaskRulesTest.java");
+      assertThat(AppGenerator.placed(templated, "src/main/java/p/service/TaskRules.java"))
+          .isEqualTo("src/main/java/p/service/TaskRules.java");
+      assertThat(AppGenerator.placed(templated, "src/main/java/p/service/ReportService.java"))
+          .isEqualTo("src/main/java/p/service/ReportService.java");
+      assertThat(AppGenerator.placed(templated, "src/pages/tasks/TaskListPage.tsx"))
+          .isEqualTo("src/pages/tasks/TaskListPage.tsx");
       assertThat(AppGenerator.javaPackage("---")).isEqualTo("com.example.app");
       AppGenerator g = generator(p -> "", p -> "");
       Map<String, String> starters = g.starterFiles(spec(AppType.BACKEND, ""));
@@ -1175,7 +1191,10 @@ import java.util.List;
           .contains("Gradle " + AppGenerator.gradleVersion());
       assertThat(g.techNotes(AppType.REACT, 9001, "p"))
           .contains("http://localhost:9001")
-          .contains("Keep styles short");
+          .contains("Keep styles short")
+          // Run 49: a min/required field blocked the submit, and the test typed before the load.
+          .contains("<form noValidate onSubmit={submit}>")
+          .contains("awaits the loaded data");
       assertThat(g.techNotes(AppType.REACT_NATIVE, 9001, "p"))
           .contains("http://localhost:9001/api");
       assertThat(g.buildCommand(AppType.BACKEND)).startsWith("./gradlew build");

@@ -117,7 +117,7 @@ final class CrudBackend {
         + " when creating): plan that file to rewrite it, throwing new"
         + " ResponseStatusException(HttpStatus.BAD_REQUEST or CONFLICT, \"a message for the"
         + " user\") to refuse, plus <Entity>RulesTest.java in the test package service/.\n"
-        + "- An extra endpoint (a report, a summary, a day or week view) is a new controller,"
+        + "- Each extra endpoint the description names, and no other, is a new controller,"
         + " service and DTO of its own, using the repositories above, with a test for each.\n"
         + "Unique values, required fields, positive numbers and dates not in the past are"
         + " already checked.";

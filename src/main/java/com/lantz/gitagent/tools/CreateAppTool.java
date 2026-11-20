@@ -447,7 +447,12 @@ public class CreateAppTool {
     generator.addProvidedFiles(repoDir, spec.type(), spec.contract());
     List<String> skipped = new ArrayList<>();
     List<String> layerNotes = new ArrayList<>();
-    List<String> paths = AppGenerator.generationOrder(AppGenerator.parsePlanPaths(plan, repoName));
+    List<String> paths =
+        AppGenerator.generationOrder(
+            AppGenerator.parsePlanPaths(plan, repoName).stream()
+                .map(path -> generator.placed(spec, path))
+                .distinct()
+                .toList());
     if (paths.isEmpty() && spec.model() != null) {
       log.info("CreateAppTool: no files beyond the CRUD templates for {}", repoName);
     } else if (paths.isEmpty()) {
@@ -556,8 +561,25 @@ public class CreateAppTool {
       log.warn("CreateAppTool: empty answer for {}/{}; asking again", spec.repoName(), path);
       content = generator.writeFile(spec, plan, files, path, task, current);
     }
+    if (AppGenerator.runaway(content)) {
+      // Run 52: a 10-line API module came back as 1,400 lines of aliases and helpers, cut off
+      // at the coder's token limit; the repair rounds never recovered from it.
+      log.warn(
+          "CreateAppTool: {}/{} came back {} lines long; asking again for a short one",
+          spec.repoName(),
+          path,
+          content.lines().count());
+      String shorter = generator.writeFile(spec, plan, files, path, task + SHORTER, current);
+      if (!shorter.isBlank() && shorter.lines().count() < content.lines().count()) {
+        content = shorter;
+      }
+    }
     return content;
   }
+
+  private static final String SHORTER =
+      "\n\nKeep it short: write only what the plan and the other files use, well under 300"
+          + " lines, with no aliases, wrappers or helpers nothing calls.";
 
   private void appendRepoReport(
       StringBuilder result, AppGenerator.Spec spec, ScaffoldResult scaffolded) {
