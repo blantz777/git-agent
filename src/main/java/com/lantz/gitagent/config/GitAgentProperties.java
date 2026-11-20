@@ -521,6 +521,25 @@ public class GitAgentProperties {
     private boolean enabled;
     private Duration pollInterval = Duration.ofMinutes(1);
     private String label = "git-agent";
+    private List<String> reviewers = new ArrayList<>(List.of("brian"));
+
+    /**
+     * Returns who is asked to review each pull request git-agent opens.
+     *
+     * @return user names
+     */
+    public List<String> getReviewers() {
+      return reviewers;
+    }
+
+    /**
+     * Sets who is asked to review each pull request.
+     *
+     * @param reviewers user names
+     */
+    public void setReviewers(List<String> reviewers) {
+      this.reviewers = reviewers;
+    }
 
     /**
      * Returns whether the flow is on (off: write-back tools push a proposal branch as before).

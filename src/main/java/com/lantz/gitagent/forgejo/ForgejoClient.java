@@ -206,6 +206,22 @@ public class ForgejoClient {
     return new Pull(pull.path("number").asInt(), pull.path("html_url").asText());
   }
 
+  /**
+   * Asks people to review a pull request, so it waits on their approval in Forgejo.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the pull request
+   * @param reviewers user names; none makes no call
+   */
+  public void requestReview(String repo, int number, List<String> reviewers) {
+    if (reviewers.isEmpty()) {
+      return;
+    }
+    ObjectNode request = JSON.createObjectNode();
+    reviewers.forEach(request.putArray("reviewers")::add);
+    call("POST", repoPath(repo) + "/pulls/" + number + "/requested_reviewers", request);
+  }
+
   private String repoPath(String repo) {
     return "/repos/" + org + "/" + repo;
   }

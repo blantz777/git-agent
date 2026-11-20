@@ -148,6 +148,17 @@ class ForgejoClientTest {
   }
 
   @Test
+  void requestAReview() {
+    answer("POST /api/v1/repos/ai/spock/pulls/4/requested_reviewers", 201, "[]");
+
+    client.requestReview("spock", 4, List.of("brian"));
+    client.requestReview("spock", 4, List.of());
+
+    assertThat(seen).hasSize(1);
+    assertThat(seen.get(0).body()).isEqualTo("{\"reviewers\":[\"brian\"]}");
+  }
+
+  @Test
   void failuresSayWhatFailed() {
     answer("POST /api/v1/repos/ai/spock/issues/7/comments", 403, "{\"message\": \"forbidden\"}");
 

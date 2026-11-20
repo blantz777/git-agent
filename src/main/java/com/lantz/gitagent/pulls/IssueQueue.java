@@ -182,6 +182,7 @@ public class IssueQueue {
                   + job.tool()
                   + " -->");
       forgejo.setLabels(issue.repo(), pull.number(), List.of(label()));
+      forgejo.requestReview(issue.repo(), pull.number(), props.getPulls().getReviewers());
       List<String> done = plus(minus(issue.labels(), IN_PROGRESS), PR_OPEN);
       forgejo.setLabels(issue.repo(), issue.number(), done);
       forgejo.comment(issue.repo(), issue.number(), "Pull request opened: " + pull.url());

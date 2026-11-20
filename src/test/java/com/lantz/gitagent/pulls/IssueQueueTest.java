@@ -136,6 +136,7 @@ class IssueQueueTest {
             eq("Fix the null"),
             contains("Closes #7"));
     order.verify(forgejo).setLabels("spock", 4, List.of("git-agent"));
+    order.verify(forgejo).requestReview("spock", 4, List.of("brian"));
     order.verify(forgejo).setLabels("spock", 7, List.of("git-agent", "pr-open"));
     order.verify(forgejo).comment(eq("spock"), eq(7), contains("https://f/ai/spock/pulls/4"));
     // The run is on the status page like a tool call.

@@ -383,7 +383,7 @@ pushes its branch to origin (`GitWorkspace.pushToOrigin`) until Spock moves to p
 - **Working one:** label `in-progress` and a comment, run the tool (`WriteBackRunner`), push the
   proposal branch to `git-agent/<repo>` (`GitWorkspace.pushProposalBranch`, `forkUrl`), open a PR
   into `ai/<repo>` against the ref's branch with the report and `Closes #N`, label the PR
-  `git-agent` and the issue `pr-open`, and comment the PR's link. Merging the PR closes the issue.
+  `git-agent`, request a review from `git-agent.pulls.reviewers` (`brian`), label the issue `pr-open`, and comment the PR's link. Merging the PR closes the issue.
 - **Handed back** (`needs-you`, the `git-agent` label removed, and a comment saying why): an issue
   it can't read, a run that failed, or one with nothing to propose. Add the label again to retry.
 - Nothing is kept on git-agent's disk; the labels are the state.
@@ -484,6 +484,7 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `git-agent.pulls.enabled` | `true` (since 2026-11-20) | Write-back tools file issues; the queue runs |
 | `git-agent.pulls.poll-interval` | `PT1M` | How often the labelled issues are read |
 | `git-agent.pulls.label` | `git-agent` | The label that queues an issue and marks git-agent's PRs |
+| `git-agent.pulls.reviewers` | `brian` | Asked to review every PR git-agent opens (Forgejo's requested reviewers), so it waits on their approval |
 
 ### Skills
 
