@@ -254,6 +254,18 @@ class IssueQueueTest {
   }
 
   @Test
+  void aPullRequestsDescriptionLeavesOutTheMergeCommands() {
+    String report =
+        "## Javadoc added\n\n**Proposal branch:** `b`\n\n"
+            + "To accept:\n```\ngit fetch origin && git merge origin/b\n```\n"
+            + "To discard:\n```\ngit push origin --delete b\n```\n"
+            + "\n---\n\n### Changes\n";
+
+    assertThat(IssueQueue.pullBody(report))
+        .isEqualTo("## Javadoc added\n\n**Proposal branch:** `b`\n\n\n---\n\n### Changes\n");
+  }
+
+  @Test
   void nothingHappensWhenOff() {
     props.getPulls().setEnabled(false);
 

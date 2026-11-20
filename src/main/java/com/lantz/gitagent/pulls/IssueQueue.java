@@ -173,7 +173,7 @@ public class IssueQueue {
               branch,
               GitRef.parse(job.ref()).branch(),
               issue.title(),
-              report
+              pullBody(report)
                   + "\n\nCloses #"
                   + issue.number()
                   + "\n\n<!-- git-agent issue="
@@ -205,6 +205,20 @@ public class IssueQueue {
       log.warn(
           "IssueQueue: can't hand {}#{} back: {}", issue.repo(), issue.number(), e.getMessage());
     }
+  }
+
+  private static final java.util.regex.Pattern ACCEPT_DISCARD =
+      java.util.regex.Pattern.compile("To accept:\n```\n[^`]*```\nTo discard:\n```\n[^`]*```\n?");
+
+  /**
+   * A report as a pull request's description: without the commands to merge or delete the proposal
+   * branch by hand, which in a pull request are its Merge and Close buttons.
+   *
+   * @param report the tool's report
+   * @return the description
+   */
+  static String pullBody(String report) {
+    return ACCEPT_DISCARD.matcher(report).replaceAll("");
   }
 
   private String label() {
