@@ -1,0 +1,168 @@
+package com.lantz.gitagent.tools;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.lantz.gitagent.GitFixture;
+import com.lantz.gitagent.forgejo.ForgejoClient.PullInfo;
+import java.io.File;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class PullReviserTest {
+
+  private static final String BRANCH = "git-agent/fix-issue/main/1";
+
+  @TempDir Path tmp;
+  private GitFixture fx;
+  private File fork;
+  private final List<String> plannerPrompts = new CopyOnWriteArrayList<>();
+  private final List<String> coderPrompts = new CopyOnWriteArrayList<>();
+
+  @BeforeEach
+  void setUp() {
+    // The repo is <tmp>/ai/server.git, git-agent's fork <tmp>/git-agent/server.git with the PR's
+    // branch, which changed Foo.
+    fx = GitFixture.create(tmp.resolve("ai"));
+    fx.props.getVerify().setEnabled(false);
+    fork = tmp.resolve("git-agent/server.git").toFile();
+    fx.git.run(
+        tmp.toFile(), "clone", "--bare", "--quiet", fx.server.getAbsolutePath(), fork.getPath());
+    File seed = fx.newClone();
+    fx.git.run(seed, "checkout", "--quiet", "-b", BRANCH);
+    GitFixture.write(seed, GitFixture.FOO_PATH, GitFixture.FOO.replace("one()", "uno()"));
+    fx.git.run(seed, "commit", "--quiet", "-am", "rename one");
+    fx.git.run(seed, "push", "--quiet", fork.getAbsolutePath(), BRANCH);
+  }
+
+  private PullReviser reviser(Function<String, String> planner, Function<String, String> coder) {
+    return new PullReviser(
+        fx.workspace,
+        fx.git,
+        GitFixture.model(
+            p -> {
+              plannerPrompts.add(p);
+              return planner.apply(p);
+            }),
+        GitFixture.model(
+            p -> {
+              coderPrompts.add(p);
+              return coder.apply(p);
+            }),
+        new BuildVerifier(fx.props),
+        fx.props);
+  }
+
+  private static PullInfo pr() {
+    return new PullInfo(
+        "server",
+        8,
+        "fix_issue: rename one",
+        "## Fix applied",
+        BRANCH,
+        "sha",
+        "main",
+        List.of("git-agent"),
+        "u8");
+  }
+
+  private String forkFile(String path) {
+    return fx.git.run(fork, "show", BRANCH + ":" + path);
+  }
+
+  @Test
+  void revisesThePullRequestsBranch() {
+    PullReviser.Outcome outcome =
+        reviser(
+                p -> "1. " + GitFixture.FOO_PATH + " — call it primero\n",
+                p -> GitFixture.FOO.replace("one()", "primero()"))
+            .revise("demo", pr(), "Call it primero, not uno.", "the review");
+
+    assertThat(outcome.pushed()).isTrue();
+    assertThat(outcome.summary())
+        .contains("`" + GitFixture.FOO_PATH + "`")
+        .contains("**Commit:**")
+        .contains("**Build check:**");
+    assertThat(forkFile(GitFixture.FOO_PATH)).contains("primero()");
+    assertThat(fx.git.run(fork, "log", "-1", "--format=%s", BRANCH))
+        .startsWith("Revise: the review [git-agent]");
+    assertThat(plannerPrompts.get(0))
+        .contains("Call it primero, not uno.")
+        .contains("fix_issue: rename one")
+        .contains("+  public int uno()");
+    assertThat(coderPrompts.get(0))
+        .contains("Call it primero, not uno.")
+        .contains("public int uno()");
+    // The repo itself is untouched.
+    assertThat(fx.serverBranches()).doesNotContain(BRANCH);
+  }
+
+  @Test
+  void theBaseBranchIsMergedInFirst() {
+    fx.pushCommit("main", "NEWS.md", "news\n", "news on main");
+
+    PullReviser.Outcome outcome =
+        reviser(p -> "1. " + GitFixture.BAR_PATH, p -> GitFixture.BAR.replace("bar", "barra"))
+            .revise("demo", pr(), "Rename bar.", "the review");
+
+    assertThat(outcome.pushed()).isTrue();
+    assertThat(forkFile("NEWS.md")).isEqualTo("news\n");
+    assertThat(forkFile(GitFixture.BAR_PATH)).contains("barra");
+  }
+
+  @Test
+  void aConflictWithTheBaseIsLeftToYou() {
+    fx.pushCommit("main", GitFixture.FOO_PATH, GitFixture.FOO.replace("one()", "eins()"), "eins");
+
+    PullReviser.Outcome outcome =
+        reviser(p -> "1. " + GitFixture.FOO_PATH, p -> "x").revise("demo", pr(), "x", "x");
+
+    assertThat(outcome.pushed()).isFalse();
+    assertThat(outcome.summary()).contains("conflicts").contains("`main`");
+    assertThat(plannerPrompts).isEmpty();
+  }
+
+  @Test
+  void noFilesNamedOrNoChangeMakesNoCommit() {
+    PullReviser.Outcome none =
+        reviser(p -> "I would rather not.", p -> "x").revise("demo", pr(), "x", "x");
+    assertThat(none.pushed()).isFalse();
+    assertThat(none.summary())
+        .contains("couldn't tell which files")
+        .contains("I would rather not.");
+
+    PullReviser.Outcome same =
+        reviser(
+                p -> "1. " + GitFixture.FOO_PATH + "\n2. ../escape.txt\n3. " + GitFixture.FOO_PATH,
+                p -> GitFixture.FOO.replace("one()", "uno()"))
+            .revise("demo", pr(), "x", "x");
+    assertThat(same.pushed()).isFalse();
+    assertThat(same.summary()).contains("no change");
+    assertThat(coderPrompts).hasSize(1);
+  }
+
+  @Test
+  void aNewFileAndABuildThatFailsOnceAreHandled() {
+    fx.props.getVerify().setEnabled(true);
+    fx.props.getVerify().setCommand("grep -q checked src/main/java/com/example/New.java");
+    String path = "src/main/java/com/example/New.java";
+
+    PullReviser.Outcome outcome =
+        reviser(
+                p -> "1. " + path + " — new",
+                p ->
+                    p.contains("failed to compile")
+                        ? "class New { /* checked */ }"
+                        : "class New {}")
+            .revise("demo", pr(), "Add New.", "the comment");
+
+    assertThat(outcome.pushed()).isTrue();
+    assertThat(forkFile(path)).contains("checked");
+    assertThat(coderPrompts.get(0)).contains("(a new file)");
+    assertThat(coderPrompts).hasSize(2);
+  }
+}

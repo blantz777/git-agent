@@ -2,7 +2,7 @@
 
 Spring Boot 3.5.16 service (port **8082**) that exposes eight AI-powered tools, plus five
 model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_for_each_ref`,
-`git_apply_files`, `git_push_delete`), over the MCP
+`git_apply_files`, `git_push_delete`) and `revise_pr` (asks for a revision of one of its pull requests), over the MCP
 protocol (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
 working directory (a `git clone --local` of a bare cache), run one or more LLM pipelines, and
 return a markdown result. Write-back tools commit to
@@ -37,7 +37,7 @@ Deployed as the launchd system daemon `com.lantz.git-agent` on defiant (plist in
 that is missing). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and hands it to
 `cluster-build/ops/activate.sh`: the jar is kept as a release in `~/ai-env/git-agent/releases` (newest 3)
 and copied into `~/ai-env/git-agent`, `./restart.sh` restarts the daemon, and `ops/smoke.sh git-agent`
-checks health, Ollama and all 13 MCP tools; a failed smoke test puts the previous release back.
+checks health, Ollama and all 14 MCP tools; a failed smoke test puts the previous release back.
 `./deploy.sh --rollback` goes back one release, `--list` shows them. Since 2026-11-14 a local
 `bootJar` no longer replaces the jar the service runs. Claude runs `deploy.sh` only after the user
 approves each deploy.
@@ -92,7 +92,7 @@ src/main/java/com/lantz/gitagent/
 │                                  the server; startProposalBranch(); pushProposalBranch(); remove();
 │                                  newRunId() = timestamp + random suffix
 ├── mcp/
-│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all thirteen tools;
+│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all fourteen tools;
 │                                  mcpServerName() = "git-agent"; every handler goes through
 │                                  run(), which records the call in ToolRunTracker
 ├── forgejo/
@@ -103,6 +103,10 @@ src/main/java/com/lantz/gitagent/
 ├── pulls/
 │   ├── IssueForm.java             The job an issue asks for: ### Tool / ### Ref / ### Description
 │   ├── IssueQueue.java            The queue: labelled issues, one at a time; claim, run, open the PR
+│   ├── PullScanner.java           git-agent's open PRs: labels, fork-branch cleanup, the next task
+│   ├── PullTriage.java            What a PR needs, from its comments, reviews and checks (markers)
+│   ├── RepoNames.java             Forgejo's repo names ↔ git-agent.repos keys
+│   ├── Worker.java                The one scheduled loop: an issue first, else a PR's task
 │   └── WriteBackRunner.java       Runs a job with fix_issue / document_file / add_unit_tests /
 │                                  generate_with_plan
 ├── status/
@@ -124,6 +128,8 @@ src/main/java/com/lantz/gitagent/
 │   │                              FAILED / SKIPPED (disabled, or ./gradlew missing); output tail
 │   ├── RepoReadTools.java         git_ls_tree / git_cat_file / git_for_each_ref: JSON reads of the
 │   │                              bare cache (Spock)
+│   ├── PullReviser.java           Changes a PR's fork branch: merge the base, planner picks files,
+│   │                              coder rewrites, build check, one new commit pushed
 │   ├── ApplyChangeTool.java       git_apply_files: reviewed whole files → base-blob check → build
 │   │                              check → commit + push git-agent/apply/<branch>/<run> (Spock)
 │   ├── ReviewFileTool.java        Read-only: ReviewPipeline on one file
@@ -178,6 +184,7 @@ src/main/java/com/lantz/gitagent/
 | `git_cat_file` | `RepoReadTools` | Read-only | None. `ref` `repo:branch:path` → JSON `{path, blob, content}` (≤ 1 MB, text only) |
 | `git_for_each_ref` | `RepoReadTools` | Read-only | None. optional `repo` → JSON `{repos:[{repo, branches:[{branch, source, sourceExists, merged, ahead, commit, date, subject}]} \| {repo, error}]}`, oldest first, every repo (fetched) or one (Spock's "git-agent branches") |
 | `git_push_delete` | `ApplyChangeTool` | Write-back | None. `ref` `repo:git-agent/…` → deletes that branch from the server → JSON `{branch, deleted}`; any other branch is refused (Spock's "Discard branch") |
+| `revise_pr` | `PullScanner.request` | Write-back | None at once: posts `/git-agent <instructions>` on one of git-agent's open PRs (`repo`, `pr`, `instructions`), which the scanner answers like a comment of yours |
 | `git_apply_files` | `ApplyChangeTool` | Write-back | None. `files` (JSON string `[{path, content, base}]`) → base-blob check → write → build check → commit + push `git-agent/apply/<branch>/<run>` → JSON `{branch, commit, build, buildOutput?, files[]}` or `{error[, conflicts[]]}` |
 
 **Spock's repo tools** (2026-11-10). Spock reaches them through the router's `/mcp`. They are named
@@ -363,7 +370,7 @@ declarations, rewrites the planned files from their current content, builds and 
 commits `feat: <change> [git-agent]` on the current branch. The report gives `git reset --hard
 <previous>` to undo. The app's description comes from create_app's first commit subject.
 
-## Pull-request flow (enhancement #4, phase B; on since 2026-11-20)
+## Pull-request flow (enhancement #4, phases B and C; on since 2026-11-20)
 
 Plan: `cluster-build/ops/forgejo/PULL_REQUESTS.md`. On with `git-agent.pulls.enabled=true`, which
 needs `git-agent.ssh-key=${user.home}/.ssh/id_git_agent` (git-agent pushes to its own fork as
@@ -387,8 +394,21 @@ pushes its branch to origin (`GitWorkspace.pushToOrigin`) until Spock moves to p
 - **Handed back** (`needs-you`, the `git-agent` label removed, and a comment saying why): an issue
   it can't read, a run that failed, or one with nothing to propose. Add the label again to retry.
 - Nothing is kept on git-agent's disk; the labels are the state.
-- Still to come (phase C): the scanner that repairs failing CI and answers reviews, and deleting
-  fork branches after a merge.
+- **The scanner (phase C).** When no issue waits, the worker (`Worker`, every `poll-interval`)
+  gives git-agent's open PRs a turn (`PullScanner`): it deletes the fork branch of each PR closed or
+  merged, sets each open PR's labels to match its state (`ci-failing` when its newest commit's check
+  failed; `needs-you` when it's green, or stopped, and nothing is asked), and does the first task
+  one needs (`PullTriage`): a comment starting `/git-agent` (from anyone, or `revise_pr`), then a
+  "Request changes" review (its text and line comments), then a failed check on the newest
+  commit. `PullReviser` clones the PR's branch from the fork, merges the base branch in (a conflict
+  is left to you), lets the planner pick files, has the coder rewrite them, runs the build check
+  (one retry), and pushes one new commit (never a force push). A repair reads the check's output
+  from `git-agent.pulls.ci-logs` (`~/ai-env/ci/logs/<repo>-<commit>.log`, written by
+  cluster-build's `ops/ci/ci-check.sh`); without it, git-agent says so and changes nothing.
+- **Markers instead of state.** Each reply carries a hidden `<!-- git-agent answered=ci:<sha> -->`,
+  `…=review:<id>` or `…=comment:<id>`, and nothing is answered twice. After `max-rounds` (5)
+  answers on a PR git-agent comments once (`<!-- git-agent cap -->`) and stops until a new
+  `/git-agent` comment starts the count again.
 
 ## Agent Skills
 
@@ -485,6 +505,9 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `git-agent.pulls.poll-interval` | `PT1M` | How often the labelled issues are read |
 | `git-agent.pulls.label` | `git-agent` | The label that queues an issue and marks git-agent's PRs |
 | `git-agent.pulls.reviewers` | `brian` | Asked to review every PR git-agent opens (Forgejo's requested reviewers), so it waits on their approval |
+| `git-agent.pulls.max-rounds` | `5` | Answers (repairs plus revisions) per PR before it stops until asked again |
+| `git-agent.pulls.trigger` | `/git-agent` | The comment prefix that asks for a revision |
+| `git-agent.pulls.ci-logs` | `${user.home}/ai-env/ci/logs` | Where CI saves each check's output; a repair reads the failed one |
 
 ### Skills
 

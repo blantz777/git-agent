@@ -59,6 +59,59 @@ public class ForgejoClient {
    */
   public record Pull(int number, String url) {}
 
+  /**
+   * An open pull request git-agent opened.
+   *
+   * @param repo the repo's name in the organization
+   * @param number its number
+   * @param title its title
+   * @param body its description, or {@code ""}
+   * @param branch the branch in git-agent's fork
+   * @param sha the branch's newest commit
+   * @param base the branch it merges into
+   * @param labels its label names
+   * @param url its page
+   */
+  public record PullInfo(
+      String repo,
+      int number,
+      String title,
+      String body,
+      String branch,
+      String sha,
+      String base,
+      List<String> labels,
+      String url) {}
+
+  /**
+   * A submitted review.
+   *
+   * @param id its id
+   * @param state {@code APPROVED}, {@code REQUEST_CHANGES}, {@code COMMENT}, {@code REQUEST_REVIEW}
+   * @param body its overall text
+   * @param author who wrote it
+   * @param dismissed whether it was dismissed
+   */
+  public record Review(long id, String state, String body, String author, boolean dismissed) {}
+
+  /**
+   * A review's comment on a line.
+   *
+   * @param path the file
+   * @param line the line it's on
+   * @param body the comment
+   */
+  public record LineComment(String path, int line, String body) {}
+
+  /**
+   * A comment on an issue or pull request.
+   *
+   * @param id its id
+   * @param author who wrote it
+   * @param body its text
+   */
+  public record Comment(long id, String author, String body) {}
+
   private final String api;
   private final Supplier<String> token;
   private final String org;
@@ -220,6 +273,161 @@ public class ForgejoClient {
     ObjectNode request = JSON.createObjectNode();
     reviewers.forEach(request.putArray("reviewers")::add);
     call("POST", repoPath(repo) + "/pulls/" + number + "/requested_reviewers", request);
+  }
+
+  /**
+   * The open pull requests git-agent opened in a repo.
+   *
+   * @param repo the repo's name in the organization
+   * @return the pull requests
+   */
+  public List<PullInfo> openPulls(String repo) {
+    List<PullInfo> pulls = new ArrayList<>();
+    call("GET", repoPath(repo) + "/pulls?state=open&limit=50", null)
+        .forEach(
+            p -> {
+              if (forkOwner.equals(p.path("user").path("login").asText())) {
+                List<String> labels = new ArrayList<>();
+                p.path("labels").forEach(l -> labels.add(l.path("name").asText()));
+                pulls.add(
+                    new PullInfo(
+                        repo,
+                        p.path("number").asInt(),
+                        p.path("title").asText(),
+                        p.path("body").isTextual() ? p.path("body").asText() : "",
+                        p.path("head").path("ref").asText(),
+                        p.path("head").path("sha").asText(),
+                        p.path("base").path("ref").asText(),
+                        List.copyOf(labels),
+                        p.path("html_url").asText()));
+              }
+            });
+    return pulls;
+  }
+
+  /**
+   * The fork branches of git-agent's recently closed or merged pull requests that still exist
+   * (Forgejo shows a deleted branch as {@code refs/pull/N/head}).
+   *
+   * @param repo the repo's name in the organization
+   * @return the branch names
+   */
+  public List<String> closedPullBranches(String repo) {
+    List<String> branches = new ArrayList<>();
+    call("GET", repoPath(repo) + "/pulls?state=closed&limit=20", null)
+        .forEach(
+            p -> {
+              String ref = p.path("head").path("ref").asText();
+              if (forkOwner.equals(p.path("user").path("login").asText())
+                  && !ref.startsWith("refs/")) {
+                branches.add(ref);
+              }
+            });
+    return branches;
+  }
+
+  /**
+   * Deletes a branch of git-agent's fork.
+   *
+   * @param repo the repo's name
+   * @param branch the branch
+   * @return whether it was deleted ({@code false} when it was already gone)
+   */
+  public boolean deleteForkBranch(String repo, String branch) {
+    try {
+      call(
+          "DELETE",
+          "/repos/"
+              + forkOwner
+              + "/"
+              + repo
+              + "/branches/"
+              + URLEncoder.encode(branch, StandardCharsets.UTF_8),
+          null);
+      return true;
+    } catch (ForgejoException e) {
+      if (e.status() == 404) {
+        return false;
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * The combined state of a commit's checks.
+   *
+   * @param repo the repo's name in the organization
+   * @param sha the commit
+   * @return {@code success}, {@code pending}, {@code failure}, {@code error}, or {@code ""} for
+   *     none
+   */
+  public String checks(String repo, String sha) {
+    return call("GET", repoPath(repo) + "/commits/" + sha + "/status", null).path("state").asText();
+  }
+
+  /**
+   * A pull request's reviews, oldest first.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the pull request
+   * @return the reviews
+   */
+  public List<Review> reviews(String repo, int number) {
+    List<Review> reviews = new ArrayList<>();
+    call("GET", repoPath(repo) + "/pulls/" + number + "/reviews", null)
+        .forEach(
+            r ->
+                reviews.add(
+                    new Review(
+                        r.path("id").asLong(),
+                        r.path("state").asText(),
+                        r.path("body").asText(),
+                        r.path("user").path("login").asText(),
+                        r.path("dismissed").asBoolean())));
+    return reviews;
+  }
+
+  /**
+   * A review's comments on lines.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the pull request
+   * @param review the review's id
+   * @return the comments
+   */
+  public List<LineComment> reviewComments(String repo, int number, long review) {
+    List<LineComment> comments = new ArrayList<>();
+    call("GET", repoPath(repo) + "/pulls/" + number + "/reviews/" + review + "/comments", null)
+        .forEach(
+            c -> {
+              int line = c.path("position").asInt();
+              comments.add(
+                  new LineComment(
+                      c.path("path").asText(),
+                      line > 0 ? line : c.path("original_position").asInt(),
+                      c.path("body").asText()));
+            });
+    return comments;
+  }
+
+  /**
+   * The comments on an issue or pull request, oldest first.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the issue or pull request
+   * @return the comments
+   */
+  public List<Comment> comments(String repo, int number) {
+    List<Comment> comments = new ArrayList<>();
+    call("GET", repoPath(repo) + "/issues/" + number + "/comments?limit=100", null)
+        .forEach(
+            c ->
+                comments.add(
+                    new Comment(
+                        c.path("id").asLong(),
+                        c.path("user").path("login").asText(),
+                        c.path("body").asText())));
+    return comments;
   }
 
   private String repoPath(String repo) {

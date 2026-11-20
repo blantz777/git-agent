@@ -11,12 +11,9 @@ import com.lantz.gitagent.git.GitRef;
 import com.lantz.gitagent.status.ToolRunTracker;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
@@ -82,7 +79,7 @@ public class IssueQueue {
       throw new IllegalArgumentException("Not a write-back tool: " + tool);
     }
     String repo = GitRef.parse(ref).repo();
-    String forgejoRepo = forgejoNames().inverse(repo);
+    String forgejoRepo = RepoNames.of(props.getRepos()).forgejoName(repo);
     IssueForm.Job job = new IssueForm.Job(tool, ref, description == null ? "" : description);
     int ahead = waiting().size();
     Issue issue =
@@ -109,7 +106,7 @@ public class IssueQueue {
    */
   public List<Issue> waiting() {
     List<Issue> issues = new ArrayList<>();
-    for (String repo : forgejoNames().names.keySet()) {
+    for (String repo : RepoNames.of(props.getRepos()).byForgejoName().keySet()) {
       try {
         forgejo.openIssues(repo, label()).stream()
             .filter(i -> !i.has(PR_OPEN))
@@ -125,22 +122,25 @@ public class IssueQueue {
     return issues;
   }
 
-  /** Works the first waiting issue, if the queue is on; the next poll takes the one after. */
-  @Scheduled(
-      fixedDelayString = "${git-agent.pulls.poll-interval:PT1M}",
-      initialDelayString = "${git-agent.pulls.poll-interval:PT1M}")
-  public void poll() {
+  /**
+   * Works the first waiting issue, if the queue is on.
+   *
+   * @return whether there was one
+   */
+  public boolean workNext() {
     if (!enabled()) {
-      return;
+      return false;
     }
     List<Issue> waiting = waiting();
-    if (!waiting.isEmpty()) {
-      work(waiting.get(0));
+    if (waiting.isEmpty()) {
+      return false;
     }
+    work(waiting.get(0));
+    return true;
   }
 
   private void work(Issue issue) {
-    String repo = forgejoNames().names.get(issue.repo());
+    String repo = RepoNames.of(props.getRepos()).key(issue.repo());
     IssueForm.Job job;
     try {
       job = IssueForm.parse(issue, repo);
@@ -246,28 +246,5 @@ public class IssueQueue {
     List<String> out = new ArrayList<>(labels);
     out.remove(label);
     return out;
-  }
-
-  // Forgejo's repo name (the URL's last part) ↔ git-agent's name for it (git-agent.repos key).
-  private Names forgejoNames() {
-    Map<String, String> names = new LinkedHashMap<>();
-    props
-        .getRepos()
-        .forEach(
-            (key, url) ->
-                names.put(
-                    url.replaceAll("/+$", "").replaceAll(".*/", "").replaceAll("\\.git$", ""),
-                    key));
-    return new Names(names);
-  }
-
-  private record Names(Map<String, String> names) {
-    String inverse(String key) {
-      return names.entrySet().stream()
-          .filter(e -> e.getValue().equals(key))
-          .map(Map.Entry::getKey)
-          .findFirst()
-          .orElseThrow(() -> new IllegalArgumentException("Unknown repo: " + key));
-    }
   }
 }

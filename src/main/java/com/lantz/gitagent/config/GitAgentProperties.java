@@ -522,6 +522,64 @@ public class GitAgentProperties {
     private Duration pollInterval = Duration.ofMinutes(1);
     private String label = "git-agent";
     private List<String> reviewers = new ArrayList<>(List.of("brian"));
+    private int maxRounds = 5;
+    private String trigger = "/git-agent";
+    private String ciLogs = "";
+
+    /**
+     * Returns how many times git-agent answers on one pull request (CI repairs plus revisions)
+     * before it stops until asked again.
+     *
+     * @return the rounds
+     */
+    public int getMaxRounds() {
+      return maxRounds;
+    }
+
+    /**
+     * Sets the rounds per pull request.
+     *
+     * @param maxRounds the rounds
+     */
+    public void setMaxRounds(int maxRounds) {
+      this.maxRounds = maxRounds;
+    }
+
+    /**
+     * Returns the comment prefix that asks git-agent to revise a pull request.
+     *
+     * @return the prefix
+     */
+    public String getTrigger() {
+      return trigger;
+    }
+
+    /**
+     * Sets the comment prefix.
+     *
+     * @param trigger the prefix
+     */
+    public void setTrigger(String trigger) {
+      this.trigger = trigger;
+    }
+
+    /**
+     * Returns the folder where CI saves each check's output as {@code <repo>-<commit>.log}.
+     *
+     * @return the folder, or blank for none
+     */
+    public String getCiLogs() {
+      return ciLogs;
+    }
+
+    /**
+     * Sets the CI log folder.
+     *
+     * @param ciLogs the folder
+     */
+    public void setCiLogs(String ciLogs) {
+      this.ciLogs = ciLogs;
+    }
 
     /**
      * Returns who is asked to review each pull request git-agent opens.

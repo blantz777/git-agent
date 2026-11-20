@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.gitagent.git.GitWorkspace;
 import com.lantz.gitagent.pulls.IssueQueue;
+import com.lantz.gitagent.pulls.PullScanner;
 import com.lantz.gitagent.status.ToolRun;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
@@ -45,6 +46,7 @@ class GitAgentMcpToolsTest {
   ApplyChangeTool apply = mock(ApplyChangeTool.class);
   ToolRunTracker tracker = new ToolRunTracker();
   IssueQueue queue = mock(IssueQueue.class);
+  PullScanner scanner = mock(PullScanner.class);
   GitAgentMcpTools tools;
   Map<String, ToolDefinition> byName;
 
@@ -63,7 +65,8 @@ class GitAgentMcpToolsTest {
             tracker,
             new RepoReadTools(mock(GitWorkspace.class)),
             apply,
-            queue);
+            queue,
+            scanner);
     byName =
         tools.toolDefinitions().stream()
             .collect(Collectors.toMap(ToolDefinition::name, Function.identity()));
@@ -104,6 +107,16 @@ class GitAgentMcpToolsTest {
     assertThat(call("generate_with_plan", args("ref", "spock:master:B.java", "description", "a B")))
         .contains("#12");
     org.mockito.Mockito.verifyNoInteractions(fix, document, addTests, generate);
+  }
+
+  @Test
+  void revisePrAsksThroughThePullRequest() throws Exception {
+    when(scanner.request("spock", 8, "Call it Foo")).thenReturn("Asked for a revision");
+
+    assertThat(call("revise_pr", args("repo", "spock", "pr", "8", "instructions", "Call it Foo")))
+        .isEqualTo("Asked for a revision");
+    assertThat(matches("revise_pr", "please revise_pr 8")).isTrue();
+    assertThat(matches("revise_pr", "revise this")).isFalse();
   }
 
   @Test
@@ -160,7 +173,8 @@ class GitAgentMcpToolsTest {
             "git_cat_file",
             "git_for_each_ref",
             "git_apply_files",
-            "git_push_delete");
+            "git_push_delete",
+            "revise_pr");
     assertThat(tools.toolDefinitions()).allSatisfy(d -> assertThat(d.description()).isNotBlank());
     assertThat(byName.get("fix_issue").parameters())
         .extracting(ToolParameter::name)

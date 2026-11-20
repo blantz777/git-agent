@@ -43,7 +43,7 @@ class GitAgentApplicationTest {
 
   @Test
   void contextLoads() {
-    assertThat(tools.toolDefinitions()).hasSize(13);
+    assertThat(tools.toolDefinitions()).hasSize(14);
     assertThat(workspace.resolve("repos")).isDirectory();
   }
 
@@ -58,7 +58,7 @@ class GitAgentApplicationTest {
         .andExpect(jsonPath("$.service.name").value("git-agent"))
         .andExpect(jsonPath("$.service.startedAt").isString())
         .andExpect(jsonPath("$.config.ollama.roles.critic.url").value("http://127.0.0.1:1"))
-        .andExpect(jsonPath("$.tools.length()").value(13))
+        .andExpect(jsonPath("$.tools.length()").value(14))
         .andExpect(jsonPath("$.runs.recent").isArray());
     mvc.perform(get("/api/status/ollama"))
         .andExpect(status().isOk())

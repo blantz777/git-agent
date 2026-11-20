@@ -159,6 +159,107 @@ class ForgejoClientTest {
   }
 
   @Test
+  void gitAgentsOpenPulls() {
+    answer(
+        "GET /api/v1/repos/ai/spock/pulls?state=open&limit=50",
+        200,
+        """
+        [{"number": 8, "title": "fix", "body": "report", "html_url": "u8",
+          "user": {"login": "git-agent"},
+          "head": {"ref": "git-agent/fix-issue/master/1", "sha": "abc"},
+          "base": {"ref": "master"}, "labels": [{"name": "git-agent"}]},
+         {"number": 9, "title": "mine", "body": null, "html_url": "u9",
+          "user": {"login": "brian"},
+          "head": {"ref": "brian-patch", "sha": "def"}, "base": {"ref": "master"}, "labels": []}]
+        """);
+
+    assertThat(client.openPulls("spock"))
+        .containsExactly(
+            new ForgejoClient.PullInfo(
+                "spock",
+                8,
+                "fix",
+                "report",
+                "git-agent/fix-issue/master/1",
+                "abc",
+                "master",
+                List.of("git-agent"),
+                "u8"));
+  }
+
+  @Test
+  void closedPullsBranchesAndTheirCleanup() {
+    answer(
+        "GET /api/v1/repos/ai/spock/pulls?state=closed&limit=20",
+        200,
+        """
+        [{"number": 8, "user": {"login": "git-agent"}, "head": {"ref": "refs/pull/8/head"}},
+         {"number": 7, "user": {"login": "git-agent"}, "head": {"ref": "git-agent/doc/master/2"}},
+         {"number": 6, "user": {"login": "brian"}, "head": {"ref": "brian-patch"}}]
+        """);
+    answer("DELETE /api/v1/repos/git-agent/spock/branches/git-agent%2Fdoc%2Fmaster%2F2", 204, "");
+
+    assertThat(client.closedPullBranches("spock")).containsExactly("git-agent/doc/master/2");
+    assertThat(client.deleteForkBranch("spock", "git-agent/doc/master/2")).isTrue();
+    // Gone already: nothing to delete.
+    assertThat(client.deleteForkBranch("spock", "git-agent/gone")).isFalse();
+  }
+
+  @Test
+  void aCommitsChecks() {
+    answer(
+        "GET /api/v1/repos/ai/spock/commits/abc/status",
+        200,
+        """
+        {"state": "failure", "statuses": [
+          {"context": "check / check (pull_request)", "status": "failure",
+           "target_url": "/ai/spock/actions/runs/9/jobs/0", "description": "Failing after 3m"}]}
+        """);
+    answer(
+        "GET /api/v1/repos/ai/spock/commits/def/status",
+        200,
+        "{\"state\": \"\", \"statuses\": null}");
+
+    assertThat(client.checks("spock", "abc")).isEqualTo("failure");
+    assertThat(client.checks("spock", "def")).isEmpty();
+  }
+
+  @Test
+  void reviewsTheirCommentsAndIssueComments() {
+    answer(
+        "GET /api/v1/repos/ai/spock/pulls/8/reviews",
+        200,
+        """
+        [{"id": 2, "state": "REQUEST_REVIEW", "body": "", "user": {"login": "brian"},
+          "dismissed": false},
+         {"id": 3, "state": "REQUEST_CHANGES", "body": "Shorter, please",
+          "user": {"login": "brian"}, "dismissed": false}]
+        """);
+    answer(
+        "GET /api/v1/repos/ai/spock/pulls/8/reviews/3/comments",
+        200,
+        """
+        [{"path": "src/A.java", "position": 12, "body": "Too long"},
+         {"path": "src/B.java", "position": 0, "original_position": 4, "body": "Why?"}]
+        """);
+    answer(
+        "GET /api/v1/repos/ai/spock/issues/8/comments?limit=100",
+        200,
+        "[{\"id\": 140, \"user\": {\"login\": \"brian\"}, \"body\": \"/git-agent rename it\"}]");
+
+    assertThat(client.reviews("spock", 8))
+        .containsExactly(
+            new ForgejoClient.Review(2, "REQUEST_REVIEW", "", "brian", false),
+            new ForgejoClient.Review(3, "REQUEST_CHANGES", "Shorter, please", "brian", false));
+    assertThat(client.reviewComments("spock", 8, 3))
+        .containsExactly(
+            new ForgejoClient.LineComment("src/A.java", 12, "Too long"),
+            new ForgejoClient.LineComment("src/B.java", 4, "Why?"));
+    assertThat(client.comments("spock", 8))
+        .containsExactly(new ForgejoClient.Comment(140, "brian", "/git-agent rename it"));
+  }
+
+  @Test
   void failuresSayWhatFailed() {
     answer("POST /api/v1/repos/ai/spock/issues/7/comments", 403, "{\"message\": \"forbidden\"}");
 

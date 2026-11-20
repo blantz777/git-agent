@@ -1,0 +1,225 @@
+package com.lantz.gitagent.pulls;
+
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.forgejo.ForgejoClient;
+import com.lantz.gitagent.forgejo.ForgejoClient.PullInfo;
+import com.lantz.gitagent.forgejo.ForgejoException;
+import com.lantz.gitagent.status.ToolRunTracker;
+import com.lantz.gitagent.tools.PullReviser;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * Looks after git-agent's open pull requests: deletes the fork branches of closed ones, keeps each
+ * open one's labels in step with its state ({@code ci-failing}, {@code needs-you}), and does the
+ * first task one of them needs ({@link PullTriage}): a revision for a {@code /git-agent} comment or
+ * a "Request changes" review, a repair for a failed check (from the output CI saved), or a last
+ * comment when a pull request has had its rounds. Every reply carries the marker of what it
+ * answered.
+ */
+@Component
+public class PullScanner {
+
+  /** Lines of a CI log's end given to the repair. */
+  static final int CI_LOG_LINES = 150;
+
+  private static final Logger log = LoggerFactory.getLogger(PullScanner.class);
+
+  private final GitAgentProperties props;
+  private final ForgejoClient forgejo;
+  private final ToolRunTracker tracker;
+  private final PullReviser reviser;
+
+  /**
+   * Creates the scanner.
+   *
+   * @param props the repos and {@code git-agent.pulls.*}
+   * @param forgejo the Forgejo API, as git-agent
+   * @param tracker records each revision for the status page
+   * @param reviser changes a pull request
+   */
+  public PullScanner(
+      GitAgentProperties props,
+      ForgejoClient forgejo,
+      ToolRunTracker tracker,
+      PullReviser reviser) {
+    this.props = props;
+    this.forgejo = forgejo;
+    this.tracker = tracker;
+    this.reviser = reviser;
+  }
+
+  /**
+   * One pass: clean up and label every repo's pull requests, then do the first task found.
+   *
+   * @return whether there was a task
+   */
+  public boolean workNext() {
+    GitAgentProperties.Pulls cfg = props.getPulls();
+    String self = props.getForgejo().getForkOwner();
+    PullInfo chosen = null;
+    PullTriage.Task task = null;
+    for (String repo : RepoNames.of(props.getRepos()).byForgejoName().keySet()) {
+      try {
+        for (String branch : forgejo.closedPullBranches(repo)) {
+          if (forgejo.deleteForkBranch(repo, branch)) {
+            log.info(
+                "PullScanner: deleted {}'s fork branch {} (pull request closed)", repo, branch);
+          }
+        }
+        for (PullInfo pr : forgejo.openPulls(repo)) {
+          PullTriage.Decision d =
+              PullTriage.decide(
+                  pr,
+                  forgejo.checks(repo, pr.sha()),
+                  forgejo.reviews(repo, pr.number()),
+                  id -> forgejo.reviewComments(repo, pr.number(), id),
+                  forgejo.comments(repo, pr.number()),
+                  self,
+                  cfg.getTrigger(),
+                  cfg.getLabel(),
+                  cfg.getMaxRounds());
+          if (!new HashSet<>(d.labels()).equals(new HashSet<>(pr.labels()))) {
+            forgejo.setLabels(repo, pr.number(), d.labels());
+          }
+          if (chosen == null && d.task() != null) {
+            chosen = pr;
+            task = d.task();
+          }
+        }
+      } catch (ForgejoException e) {
+        log.warn("PullScanner: can't read {}'s pull requests: {}", repo, e.getMessage());
+      }
+    }
+    if (chosen == null) {
+      return false;
+    }
+    act(chosen, task);
+    return true;
+  }
+
+  /**
+   * Asks git-agent to revise one of its open pull requests, as a {@code /git-agent} comment the
+   * scanner then answers like yours ({@code revise_pr}).
+   *
+   * @param repo git-agent's name for the repo
+   * @param number the pull request
+   * @param instructions what to change
+   * @return where the request is
+   * @throws IllegalArgumentException if the repo is unknown, the pull request isn't an open one of
+   *     git-agent's, or there are no instructions
+   */
+  public String request(String repo, int number, String instructions) {
+    if (instructions == null || instructions.isBlank()) {
+      throw new IllegalArgumentException("Say what to change: the instructions are empty");
+    }
+    String forgejoRepo = RepoNames.of(props.getRepos()).forgejoName(repo);
+    PullInfo pr =
+        forgejo.openPulls(forgejoRepo).stream()
+            .filter(p -> p.number() == number)
+            .findFirst()
+            .orElseThrow(
+                () ->
+                    new IllegalArgumentException(
+                        repo + " has no open git-agent pull request #" + number));
+    forgejo.comment(
+        forgejoRepo, number, props.getPulls().getTrigger() + " " + instructions.strip());
+    return "Asked for a revision of pull request #"
+        + number
+        + " ("
+        + pr.url()
+        + "). git-agent answers on the pull request when it gets to it, after any waiting issues.";
+  }
+
+  private void act(PullInfo pr, PullTriage.Task task) {
+    String repo = pr.repo();
+    if (task.kind() == PullTriage.Kind.CAP) {
+      forgejo.comment(
+          repo,
+          pr.number(),
+          "git-agent has answered on this pull request "
+              + props.getPulls().getMaxRounds()
+              + " times and stops here. Comment `"
+              + props.getPulls().getTrigger()
+              + " <what to do>` to have it try again.\n\n"
+              + PullTriage.CAP_MARKER);
+      return;
+    }
+    String what =
+        task.kind() == PullTriage.Kind.CI_REPAIR
+            ? "the failed check on " + pr.sha().substring(0, Math.min(7, pr.sha().length()))
+            : task.answers().replace(':', ' ');
+    String request = task.instructions();
+    if (task.kind() == PullTriage.Kind.CI_REPAIR) {
+      String output = ciLog(repo, pr.sha());
+      if (output == null) {
+        reply(
+            pr,
+            task,
+            "The check failed on `"
+                + pr.sha()
+                + "`, but git-agent can't read its output (no CI log for it), so it changed"
+                + " nothing.");
+        return;
+      }
+      request =
+          "The pull request's CI check failed. Fix the code so the check passes. The end of the"
+              + " check's output:\n\n```\n"
+              + output
+              + "\n```";
+    }
+    String key = RepoNames.of(props.getRepos()).key(repo);
+    PullReviser.Outcome[] outcome = new PullReviser.Outcome[1];
+    String revision = request;
+    try {
+      tracker.track(
+          "revise_pr",
+          JsonNodeFactory.instance.objectNode().put("pr", pr.url()).put("for", what),
+          () -> {
+            outcome[0] = reviser.revise(key, pr, revision, what);
+            return outcome[0].summary();
+          });
+      reply(
+          pr,
+          task,
+          (outcome[0].pushed()
+                  ? "git-agent revised this pull request for " + what + ".\n\n"
+                  : "git-agent looked at " + what + " and changed nothing.\n\n")
+              + outcome[0].summary());
+    } catch (Exception e) {
+      log.warn("PullScanner: revising {}#{} failed", repo, pr.number(), e);
+      reply(pr, task, "git-agent's revision for " + what + " failed: " + e.getMessage());
+    }
+  }
+
+  private void reply(PullInfo pr, PullTriage.Task task, String text) {
+    forgejo.comment(pr.repo(), pr.number(), text + "\n\n" + PullTriage.marker(task.answers()));
+  }
+
+  // The end of the output CI saved for this commit, or null.
+  private String ciLog(String repo, String sha) {
+    String dir = props.getPulls().getCiLogs();
+    if (dir == null || dir.isBlank()) {
+      return null;
+    }
+    Path file = Path.of(dir).resolve(repo + "-" + sha + ".log");
+    try {
+      if (!Files.isRegularFile(file)) {
+        return null;
+      }
+      List<String> lines = Files.readAllLines(file);
+      return String.join(
+          "\n", lines.subList(Math.max(0, lines.size() - CI_LOG_LINES), lines.size()));
+    } catch (IOException e) {
+      log.warn("PullScanner: can't read {}: {}", file, e.getMessage());
+      return null;
+    }
+  }
+}

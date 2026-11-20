@@ -120,7 +120,7 @@ class IssueQueueTest {
     when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
         .thenReturn(new ForgejoClient.Pull(4, "https://f/ai/spock/pulls/4"));
 
-    queue.poll();
+    queue.workNext();
 
     assertThat(ran)
         .containsExactly(new IssueForm.Job("fix_issue", "spock:master:src/A.java", "Fix the null"));
@@ -172,7 +172,7 @@ class IssueQueueTest {
         .thenReturn(List.of(issue("spock", 7, "Please fix it")));
     when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
 
-    queue.poll();
+    queue.workNext();
 
     assertThat(ran).isEmpty();
     verify(forgejo).comment(eq("spock"), eq(7), contains("### Tool"));
@@ -185,7 +185,7 @@ class IssueQueueTest {
     when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));
     when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
 
-    queue.poll();
+    queue.workNext();
 
     verify(forgejo).comment(eq("spock"), eq(7), contains("the build broke"));
     verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
@@ -199,7 +199,7 @@ class IssueQueueTest {
     when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));
     when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
 
-    queue.poll();
+    queue.workNext();
 
     verify(forgejo).comment(eq("spock"), eq(7), contains("identical content"));
     verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
@@ -212,7 +212,7 @@ class IssueQueueTest {
     when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
         .thenThrow(new ForgejoException("POST /pulls → 409", 409, null));
 
-    queue.poll();
+    queue.workNext();
 
     verify(forgejo).comment(eq("spock"), eq(7), contains("409"));
     verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
@@ -226,7 +226,7 @@ class IssueQueueTest {
     when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
         .thenReturn(new ForgejoClient.Pull(4, "u4"));
 
-    queue.poll();
+    queue.workNext();
 
     verify(forgejo).setLabels("spock", 7, List.of("git-agent", "in-progress"));
     verify(forgejo).comment(eq("spock"), eq(7), contains("again (it restarted"));
@@ -237,7 +237,7 @@ class IssueQueueTest {
   void anEmptyQueueDoesNothing() {
     when(forgejo.openIssues(anyString(), eq("git-agent"))).thenReturn(List.of());
 
-    queue.poll();
+    queue.workNext();
 
     assertThat(ran).isEmpty();
     verify(forgejo, never()).setLabels(anyString(), anyInt(), any());
@@ -270,7 +270,7 @@ class IssueQueueTest {
   void nothingHappensWhenOff() {
     props.getPulls().setEnabled(false);
 
-    queue.poll();
+    queue.workNext();
 
     verify(forgejo, never()).openIssues(anyString(), anyString());
     verify(forgejo, never()).comment(anyString(), anyInt(), anyString());

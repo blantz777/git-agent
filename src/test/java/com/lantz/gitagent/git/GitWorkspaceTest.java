@@ -274,6 +274,31 @@ class GitWorkspaceTest {
   }
 
   @Test
+  void checkoutForkClonesGitAgentsBranchWithTheRepoAsUpstream() {
+    GitFixture fx = GitFixture.create(tmp.resolve("ai"));
+    File fork = tmp.resolve("git-agent/server.git").toFile();
+    fx.git.run(
+        tmp.toFile(), "clone", "--bare", "--quiet", fx.server.getAbsolutePath(), fork.getPath());
+    File seed = fx.newClone();
+    fx.git.run(seed, "checkout", "--quiet", "-b", "git-agent/fix/main/1");
+    GitFixture.write(seed, "fix.txt", "fixed\n");
+    fx.git.run(seed, "add", ".");
+    fx.git.run(seed, "commit", "--quiet", "-m", "fix");
+    fx.git.run(seed, "push", "--quiet", fork.getAbsolutePath(), "git-agent/fix/main/1");
+
+    File tree = fx.workspace.checkoutFork("demo", "git-agent/fix/main/1", "revise/1");
+
+    assertThat(new File(tree, "fix.txt")).hasContent("fixed");
+    assertThat(fx.git.run(tree, "remote", "get-url", "origin").strip())
+        .isEqualTo(fork.getAbsolutePath());
+    assertThat(fx.git.run(tree, "remote", "get-url", "upstream").strip())
+        .isEqualTo(fx.server.getAbsolutePath());
+    fx.workspace.remove(tree);
+    assertThatThrownBy(() -> fx.workspace.checkoutFork("demo", "git-agent/none", "revise/2"))
+        .isInstanceOf(com.lantz.gitagent.git.GitRunner.GitException.class);
+  }
+
+  @Test
   void forkUrlSwapsTheOwner() {
     assertThat(
             GitWorkspace.forkUrl(

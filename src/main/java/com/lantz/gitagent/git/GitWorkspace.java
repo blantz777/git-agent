@@ -197,6 +197,33 @@ public class GitWorkspace {
   }
 
   /**
+   * Clones a branch of git-agent's fork of a repo, to change a pull request: {@code origin} is the
+   * fork (where the branch is pushed back), {@code upstream} the repo itself (its base branches).
+   * Not cached: the branch exists only in the fork.
+   *
+   * @param repoName short repo name ({@code git-agent.repos} key)
+   * @param branch the fork's branch
+   * @param label unique label for this run
+   * @return the working clone root directory
+   */
+  public File checkoutFork(String repoName, String branch, String label) {
+    String url = remoteUrl(repoName);
+    String fork = forkUrl(url, props.getForgejo().getForkOwner());
+    File treeDir = GitRef.resolveInside(workDir, repoName + "/" + label);
+    treeDir.getParentFile().mkdirs();
+    log.info("GitWorkspace.checkoutFork: {} {} → {}", fork, branch, treeDir);
+    git.run(
+        treeDir.getParentFile(),
+        "clone",
+        "--quiet",
+        "--branch=" + branch,
+        fork,
+        treeDir.getAbsolutePath());
+    git.run(treeDir, "remote", "add", "upstream", url);
+    return treeDir;
+  }
+
+  /**
    * Creates and switches to the proposal branch inside a working clone, starting from the branch
    * that was checked out.
    *

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.gitagent.pulls.IssueQueue;
+import com.lantz.gitagent.pulls.PullScanner;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
 import com.lantz.gitagent.tools.ApplyChangeTool;
@@ -62,6 +63,7 @@ public class GitAgentMcpTools implements McpToolProvider {
    * @param applyChangeTool backs {@code git_apply_files}
    * @param issueQueue when on, a write-back tool call files an issue for git-agent's queue instead
    *     of running at once
+   * @param pullScanner backs {@code revise_pr}
    */
   public GitAgentMcpTools(
       ReviewFileTool reviewFileTool,
@@ -75,7 +77,8 @@ public class GitAgentMcpTools implements McpToolProvider {
       ToolRunTracker tracker,
       RepoReadTools repoReadTools,
       ApplyChangeTool applyChangeTool,
-      IssueQueue issueQueue) {
+      IssueQueue issueQueue,
+      PullScanner pullScanner) {
     this.issueQueue = issueQueue;
     this.reviewFileTool = reviewFileTool;
     this.documentFileTool = documentFileTool;
@@ -100,6 +103,7 @@ public class GitAgentMcpTools implements McpToolProvider {
     all.addAll(repoReadTools.definitions());
     all.add(buildApplyChangeTool(applyChangeTool));
     all.add(buildDiscardTool(applyChangeTool));
+    all.add(buildRevisePrTool(pullScanner));
     this.tools = List.copyOf(all);
   }
 
@@ -163,6 +167,29 @@ public class GitAgentMcpTools implements McpToolProvider {
                         args.path("ref").asText(),
                         args.path("files").asText(),
                         args.path("message").asText(""))));
+  }
+
+  private ToolDefinition buildRevisePrTool(PullScanner pullScanner) {
+    return ToolDefinition.of(
+        "revise_pr",
+        "Asks git-agent to revise one of its open pull requests: posts a /git-agent comment with"
+            + " the instructions, which git-agent answers on the pull request (a new commit and a"
+            + " reply) when it gets to it, after any waiting issues. Use this when the user wants"
+            + " changes to a pull request git-agent opened.",
+        List.of(
+            new ToolParameter("repo", "The repo, as in a ref, e.g. spock"),
+            new ToolParameter("pr", "The pull request's number"),
+            new ToolParameter("instructions", "What to change")),
+        prompt -> prompt.toLowerCase().contains("revise_pr"),
+        (args, memoryKey) ->
+            run(
+                "revise_pr",
+                args,
+                () ->
+                    pullScanner.request(
+                        args.path("repo").asText(),
+                        args.path("pr").asInt(),
+                        args.path("instructions").asText())));
   }
 
   private ToolDefinition buildDiscardTool(ApplyChangeTool applyChangeTool) {
