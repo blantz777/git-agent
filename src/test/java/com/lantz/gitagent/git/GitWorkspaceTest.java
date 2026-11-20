@@ -448,40 +448,4 @@ class GitWorkspaceTest {
     fx.git.run(clone, "merge", "--quiet", "--ff-only", "origin/" + branch);
     fx.git.run(clone, "push", "--quiet", "origin", "main");
   }
-
-  @Test
-  void sourceOf_readsTheBranchName() {
-    assertThat(GitWorkspace.sourceOf("git-agent/apply/main/20261111-1")).isEqualTo("main");
-    assertThat(GitWorkspace.sourceOf("git-agent/fix-issue/feature/x/r1")).isEqualTo("feature/x");
-    assertThat(GitWorkspace.sourceOf("git-agent/odd")).isNull();
-    assertThat(GitWorkspace.sourceOf("other/apply/main/r1")).isNull();
-  }
-
-  @Test
-  void mergedProposalBranches_onlyMergedOnesWithAnExistingSource() {
-    GitFixture fx = GitFixture.create(tmp);
-    fx.pushCommit("git-agent/apply/main/r1", "a.txt", "a\n", "merged one");
-    mergeIntoMain(fx, "git-agent/apply/main/r1");
-    fx.pushCommit("git-agent/apply/main/r2", "b.txt", "b\n", "unmerged");
-    fx.pushCommit("git-agent/odd", "c.txt", "c\n", "odd shape");
-    fx.pushCommit("git-agent/apply/gone/r3", "d.txt", "d\n", "source missing");
-    fx.pushCommit("feature/mine", "e.txt", "e\n", "not git-agent's");
-    assertThat(fx.workspace.mergedProposalBranches("demo"))
-        .containsExactly("git-agent/apply/main/r1");
-  }
-
-  @Test
-  void deleteProposalBranch_deletesOnlyGitAgentBranches() {
-    GitFixture fx = GitFixture.create(tmp);
-    fx.pushCommit("git-agent/apply/main/r1", "a.txt", "a\n", "proposal");
-    assertThat(fx.workspace.deleteProposalBranch("demo", "git-agent/apply/main/r1")).isTrue();
-    assertThat(fx.serverBranches()).doesNotContain("git-agent/apply/main/r1");
-    assertThat(fx.workspace.deleteProposalBranch("demo", "git-agent/apply/main/r1")).isFalse();
-    assertThatThrownBy(() -> fx.workspace.deleteProposalBranch("demo", "main"))
-        .hasMessageContaining("Only git-agent's own branches");
-    assertThatThrownBy(() -> fx.workspace.deleteProposalBranch("demo", "git-agent/"))
-        .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> fx.workspace.deleteProposalBranch("nope", "git-agent/x/main/r"))
-        .hasMessageContaining("Unknown repo");
-  }
 }

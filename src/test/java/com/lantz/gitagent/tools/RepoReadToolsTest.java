@@ -88,39 +88,4 @@ class RepoReadToolsTest {
     assertThat(tools.get("git_cat_file").hasTool("read the file")).isFalse();
     assertThat(tools.get("git_cat_file").hasTool("GIT_CAT_FILE demo:main:a")).isTrue();
   }
-
-  @Test
-  void forEachRef_listsBranchesPerRepo_andErrorsPerRepo() throws Exception {
-    when(workspace.repoNames()).thenReturn(List.of("demo", "gone", "broken"));
-    when(workspace.proposalBranches("demo"))
-        .thenReturn(
-            List.of(
-                new GitWorkspace.ProposalBranch(
-                    "git-agent/apply/main/r1", "main", true, 0, "abc", "2026-11-01T10:00:00Z", "a"),
-                new GitWorkspace.ProposalBranch(
-                    "git-agent/odd", null, false, -1, "def", "2026-11-02T10:00:00Z", "b")));
-    when(workspace.proposalBranches("gone"))
-        .thenThrow(new IllegalArgumentException("Unknown repo"));
-    when(workspace.proposalBranches("broken")).thenThrow(new IllegalStateException("git died"));
-    ArrayNode content = tools.get("git_for_each_ref").executeTool(JSON.createObjectNode(), "k");
-    JsonNode repos = JSON.readTree(content.get(0).path("text").asText()).path("repos");
-    JsonNode first = repos.path(0).path("branches").path(0);
-    assertThat(first.path("branch").asText()).isEqualTo("git-agent/apply/main/r1");
-    assertThat(first.path("merged").asBoolean()).isTrue();
-    assertThat(first.path("source").asText()).isEqualTo("main");
-    JsonNode odd = repos.path(0).path("branches").path(1);
-    assertThat(odd.path("merged").asBoolean()).isFalse();
-    assertThat(odd.path("source").isNull()).isTrue();
-    assertThat(repos.path(1).path("error").asText()).isEqualTo("Unknown repo");
-    assertThat(repos.path(1).has("branches")).isFalse();
-    assertThat(repos.path(2).path("error").asText()).isEqualTo("Read failed: git died");
-
-    ArrayNode one =
-        tools
-            .get("git_for_each_ref")
-            .executeTool(JSON.createObjectNode().put("repo", " demo "), "k");
-    assertThat(JSON.readTree(one.get(0).path("text").asText()).path("repos")).hasSize(1);
-    assertThat(tools.get("git_for_each_ref").hasTool("list my branches")).isFalse();
-    assertThat(tools.get("git_for_each_ref").hasTool("git_for_each_ref")).isTrue();
-  }
 }

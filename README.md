@@ -28,11 +28,17 @@ new repo from scratch in `{workspace}/new/` rather than operating on an existing
 | `generate_with_plan` | Write-back | Full Plan → Sanity-check → Code → Build → Review → Accept loop (up to 3 coder attempts) |
 | `create_app` | Scaffold | Generates a new React, React Native, or Spring Boot app (or any combination) from a description, builds it and repairs build errors |
 | `enhance_app` | Scaffold | Changes an app `create_app` made (adds what it missed, redoes what it got wrong), builds, repairs and commits |
-| `git_ls_tree`, `git_cat_file`, `git_for_each_ref` | Read-only | For Spock: list a branch's files, read one file, list git-agent's own branches; no model |
-| `git_apply_files`, `git_push_delete` | Write-back | For Spock: commit reviewed files to a proposal branch, delete a `git-agent/…` branch; no model |
+| `git_ls_tree`, `git_cat_file` | Read-only | For Spock: list a branch's files, read one file; no model |
+| `git_apply_files` | Write-back | For Spock: commit reviewed files and open a pull request; no model |
+| `git_list_pulls`, `git_close_pull` | Read-only / write-back | For Spock: list git-agent's open pull requests, close one unmerged; no model |
+| `revise_pr` | Write-back | Asks git-agent to revise one of its pull requests (a `/git-agent` comment it answers) |
 
-All write-back tools commit to a proposal branch named `git-agent/<tool>/<source-branch>/<timestamp>`
-and push it to origin. The human decides whether to merge or delete the branch. Write-back tools
+Write-back tools work through Forgejo pull requests (`git-agent.pulls.enabled`, on since
+2026-11-20): a tool call files an issue labelled `git-agent`, git-agent works it, pushes a
+`git-agent/<tool>/<source-branch>/<timestamp>` branch to its fork (`git-agent/<repo>`) and opens a
+pull request with you as reviewer. It answers review comments, `/git-agent` comments and failed
+checks with new commits; you merge (see "Pull-request flow" in `CLAUDE.md`). With the flow off, the
+branch is pushed to origin and you merge or delete it yourself. Write-back tools
 that generate code compile it first (`./gradlew compileJava compileTestJava` by default); a result
 that still fails after one retry is committed anyway with `[does-not-compile]` in the commit message
 and the build output in the report.

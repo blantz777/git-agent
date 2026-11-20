@@ -198,18 +198,4 @@ class ApplyChangeToolTest {
     assertThat(apply("demo:nobranch", files("a", "x", null), null).path("error").asText())
         .contains("Unknown branch");
   }
-
-  @Test
-  void discard_deletesAProposalBranch_refusesOthers() throws Exception {
-    fx.pushCommit("git-agent/apply/main/r9", "x.txt", "x\n", "proposal");
-    JsonNode out = JSON.readTree(tool.discard("demo:git-agent/apply/main/r9"));
-    assertThat(out.path("deleted").asBoolean()).isTrue();
-    assertThat(out.path("branch").asText()).isEqualTo("git-agent/apply/main/r9");
-    assertThat(
-            JSON.readTree(tool.discard("demo:git-agent/apply/main/r9")).path("deleted").asBoolean())
-        .isFalse();
-    assertThat(JSON.readTree(tool.discard("demo:main")).path("error").asText())
-        .contains("Only git-agent's own branches");
-    assertThat(JSON.readTree(tool.discard("")).path("error").asText()).contains("ref is required");
-  }
 }

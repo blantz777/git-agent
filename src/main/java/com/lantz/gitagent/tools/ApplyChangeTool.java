@@ -95,23 +95,6 @@ public class ApplyChangeTool {
     }
   }
 
-  /**
-   * Deletes a proposal branch (Spock's "Discard branch"): only {@code git-agent/…} branches.
-   *
-   * @param ref {@code repo:git-agent/…}
-   * @return JSON {@code {branch, deleted}} ({@code deleted} false when it was already gone), or
-   *     {@code {error}}
-   */
-  public String discard(String ref) {
-    try {
-      GitRef r = GitRef.parse(ref);
-      boolean deleted = workspace.deleteProposalBranch(r.repo(), r.branch());
-      return JSON.createObjectNode().put("branch", r.branch()).put("deleted", deleted).toString();
-    } catch (IllegalArgumentException e) {
-      return JSON.createObjectNode().put("error", e.getMessage()).toString();
-    }
-  }
-
   private ObjectNode run(GitRef r, List<Change> changes, String message) {
     String runId = GitWorkspace.newRunId();
     String proposalBranch = "git-agent/apply/" + r.branch() + "/" + runId;

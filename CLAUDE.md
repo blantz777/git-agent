@@ -1,8 +1,8 @@
 # git-agent — Autonomous AI Coding Agent
 
 Spring Boot 3.5.16 service (port **8082**) that exposes eight AI-powered tools, plus five
-model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_for_each_ref`,
-`git_apply_files`, `git_push_delete`, `git_list_pulls`, `git_close_pull`) and `revise_pr` (asks for a revision of one of its pull requests), over the MCP
+model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_apply_files`, `git_list_pulls`,
+`git_close_pull`) and `revise_pr` (asks for a revision of one of its pull requests), over the MCP
 protocol (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
 working directory (a `git clone --local` of a bare cache), run one or more LLM pipelines, and
 return a markdown result. Write-back tools commit to
@@ -37,7 +37,7 @@ Deployed as the launchd system daemon `com.lantz.git-agent` on defiant (plist in
 that is missing). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and hands it to
 `cluster-build/ops/activate.sh`: the jar is kept as a release in `~/ai-env/git-agent/releases` (newest 3)
 and copied into `~/ai-env/git-agent`, `./restart.sh` restarts the daemon, and `ops/smoke.sh git-agent`
-checks health, Ollama and all 16 MCP tools; a failed smoke test puts the previous release back.
+checks health, Ollama and all 14 MCP tools; a failed smoke test puts the previous release back.
 `./deploy.sh --rollback` goes back one release, `--list` shows them. Since 2026-11-14 a local
 `bootJar` no longer replaces the jar the service runs. Claude runs `deploy.sh` only after the user
 approves each deploy.
@@ -92,7 +92,7 @@ src/main/java/com/lantz/gitagent/
 │                                  the server; startProposalBranch(); pushProposalBranch(); remove();
 │                                  newRunId() = timestamp + random suffix
 ├── mcp/
-│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all sixteen tools;
+│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all fourteen tools;
 │                                  mcpServerName() = "git-agent"; every handler goes through
 │                                  run(), which records the call in ToolRunTracker
 ├── forgejo/
@@ -127,7 +127,7 @@ src/main/java/com/lantz/gitagent/
 │   ├── BuildVerifier.java         Links included sibling builds (../build-logic) next to the clone,
 │   │                              then runs git-agent.verify.command (sh -c) in it; PASSED /
 │   │                              FAILED / SKIPPED (disabled, or ./gradlew missing); output tail
-│   ├── RepoReadTools.java         git_ls_tree / git_cat_file / git_for_each_ref: JSON reads of the
+│   ├── RepoReadTools.java         git_ls_tree / git_cat_file: JSON reads of the
 │   │                              bare cache (Spock)
 │   ├── PullReviser.java           Changes a PR's fork branch: merge the base, planner picks files,
 │   │                              coder rewrites, build check, one new commit pushed
@@ -183,8 +183,6 @@ src/main/java/com/lantz/gitagent/
 | `enhance_app` | `EnhanceAppTool` | Scaffold | [Contract update] → change plan → Coder (per file) → build + repair → commit on the current branch |
 | `git_ls_tree` | `RepoReadTools` | Read-only | None. `ref` `repo:branch[:dir]` → JSON `{files[], truncated}` (≤ 5000); no ref → `{repos[]}` |
 | `git_cat_file` | `RepoReadTools` | Read-only | None. `ref` `repo:branch:path` → JSON `{path, blob, content}` (≤ 1 MB, text only) |
-| `git_for_each_ref` | `RepoReadTools` | Read-only | None. optional `repo` → JSON `{repos:[{repo, branches:[{branch, source, sourceExists, merged, ahead, commit, date, subject}]} \| {repo, error}]}`, oldest first, every repo (fetched) or one (Spock's "git-agent branches") |
-| `git_push_delete` | `ApplyChangeTool` | Write-back | None. `ref` `repo:git-agent/…` → deletes that branch from the server → JSON `{branch, deleted}`; any other branch is refused (Spock's "Discard branch") |
 | `git_list_pulls` | `PullTools` | Read-only | None. optional `repo` → JSON `{pulls:[{repo, number, title, base, branch, checks, labels[], url}], errors?}`: git-agent's open PRs (Spock's "git-agent pull requests") |
 | `git_close_pull` | `PullTools` | Write-back | None. `repo`, `pr` → closes one of git-agent's open PRs unmerged and deletes its fork branch → JSON `{repo, number, closed, branchDeleted}` or `{error}` |
 | `revise_pr` | `PullScanner.request` | Write-back | None at once: posts `/git-agent <instructions>` on one of git-agent's open PRs (`repo`, `pr`, `instructions`), which the scanner answers like a comment of yours |
@@ -199,10 +197,11 @@ page; `git_apply_files` is (ref and paths only, never content). `git_apply_files
 what the user reviewed (no model, no repair): a file whose blob on the branch isn't its `base`
 (or that exists when no `base` was given) is a conflict and nothing is pushed; a failed build is
 still committed, tagged `[does-not-compile]`.
-`git_for_each_ref` (2026-11-13) lists every `git-agent/…` branch with its source (read from the
-name), whether that still exists, how many commits it is ahead (`rev-list --count
-source..branch`) and its tip, so Spock can show old unmerged branches next to a Delete button
-(which calls `git_push_delete`); the nightly prune never deletes unmerged ones.
+`git_for_each_ref`, `git_push_delete` and the nightly `ProposalBranchPruner` (Spock's old
+"git-agent branches" list, "Discard branch", and the cleanup of merged `git-agent/…` branches on
+`ai/`) were retired on 2026-11-20 (enhancement #4 phase E): proposal branches go to git-agent's fork
+and become pull requests, whose fork branches the PR scanner deletes after a merge or close. With
+the PR flow off they are pushed to origin as before, and deleted by hand.
 
 Commit-message tags on write-back commits: `[git-agent]` always; `[max-retries]` when
 `generate_with_plan` ran out of attempts without an ACCEPT; `[does-not-compile]` when the build
@@ -461,7 +460,6 @@ All properties in `src/main/resources/application.properties`.
 | `git-agent.verify.enabled` | `true` | Build check before write-back commits |
 | `git-agent.verify.command` | `./gradlew compileJava compileTestJava -PskipFrontend --console=plain -q` | Run via `sh -c` in the clone root; skipped if it starts with `./` and that file is absent |
 | `git-agent.verify.timeout` | `PT15M` | Build is killed and counted as failed after this |
-| `git-agent.prune.enabled` / `.cron` | `true` / `0 30 3 * * *` | `ProposalBranchPruner`: daily, deletes every repo's `git-agent/<tool>/<source>/<run>` branches already merged into `<source>` (`git merge-base --is-ancestor`; squash merges aren't detected). Unmerged branches are never deleted. Scheduling enabled in `GitAgentApplication` |
 | `git-agent.verify.included-branch` | `master` | Branch of a sibling build a repo includes (`includeBuild '../build-logic'`). Before the check, `BuildVerifier` links `work/<repo>/<tool>/<name>` to a shared clone `{workspace}/included/<name>` (`GitWorkspace.includedBuild`: from the server, reset at most every 60 s). Without it every app repo's check failed with "Included build … does not exist" (found 2026-11-11) |
 
 The build check runs in the per-run clone with the service's own JDK and `~/.gradle`. A clone is

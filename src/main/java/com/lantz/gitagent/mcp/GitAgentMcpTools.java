@@ -59,8 +59,8 @@ public class GitAgentMcpTools implements McpToolProvider {
    * @param createAppTool backs the {@code create_app} tool
    * @param enhanceAppTool backs the {@code enhance_app} tool
    * @param tracker records each tool call for the status page
-   * @param repoReadTools backs the read-only {@code git_ls_tree}, {@code git_cat_file} and {@code
-   *     git_for_each_ref} tools (not tracked: Spock's file picker calls them often)
+   * @param repoReadTools backs the read-only {@code git_ls_tree} and {@code git_cat_file} tools
+   *     (not tracked: Spock's file picker calls them often)
    * @param applyChangeTool backs {@code git_apply_files}
    * @param issueQueue when on, a write-back tool call files an issue for git-agent's queue instead
    *     of running at once
@@ -105,7 +105,6 @@ public class GitAgentMcpTools implements McpToolProvider {
                 buildEnhanceAppTool()));
     all.addAll(repoReadTools.definitions());
     all.add(buildApplyChangeTool(applyChangeTool));
-    all.add(buildDiscardTool(applyChangeTool));
     all.add(buildRevisePrTool(pullScanner));
     all.add(buildListPullsTool(pullTools));
     all.add(buildClosePullTool(pullTools));
@@ -174,6 +173,21 @@ public class GitAgentMcpTools implements McpToolProvider {
                         args.path("message").asText(""))));
   }
 
+  /** The arguments shown on the status page: the ref and paths, not the files' content. */
+  private static JsonNode summaryArgs(JsonNode args) {
+    com.fasterxml.jackson.databind.node.ObjectNode out =
+        JsonNodeFactory.instance.objectNode().put("ref", args.path("ref").asText());
+    try {
+      JsonNode files =
+          new com.fasterxml.jackson.databind.ObjectMapper().readTree(args.path("files").asText(""));
+      ArrayNode paths = out.putArray("files");
+      if (files != null && files.isArray()) files.forEach(f -> paths.add(f.path("path").asText()));
+    } catch (java.io.IOException e) {
+      out.put("files", "(not JSON)");
+    }
+    return out;
+  }
+
   // Spock's pull requests dialog; named like the other plumbing tools so chat keyword matching
   // never picks them.
   private ToolDefinition buildListPullsTool(PullTools pullTools) {
@@ -224,34 +238,6 @@ public class GitAgentMcpTools implements McpToolProvider {
                         args.path("repo").asText(),
                         args.path("pr").asInt(),
                         args.path("instructions").asText())));
-  }
-
-  private ToolDefinition buildDiscardTool(ApplyChangeTool applyChangeTool) {
-    return ToolDefinition.of(
-        "git_push_delete",
-        "Deletes one of git-agent's own proposal branches (git-agent/…) from the git server, e.g. "
-            + "after the user discards an applied change. Answers JSON {branch, deleted} or "
-            + "{error}. Other branches are refused.",
-        List.of(
-            new ToolParameter("ref", "repo:branch, e.g. spock:git-agent/apply/master/20261111-1")),
-        prompt -> prompt.toLowerCase().contains("git_push_delete"),
-        (args, memoryKey) ->
-            run("git_push_delete", args, () -> applyChangeTool.discard(args.path("ref").asText())));
-  }
-
-  /** The arguments shown on the status page: the ref and paths, not the files' content. */
-  private static JsonNode summaryArgs(JsonNode args) {
-    com.fasterxml.jackson.databind.node.ObjectNode out =
-        JsonNodeFactory.instance.objectNode().put("ref", args.path("ref").asText());
-    try {
-      JsonNode files =
-          new com.fasterxml.jackson.databind.ObjectMapper().readTree(args.path("files").asText(""));
-      ArrayNode paths = out.putArray("files");
-      if (files != null && files.isArray()) files.forEach(f -> paths.add(f.path("path").asText()));
-    } catch (java.io.IOException e) {
-      out.put("files", "(not JSON)");
-    }
-    return out;
   }
 
   private ToolDefinition buildAddUnitTestsTool() {

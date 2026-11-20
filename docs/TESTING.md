@@ -22,9 +22,10 @@ For the Spock features built on the git tools (projects, Apply to branch, Discar
 | `enhance_app` | commit in a `create_app` repo | planner + coder per file, build + repair | 10–60 min | Changes, build result, undo command |
 | `git_ls_tree` | no | none | < 1 s | JSON file list (or repo list) |
 | `git_cat_file` | no | none | < 1 s | JSON file content and blob id |
-| `git_for_each_ref` | no | none | seconds (fetches each repo) | JSON `git-agent/…` branches per repo |
-| `git_apply_files` | proposal branch | none | seconds + build | JSON branch, commit, build result |
-| `git_push_delete` | deletes a `git-agent/…` branch | none | seconds | JSON `{branch, deleted}` |
+| `git_apply_files` | proposal branch + PR | none | seconds + build | JSON branch, commit, build result, PR |
+| `git_list_pulls` | no | none | seconds (asks Forgejo per repo) | JSON git-agent's open PRs |
+| `git_close_pull` | closes a PR, deletes its branch | none | seconds | JSON `{repo, number, closed, branchDeleted}` |
+| `revise_pr` | a `/git-agent` comment | later: planner + coder | seconds; the revision follows | Where the request is |
 
 **Common rules:**
 
@@ -32,16 +33,18 @@ For the Spock features built on the git tools (projects, Apply to branch, Discar
   `spock:master:src/main/java/com/lantz/spock/ConfigController.java`. `repo` is a name from
   `git-agent.repos.*`; all 15 `~/git/ai` repos are registered. The branch is read from the git
   server (the Synology), not from your local checkout, so push anything you want git-agent to see.
-- **Your branches are never modified.** Tools that write commit to a new branch,
-  `git-agent/<tool>/<source-branch>/<run>` (for example
-  `git-agent/fix-issue/master/20261111-140212-ab12`), and push it to `origin`. The report gives
-  the branch name, with commands to merge or delete it.
+- **Your branches are never modified.** With the PR flow on (since 2026-11-20), a write-back tool
+  call files an issue labelled `git-agent` and answers with its link; git-agent works it, commits to
+  a new branch `git-agent/<tool>/<source-branch>/<run>` (for example
+  `git-agent/fix-issue/master/20261111-140212-ab12`) in its fork and opens a pull request into the
+  repo, with you as reviewer. With the flow off, the call runs at once and pushes that branch to
+  `origin`; the report gives commands to merge or delete it.
 - **Build check.** The tools that write run `./gradlew compileJava compileTestJava -PskipFrontend`
   in their working copy, with a shared clone of `build-logic` linked beside it. A failed build is
   still committed, tagged `[does-not-compile]`, and the report includes the end of the build
   output.
-- **Cleanup.** Every night at 03:30 git-agent deletes `git-agent/…` branches already merged into
-  the branch they came from. It never deletes unmerged ones; delete those yourself (see
+- **Cleanup.** When you merge or close one of git-agent's pull requests, its PR scanner deletes the
+  fork branch. Branches pushed to `origin` with the flow off stay until you delete them (see
   [Cleaning up](#cleaning-up)).
 
 ## How to call a tool
@@ -455,30 +458,6 @@ python3 mcp_call.py git_cat_file '{"ref":"spock:master:README.md"}'
 - a binary file: "is a binary file";
 - `..` or a leading `/` or `-`: "Invalid path".
 
-### git_for_each_ref: list git-agent's branches
-
-**Arguments:**
-
-| Argument | Required | Meaning |
-|---|---|---|
-| `repo` | no | One repo; leave it out for every repo git-agent knows |
-
-```bash
-python3 mcp_call.py git_for_each_ref '{"repo":"spock"}'
-```
-
-**Expected:** `{"repos":[{"repo":"spock","branches":[{"branch":"git-agent/apply/master/<run>",
-"source":"master","sourceExists":true,"merged":false,"ahead":1,"commit":"…","date":"2026-…",
-"subject":"…"}]}]}`, oldest first, or `"branches":[]`.
-
-**Checks:**
-
-- **Every repo:** `'{}'` lists all of them; one that can't be read (server down) has
-  `{"repo":…,"error":"Read failed: …"}` and the rest still answer.
-- **Unknown repo:** `{"repo":"nope"}` gives `{"repos":[{"repo":"nope","error":"Unknown repo: nope. …"}]}`.
-- **Merged:** after merging a branch into its source, it shows `"merged":true,"ahead":0` until the
-  03:30 prune deletes it.
-
 ### git_apply_files: commit reviewed whole files (proposal branch)
 
 **Arguments:**
@@ -489,8 +468,8 @@ python3 mcp_call.py git_for_each_ref '{"repo":"spock"}'
 | `files` | yes | JSON array **as a string**: `[{"path", "content", "base"}]`. `base` is the blob id the change was made against; leave it out only for a new file |
 | `message` | no | Commit message |
 
-The base check makes the safe path read, then apply. This script does both, then discards the
-branch:
+The base check makes the safe path read, then apply. This script does both, then closes the pull
+request the apply opened:
 
 ```bash
 python3 - <<'EOF'
@@ -504,12 +483,13 @@ files = json.dumps([{"path": "README.md", "content": f["content"] + "\n<!-- test
                      "base": f["blob"]}])
 r = call("git_apply_files", {"ref": "spock:master", "files": files, "message": "apply test"})
 print(r)
-print(call("git_push_delete", {"ref": "spock:" + r["branch"]}))
+print(call("git_close_pull", {"repo": "spock", "pr": r["pr"]}))
 EOF
 ```
 
-**Expected:** `{"branch":"git-agent/apply/master/<run>","commit":"…","build":"passed","files":["README.md"]}`,
-then `{"branch":…,"deleted":true}`.
+**Expected:** `{"branch":"git-agent/apply/master/<run>","commit":"…","build":"passed","pr":<n>,"url":"…","files":["README.md"]}`,
+then `{"repo":"spock","number":<n>,"closed":true,"branchDeleted":true}`. With the PR flow off there
+is no `pr`; delete the branch from the shell (below).
 
 **Checks:**
 
@@ -518,36 +498,21 @@ then `{"branch":…,"deleted":true}`.
 - **No change:** the same content returns `{"error":"No changes: …"}`.
 - **Bad paths:** `../x`, `.git/config`, a path given twice, or more than 50 files is refused.
 
-### git_push_delete: delete one of git-agent's branches
-
-**Arguments:**
-
-| Argument | Required | Meaning |
-|---|---|---|
-| `ref` | yes | `repo:git-agent/…` |
-
-```bash
-python3 mcp_call.py git_push_delete '{"ref":"spock:git-agent/apply/master/<run>"}'
-```
-
-**Expected:** `{"branch":…,"deleted":true}`, or `"deleted":false` if the branch is already gone.
-Any branch not starting with `git-agent/` is refused: `{"ref":"spock:master"}` returns "Only
-git-agent's own branches (git-agent/…) can be deleted: master".
-
 ## Cleaning up
 
-List what the tests left on the server (or open **git-agent branches** in Spock's sidebar, or
-call `git_for_each_ref`):
+Open **git-agent pull requests** in Spock's sidebar (or call `git_list_pulls`) and close what the
+tests left; closing deletes the branch in git-agent's fork. Branches the PR flow being off left on
+origin:
 
 ```bash
 git -C ~/git/ai/spock ls-remote origin 'refs/heads/git-agent/*'
 ```
 
-Delete a branch with `git_push_delete` (above) or from the shell:
+Delete one from the shell:
 
 ```bash
 cd ~/git/ai/spock && git push --no-verify origin --delete <branch>
 ```
 
-Remove `create_app` output from `~/ai-env/git-agent-workspace/new/`. Branches you merged into
-their source branch disappear on their own at 03:30.
+Remove `create_app` output from `~/ai-env/git-agent-workspace/new/`. A merged or closed pull
+request's fork branch is deleted by git-agent's PR scanner within a minute or so.

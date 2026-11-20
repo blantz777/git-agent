@@ -159,18 +159,6 @@ class GitAgentMcpToolsTest {
   }
 
   @Test
-  void pushDelete_delegatesToDiscard() throws Exception {
-    when(apply.discard("spock:git-agent/apply/master/1")).thenReturn("{\"deleted\":true}");
-    var args =
-        new com.fasterxml.jackson.databind.ObjectMapper()
-            .createObjectNode()
-            .put("ref", "spock:git-agent/apply/master/1");
-    assertThat(byName.get("git_push_delete").executeTool(args, "k").get(0).path("text").asText())
-        .contains("deleted");
-    assertThat(byName.get("git_push_delete").hasTool("delete the git branch")).isFalse();
-  }
-
-  @Test
   void toolDefinitions_sizeAndNames() {
     assertThat(tools.toolDefinitions())
         .extracting(ToolDefinition::name)
@@ -185,9 +173,7 @@ class GitAgentMcpToolsTest {
             "enhance_app",
             "git_ls_tree",
             "git_cat_file",
-            "git_for_each_ref",
             "git_apply_files",
-            "git_push_delete",
             "revise_pr",
             "git_list_pulls",
             "git_close_pull");

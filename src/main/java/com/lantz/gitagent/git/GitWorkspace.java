@@ -8,8 +8,6 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -91,37 +89,6 @@ public class GitWorkspace {
    * @param truncated whether more paths exist than were returned
    */
   public record Listing(List<String> paths, boolean truncated) {}
-
-  /**
-   * One of git-agent's proposal branches on the server.
-   *
-   * @param branch the branch, {@code git-agent/<tool>/<source>/<run>}
-   * @param source the branch it was made from, or {@code null} if the name has another shape
-   * @param sourceExists whether {@code source} is still on the server
-   * @param ahead commits on the branch that {@code source} doesn't have; {@code -1} without a
-   *     source
-   * @param commit the tip's short id
-   * @param date the tip's committer date (ISO 8601)
-   * @param subject the tip's commit subject
-   */
-  public record ProposalBranch(
-      String branch,
-      String source,
-      boolean sourceExists,
-      int ahead,
-      String commit,
-      String date,
-      String subject) {
-
-    /**
-     * Whether everything on the branch is already in its source (the nightly prune deletes it).
-     *
-     * @return {@code true} when the source exists and the branch is not ahead of it
-     */
-    public boolean merged() {
-      return sourceExists && ahead == 0;
-    }
-  }
 
   /**
    * Creates the workspace manager, creating the {@code repos/} and {@code work/} subdirectories
@@ -406,129 +373,6 @@ public class GitWorkspace {
       includedBranches.put(name, branch);
       return dir;
     }
-  }
-
-  /** Every branch git-agent pushes starts with this; only these can be deleted. */
-  public static final String PROPOSAL_PREFIX = "git-agent/";
-
-  /**
-   * Deletes a proposal branch ({@code git-agent/…}) from the git server and the cache.
-   *
-   * @param repoName the registered repo
-   * @param branch the branch, which must start with {@link #PROPOSAL_PREFIX}
-   * @return {@code true} if it existed and was deleted, {@code false} if it was already gone
-   * @throws IllegalArgumentException for an unknown repo, an invalid name, or a branch that isn't a
-   *     proposal branch
-   */
-  public boolean deleteProposalBranch(String repoName, String branch) {
-    GitRef.parse(repoName + ":" + branch); // validates both names
-    if (!branch.startsWith(PROPOSAL_PREFIX) || branch.length() == PROPOSAL_PREFIX.length()) {
-      throw new IllegalArgumentException(
-          "Only git-agent's own branches (" + PROPOSAL_PREFIX + "…) can be deleted: " + branch);
-    }
-    String url = remoteUrl(repoName);
-    synchronized (lockFor(repoName)) {
-      File bareDir = refreshCache(repoName, url);
-      if (!git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)) {
-        return false;
-      }
-      log.info("GitWorkspace: deleting {} from {}", branch, repoName);
-      git.run(bareDir, "push", "--quiet", "origin", "--delete", "refs/heads/" + branch);
-      git.run(bareDir, "update-ref", "-d", "refs/heads/" + branch);
-      return true;
-    }
-  }
-
-  /**
-   * The proposal branches of a repo already merged into the branch they were made from. The source
-   * branch is read from the name, {@code git-agent/<tool>/<source>/<run>}; a branch whose source no
-   * longer exists, or whose name has another shape, is left out.
-   *
-   * @param repoName the registered repo
-   * @return the merged proposal branches, sorted
-   * @throws IllegalArgumentException for an unknown repo
-   */
-  public List<String> mergedProposalBranches(String repoName) {
-    String url = remoteUrl(repoName);
-    synchronized (lockFor(repoName)) {
-      File bareDir = refreshCache(repoName, url);
-      String refs =
-          git.run(
-              bareDir,
-              "for-each-ref",
-              "--format=%(refname:short)",
-              "refs/heads/" + PROPOSAL_PREFIX);
-      return refs.lines()
-          .map(String::strip)
-          .filter(b -> !b.isEmpty())
-          .filter(b -> isMerged(bareDir, b))
-          .sorted()
-          .toList();
-    }
-  }
-
-  /**
-   * A repo's proposal branches with their source, how far ahead they are and their tip, oldest
-   * first (Spock's branch list).
-   *
-   * @param repoName the registered repo
-   * @return the branches, oldest tip first
-   * @throws IllegalArgumentException for an unknown repo
-   */
-  public List<ProposalBranch> proposalBranches(String repoName) {
-    String url = remoteUrl(repoName);
-    synchronized (lockFor(repoName)) {
-      File bareDir = refreshCache(repoName, url);
-      String refs =
-          git.run(
-              bareDir,
-              "for-each-ref",
-              "--sort=committerdate",
-              "--format=%(refname:short)%09%(objectname:short)%09%(committerdate:iso-strict)%09"
-                  + "%(subject)",
-              "refs/heads/" + PROPOSAL_PREFIX);
-      List<ProposalBranch> out = new ArrayList<>();
-      for (String line : refs.lines().toList()) {
-        String[] f = line.split("\t", 4);
-        if (f.length < 3) {
-          continue;
-        }
-        String branch = f[0].strip();
-        String source = sourceOf(branch);
-        boolean exists =
-            source != null
-                && git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + source);
-        int ahead =
-            exists
-                ? Integer.parseInt(
-                    git.run(
-                            bareDir,
-                            "rev-list",
-                            "--count",
-                            "refs/heads/" + source + "..refs/heads/" + branch)
-                        .strip())
-                : -1;
-        out.add(
-            new ProposalBranch(
-                branch, source, exists, ahead, f[1], f[2], f.length > 3 ? f[3] : ""));
-      }
-      return out;
-    }
-  }
-
-  private boolean isMerged(File bareDir, String branch) {
-    String source = sourceOf(branch);
-    return source != null
-        && git.test(bareDir, "rev-parse", "--verify", "--quiet", "refs/heads/" + source)
-        && git.test(
-            bareDir, "merge-base", "--is-ancestor", "refs/heads/" + branch, "refs/heads/" + source);
-  }
-
-  /** {@code git-agent/<tool>/<source>/<run>} → {@code <source>} (which may contain slashes). */
-  static String sourceOf(String branch) {
-    String[] parts = branch.split("/");
-    if (parts.length < 4 || !PROPOSAL_PREFIX.equals(parts[0] + "/")) return null;
-    return String.join("/", Arrays.copyOfRange(parts, 2, parts.length - 1));
   }
 
   /** Replaces the clock {@link #listFiles}/{@link #readFile} use to judge freshness (tests). */
