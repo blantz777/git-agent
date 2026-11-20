@@ -95,6 +95,16 @@ src/main/java/com/lantz/gitagent/
 │   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all thirteen tools;
 │                                  mcpServerName() = "git-agent"; every handler goes through
 │                                  run(), which records the call in ToolRunTracker
+├── forgejo/
+│   ├── ForgejoClient.java         The Forgejo API as git-agent's user: labelled open issues, file an
+│   │                              issue, set labels, comment, open a PR from its fork; token read
+│   │                              from git-agent.forgejo.token-file on each call
+│   └── ForgejoConfig.java         The client bean from git-agent.forgejo.*
+├── pulls/
+│   ├── IssueForm.java             The job an issue asks for: ### Tool / ### Ref / ### Description
+│   ├── IssueQueue.java            The queue: labelled issues, one at a time; claim, run, open the PR
+│   └── WriteBackRunner.java       Runs a job with fix_issue / document_file / add_unit_tests /
+│                                  generate_with_plan
 ├── status/
 │   ├── ToolRunTracker.java        In-memory in-flight map + last 50 finished runs; track() wraps a
 │   │                              call, passes result/exception through; parses the report's
@@ -353,6 +363,33 @@ declarations, rewrites the planned files from their current content, builds and 
 commits `feat: <change> [git-agent]` on the current branch. The report gives `git reset --hard
 <previous>` to undo. The app's description comes from create_app's first commit subject.
 
+## Pull-request flow (enhancement #4, phase B; on since 2026-11-20)
+
+Plan: `cluster-build/ops/forgejo/PULL_REQUESTS.md`. On with `git-agent.pulls.enabled=true`, which
+needs `git-agent.ssh-key=${user.home}/.ssh/id_git_agent` (git-agent pushes to its own fork as
+itself); `false` goes back to proposal branches on origin. Spock's Apply (`git_apply_files`) still
+pushes its branch to origin (`GitWorkspace.pushToOrigin`) until Spock moves to pull requests
+(phase D). When it's on:
+
+- **A write-back tool call files an issue** (`IssueQueue.file`) in the ref's repo, labelled
+  `git-agent`, with `### Tool`, `### Ref` and `### Description` sections, and answers with its link
+  and how many jobs are ahead. `fix_issue`, `document_file`, `add_unit_tests` and
+  `generate_with_plan` go this way; reviews, create_app, enhance_app and Spock's Apply don't.
+- **The queue is the open issues labelled `git-agent`** in the repos of `git-agent.repos.*` (a
+  repo's Forgejo name is its URL's last part). You can file one yourself and add the label when it's
+  ready; a hand-written issue needs the Tool and Ref sections (its title and text describe the
+  work). Every `poll-interval` (1 min) git-agent works the first: one it had claimed before a
+  restart, else the oldest. The run is on the status page like a tool call.
+- **Working one:** label `in-progress` and a comment, run the tool (`WriteBackRunner`), push the
+  proposal branch to `git-agent/<repo>` (`GitWorkspace.pushProposalBranch`, `forkUrl`), open a PR
+  into `ai/<repo>` against the ref's branch with the report and `Closes #N`, label the PR
+  `git-agent` and the issue `pr-open`, and comment the PR's link. Merging the PR closes the issue.
+- **Handed back** (`needs-you`, the `git-agent` label removed, and a comment saying why): an issue
+  it can't read, a run that failed, or one with nothing to propose. Add the label again to retry.
+- Nothing is kept on git-agent's disk; the labels are the state.
+- Still to come (phase C): the scanner that repairs failing CI and answers reviews, and deleting
+  fork branches after a merge.
+
 ## Agent Skills
 
 git-agent calls Ollama directly, so the router's skill injection never reaches its prompts.
@@ -383,7 +420,7 @@ All properties in `src/main/resources/application.properties`.
 | Property | Default | Notes |
 |---|---|---|
 | `git-agent.workspace` | `${user.home}/ai-env/git-agent-workspace` | Root dir; `repos/`, `work/` (and `new/`) created automatically; startup fails if not writable |
-| `git-agent.ssh-key` | blank | Blank (chosen 2026-11-10): the default SSH identity / `~/.ssh/config`. A path is passed as `ssh -i` only if the file exists (otherwise a warning is logged and the default is used) |
+| `git-agent.ssh-key` | `${user.home}/.ssh/id_git_agent` | git-agent's own key (since 2026-11-20; blank before, the default identity), so its pushes and forks are its own; the git-agent user's team gives it Write on the `ai` repos. A path is passed as `ssh -i` only if the file exists (otherwise a warning is logged and the default is used) |
 | `git-agent.git-timeout` | `PT10M` | Per git command; the process is killed after this |
 | `git-agent.commit-name` | `git-agent` | Git author/committer name on all proposal commits |
 | `git-agent.commit-email` | `git-agent@blantz.net` | Git author/committer email |
@@ -436,6 +473,17 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 |---|---|---|
 | `lanes.<name>.tools` | `apps`: `create_app,enhance_app` | Tools that wait in this lane (`RunLane`, held by `ToolRunTracker`); a tool in no lane starts at once |
 | `lanes.<name>.slots` | `1` | Runs of the lane's tools at once; the rest wait first come, first served (a fair semaphore), shown as queued on the status page. The caller's MCP call stays open while it waits; a wait that is interrupted ends as an error and holds no slot. In memory only, like the run history; enhancement #4's job queue is meant to replace it |
+
+### Pull-request flow (`git-agent.forgejo.*`, `git-agent.pulls.*`)
+
+| Property | Default | Notes |
+|---|---|---|
+| `git-agent.forgejo.url` | `http://synology.blantz.net:3000` | API base (plain HTTP on the LAN) |
+| `git-agent.forgejo.token-file` | `${user.home}/ai-env/git-agent/forgejo-token` | git-agent's token (600); read on each call, so it can be added later |
+| `git-agent.forgejo.org` / `.fork-owner` | `ai` / `git-agent` | Upstream organization; owner of git-agent's forks |
+| `git-agent.pulls.enabled` | `true` (since 2026-11-20) | Write-back tools file issues; the queue runs |
+| `git-agent.pulls.poll-interval` | `PT1M` | How often the labelled issues are read |
+| `git-agent.pulls.label` | `git-agent` | The label that queues an issue and marks git-agent's PRs |
 
 ### Skills
 

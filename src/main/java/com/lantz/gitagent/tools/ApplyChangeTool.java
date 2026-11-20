@@ -139,7 +139,7 @@ public class ApplyChangeTool {
           "-m",
           subject + " [git-agent apply]" + (build.ok() ? "" : " [does-not-compile]"));
       String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
-      workspace.pushProposalBranch(treeDir, proposalBranch);
+      workspace.pushToOrigin(treeDir, proposalBranch);
       ObjectNode out =
           JSON.createObjectNode()
               .put("branch", proposalBranch)

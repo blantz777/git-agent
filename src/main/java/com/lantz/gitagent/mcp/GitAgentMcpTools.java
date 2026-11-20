@@ -3,6 +3,7 @@ package com.lantz.gitagent.mcp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.lantz.gitagent.pulls.IssueQueue;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
 import com.lantz.gitagent.tools.ApplyChangeTool;
@@ -40,6 +41,7 @@ public class GitAgentMcpTools implements McpToolProvider {
   private final CreateAppTool createAppTool;
   private final EnhanceAppTool enhanceAppTool;
   private final ToolRunTracker tracker;
+  private final IssueQueue issueQueue;
   private final List<ToolDefinition> tools;
 
   /**
@@ -58,6 +60,8 @@ public class GitAgentMcpTools implements McpToolProvider {
    * @param repoReadTools backs the read-only {@code git_ls_tree}, {@code git_cat_file} and {@code
    *     git_for_each_ref} tools (not tracked: Spock's file picker calls them often)
    * @param applyChangeTool backs {@code git_apply_files}
+   * @param issueQueue when on, a write-back tool call files an issue for git-agent's queue instead
+   *     of running at once
    */
   public GitAgentMcpTools(
       ReviewFileTool reviewFileTool,
@@ -70,7 +74,9 @@ public class GitAgentMcpTools implements McpToolProvider {
       EnhanceAppTool enhanceAppTool,
       ToolRunTracker tracker,
       RepoReadTools repoReadTools,
-      ApplyChangeTool applyChangeTool) {
+      ApplyChangeTool applyChangeTool,
+      IssueQueue issueQueue) {
+    this.issueQueue = issueQueue;
     this.reviewFileTool = reviewFileTool;
     this.documentFileTool = documentFileTool;
     this.addUnitTestsTool = addUnitTestsTool;
@@ -110,6 +116,17 @@ public class GitAgentMcpTools implements McpToolProvider {
   @Override
   public String mcpServerVersion() {
     return "0.0.1";
+  }
+
+  /**
+   * A write-back tool call: filed as an issue for git-agent's queue when the pull-request flow is
+   * on (the answer links the issue, and the pull request follows), else run at once as before.
+   */
+  private ArrayNode writeBack(
+      String tool, JsonNode args, String ref, String description, Callable<String> direct)
+      throws Exception {
+    return run(
+        tool, args, issueQueue.enabled() ? () -> issueQueue.file(tool, ref, description) : direct);
   }
 
   /** Runs one tool call under the tracker and wraps its report as a single MCP text block. */
@@ -203,7 +220,8 @@ public class GitAgentMcpTools implements McpToolProvider {
         },
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
-          return run("add_unit_tests", args, () -> addUnitTestsTool.addUnitTests(ref));
+          return writeBack(
+              "add_unit_tests", args, ref, "", () -> addUnitTestsTool.addUnitTests(ref));
         });
   }
 
@@ -231,7 +249,8 @@ public class GitAgentMcpTools implements McpToolProvider {
         },
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
-          return run("document_file", args, () -> documentFileTool.documentFile(ref));
+          return writeBack(
+              "document_file", args, ref, "", () -> documentFileTool.documentFile(ref));
         });
   }
 
@@ -280,7 +299,8 @@ public class GitAgentMcpTools implements McpToolProvider {
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
           String description = args.path("description").asText();
-          return run("fix_issue", args, () -> fixIssueTool.fixIssue(ref, description));
+          return writeBack(
+              "fix_issue", args, ref, description, () -> fixIssueTool.fixIssue(ref, description));
         });
   }
 
@@ -441,9 +461,11 @@ public class GitAgentMcpTools implements McpToolProvider {
         (args, memoryKey) -> {
           String ref = args.path("ref").asText();
           String description = args.path("description").asText();
-          return run(
+          return writeBack(
               "generate_with_plan",
               args,
+              ref,
+              description,
               () -> generateWithPlanTool.generateWithPlan(ref, description));
         });
   }

@@ -248,6 +248,44 @@ class GitWorkspaceTest {
         .isFalse();
   }
 
+  @Test
+  void withPullRequestsOnTheProposalBranchGoesToGitAgentsFork() {
+    // The server is <tmp>/ai/server.git, so git-agent's fork is <tmp>/git-agent/server.git.
+    GitFixture fx = GitFixture.create(tmp.resolve("ai"));
+    File fork = tmp.resolve("git-agent/server.git").toFile();
+    fx.git.run(
+        tmp.toFile(), "clone", "--bare", "--quiet", fx.server.getAbsolutePath(), fork.getPath());
+    fx.props.getPulls().setEnabled(true);
+    File tree = fx.workspace.checkout("demo", "main", "t/2");
+    fx.workspace.startProposalBranch(tree, "git-agent/test/main/2");
+    GitFixture.write(tree, "p.txt", "p\n");
+    fx.git.run(tree, "add", "p.txt");
+    fx.git.run(tree, "commit", "--quiet", "-m", "proposal");
+
+    fx.workspace.pushProposalBranch(tree, "git-agent/test/main/2");
+
+    assertThat(fx.git.run(fork, "branch", "--format=%(refname:short)"))
+        .contains("git-agent/test/main/2");
+    assertThat(fx.serverBranches()).doesNotContain("git-agent/test/main/2");
+
+    // Spock's Apply still pushes to origin.
+    fx.workspace.pushToOrigin(tree, "git-agent/test/main/2");
+    assertThat(fx.serverBranches()).contains("git-agent/test/main/2");
+  }
+
+  @Test
+  void forkUrlSwapsTheOwner() {
+    assertThat(
+            GitWorkspace.forkUrl(
+                "ssh://git@synology.blantz.net:2222/ai/Ai-router.git", "git-agent"))
+        .isEqualTo("ssh://git@synology.blantz.net:2222/git-agent/Ai-router.git");
+    assertThat(GitWorkspace.forkUrl("/tmp/x/ai/spock", "git-agent"))
+        .isEqualTo("/tmp/x/git-agent/spock");
+    assertThatThrownBy(() -> GitWorkspace.forkUrl("spock.git", "git-agent"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("spock.git");
+  }
+
   // ── remove / deleteTree ───────────────────────────────────────────────────
 
   @Test

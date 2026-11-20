@@ -1,0 +1,208 @@
+package com.lantz.gitagent.forgejo;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class ForgejoClientTest {
+
+  /** One request the stub server saw. */
+  record Seen(String method, String path, String auth, String body) {}
+
+  private HttpServer server;
+  private final List<Seen> seen = new CopyOnWriteArrayList<>();
+  private final Map<String, String[]> answers = new ConcurrentHashMap<>();
+  private ForgejoClient client;
+
+  @BeforeEach
+  void start() throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          String body =
+              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+          String key = exchange.getRequestMethod() + " " + exchange.getRequestURI();
+          seen.add(
+              new Seen(
+                  exchange.getRequestMethod(),
+                  exchange.getRequestURI().toString(),
+                  exchange.getRequestHeaders().getFirst("Authorization"),
+                  body));
+          String[] answer = answers.getOrDefault(key, new String[] {"404", "{\"message\":\"no\"}"});
+          byte[] out = answer[1].getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(
+              Integer.parseInt(answer[0]), out.length == 0 ? -1 : out.length);
+          if (out.length > 0) {
+            exchange.getResponseBody().write(out);
+          }
+          exchange.close();
+        });
+    server.start();
+    client =
+        new ForgejoClient(
+            "http://127.0.0.1:" + server.getAddress().getPort() + "/",
+            () -> "tok",
+            "ai",
+            "git-agent");
+  }
+
+  @AfterEach
+  void stop() {
+    server.stop(0);
+  }
+
+  private void answer(String request, int status, String json) {
+    answers.put(request, new String[] {Integer.toString(status), json});
+  }
+
+  @Test
+  void openIssuesWithALabel() {
+    answer(
+        "GET /api/v1/repos/ai/spock/issues?state=open&type=issues&labels=git-agent&limit=50",
+        200,
+        """
+        [{"number": 7, "title": "Fix the null", "body": "### Tool\\n\\nfix_issue",
+          "html_url": "https://f/ai/spock/issues/7",
+          "labels": [{"name": "git-agent"}, {"name": "in-progress"}]},
+         {"number": 3, "title": "Older", "body": null, "html_url": "u", "labels": []}]
+        """);
+
+    List<ForgejoClient.Issue> issues = client.openIssues("spock", "git-agent");
+
+    assertThat(issues).hasSize(2);
+    assertThat(issues.get(0))
+        .isEqualTo(
+            new ForgejoClient.Issue(
+                "spock",
+                7,
+                "Fix the null",
+                "### Tool\n\nfix_issue",
+                List.of("git-agent", "in-progress"),
+                "https://f/ai/spock/issues/7"));
+    assertThat(issues.get(1).body()).isEmpty();
+    assertThat(issues.get(0).has("in-progress")).isTrue();
+    assertThat(issues.get(1).has("in-progress")).isFalse();
+    assertThat(seen.get(0).auth()).isEqualTo("token tok");
+  }
+
+  @Test
+  void createIssue() {
+    answer(
+        "POST /api/v1/repos/ai/spock/issues",
+        201,
+        "{\"number\": 12, \"title\": \"t\", \"body\": \"b\", \"html_url\": \"u12\","
+            + " \"labels\": [{\"name\": \"git-agent\"}]}");
+
+    ForgejoClient.Issue issue = client.createIssue("spock", "t", "b", List.of("git-agent"));
+
+    assertThat(issue.number()).isEqualTo(12);
+    assertThat(issue.url()).isEqualTo("u12");
+    assertThat(seen.get(0).body())
+        .contains("\"title\":\"t\"")
+        .contains("\"body\":\"b\"")
+        .contains("\"labels\":[\"git-agent\"]");
+  }
+
+  @Test
+  void labelsAndComments() {
+    answer("PUT /api/v1/repos/ai/spock/issues/7/labels", 200, "[]");
+    answer("POST /api/v1/repos/ai/spock/issues/7/comments", 201, "{\"id\": 1}");
+
+    client.setLabels("spock", 7, List.of("git-agent", "pr-open"));
+    client.comment("spock", 7, "Working on it");
+
+    assertThat(seen.get(0).body()).isEqualTo("{\"labels\":[\"git-agent\",\"pr-open\"]}");
+    assertThat(seen.get(1).body()).isEqualTo("{\"body\":\"Working on it\"}");
+  }
+
+  @Test
+  void createPullFromTheFork() {
+    answer(
+        "POST /api/v1/repos/ai/spock/pulls",
+        201,
+        "{\"number\": 4, \"html_url\": \"https://f/ai/spock/pulls/4\"}");
+
+    ForgejoClient.Pull pull =
+        client.createPull("spock", "git-agent/fix-issue/master/1", "master", "Title", "Body");
+
+    assertThat(pull).isEqualTo(new ForgejoClient.Pull(4, "https://f/ai/spock/pulls/4"));
+    assertThat(seen.get(0).body())
+        .contains("\"head\":\"git-agent:git-agent/fix-issue/master/1\"")
+        .contains("\"base\":\"master\"")
+        .contains("\"title\":\"Title\"");
+  }
+
+  @Test
+  void failuresSayWhatFailed() {
+    answer("POST /api/v1/repos/ai/spock/issues/7/comments", 403, "{\"message\": \"forbidden\"}");
+
+    assertThatThrownBy(() -> client.comment("spock", 7, "x"))
+        .isInstanceOf(ForgejoException.class)
+        .hasMessageContaining("POST /repos/ai/spock/issues/7/comments")
+        .hasMessageContaining("403")
+        .hasMessageContaining("forbidden")
+        .extracting(e -> ((ForgejoException) e).status())
+        .isEqualTo(403);
+    assertThatThrownBy(() -> client.openIssues("gone", "git-agent"))
+        .isInstanceOf(ForgejoException.class)
+        .hasMessageContaining("404");
+  }
+
+  @Test
+  void anEmptyAnswerAndALongError() {
+    answer("PUT /api/v1/repos/ai/spock/issues/7/labels", 204, "");
+    answer("POST /api/v1/repos/ai/spock/issues/7/comments", 500, "x".repeat(400));
+
+    client.setLabels("spock", 7, List.of());
+
+    assertThatThrownBy(() -> client.comment("spock", 7, "x"))
+        .hasMessageEndingWith("x".repeat(300) + "…");
+  }
+
+  @Test
+  void unreachableServer() {
+    ForgejoClient down = new ForgejoClient("http://127.0.0.1:1", () -> "tok", "ai", "git-agent");
+
+    assertThatThrownBy(() -> down.openIssues("spock", "git-agent"))
+        .isInstanceOf(ForgejoException.class)
+        .hasMessageContaining("GET /repos/ai/spock/issues")
+        .extracting(e -> ((ForgejoException) e).status())
+        .isEqualTo(0);
+  }
+
+  @Test
+  void noTokenNoCall() {
+    ForgejoClient none = new ForgejoClient("http://127.0.0.1:1", () -> "", "ai", "git-agent");
+
+    assertThat(none.configured()).isFalse();
+    assertThat(client.configured()).isTrue();
+    assertThatThrownBy(() -> none.comment("spock", 1, "x"))
+        .isInstanceOf(ForgejoException.class)
+        .hasMessageContaining("no Forgejo token");
+    assertThat(seen).isEmpty();
+  }
+
+  @Test
+  void tokenFromAFile(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+    java.nio.file.Path file = dir.resolve("token");
+    java.nio.file.Files.writeString(file, " secret\n");
+
+    assertThat(ForgejoClient.tokenFile(file.toString()).get()).isEqualTo("secret");
+    assertThat(ForgejoClient.tokenFile(dir.resolve("missing").toString()).get()).isEmpty();
+    assertThat(ForgejoClient.tokenFile("").get()).isEmpty();
+    assertThat(ForgejoClient.tokenFile(null).get()).isEmpty();
+    assertThat(ForgejoClient.tokenFile("~/").get()).isEmpty();
+  }
+}

@@ -322,7 +322,7 @@ public class ToolRunTracker {
   }
 
   /** The {@code git-agent/…} proposal branch named in the report, or {@code null}. */
-  static String proposalBranch(String report) {
+  public static String proposalBranch(String report) {
     if (report == null) {
       return null;
     }

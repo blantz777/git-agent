@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.gitagent.git.GitWorkspace;
+import com.lantz.gitagent.pulls.IssueQueue;
 import com.lantz.gitagent.status.ToolRun;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
@@ -43,6 +44,7 @@ class GitAgentMcpToolsTest {
   EnhanceAppTool enhance = mock(EnhanceAppTool.class);
   ApplyChangeTool apply = mock(ApplyChangeTool.class);
   ToolRunTracker tracker = new ToolRunTracker();
+  IssueQueue queue = mock(IssueQueue.class);
   GitAgentMcpTools tools;
   Map<String, ToolDefinition> byName;
 
@@ -60,7 +62,8 @@ class GitAgentMcpToolsTest {
             enhance,
             tracker,
             new RepoReadTools(mock(GitWorkspace.class)),
-            apply);
+            apply,
+            queue);
     byName =
         tools.toolDefinitions().stream()
             .collect(Collectors.toMap(ToolDefinition::name, Function.identity()));
@@ -83,6 +86,24 @@ class GitAgentMcpToolsTest {
 
   private boolean matches(String tool, String prompt) {
     return byName.get(tool).matcher().test(prompt);
+  }
+
+  @Test
+  void withThePullRequestFlowOnWriteBackToolsFileAnIssue() throws Exception {
+    when(queue.enabled()).thenReturn(true);
+    when(queue.file("fix_issue", "spock:master:A.java", "the bug"))
+        .thenReturn("Queued as issue #9");
+    when(queue.file("document_file", "spock:master:A.java", "")).thenReturn("Queued as issue #10");
+    when(queue.file("add_unit_tests", "spock:master", "")).thenReturn("Queued as issue #11");
+    when(queue.file("generate_with_plan", "spock:master:B.java", "a B")).thenReturn("Queued #12");
+
+    assertThat(call("fix_issue", args("ref", "spock:master:A.java", "description", "the bug")))
+        .isEqualTo("Queued as issue #9");
+    assertThat(call("document_file", args("ref", "spock:master:A.java"))).contains("#10");
+    assertThat(call("add_unit_tests", args("ref", "spock:master"))).contains("#11");
+    assertThat(call("generate_with_plan", args("ref", "spock:master:B.java", "description", "a B")))
+        .contains("#12");
+    org.mockito.Mockito.verifyNoInteractions(fix, document, addTests, generate);
   }
 
   @Test

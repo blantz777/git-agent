@@ -1,0 +1,265 @@
+package com.lantz.gitagent.pulls;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.forgejo.ForgejoClient;
+import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
+import com.lantz.gitagent.forgejo.ForgejoException;
+import com.lantz.gitagent.status.ToolRunTracker;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+class IssueQueueTest {
+
+  private final GitAgentProperties props = new GitAgentProperties();
+  private final ForgejoClient forgejo = mock(ForgejoClient.class);
+  private final ToolRunTracker tracker = new ToolRunTracker();
+  private final List<IssueForm.Job> ran = new ArrayList<>();
+  private String report =
+      "## Fix applied\n\n**Proposal branch:** `git-agent/fix-issue/master/20261120-1`\n";
+  private IssueQueue queue;
+
+  @BeforeEach
+  void setUp() {
+    props.setRepos(
+        new java.util.LinkedHashMap<>(
+            Map.of(
+                "spock", "ssh://git@h:2222/ai/spock.git",
+                "Ai-router", "ssh://git@h:2222/ai/Ai-router.git")));
+    props.getPulls().setEnabled(true);
+    when(forgejo.configured()).thenReturn(true);
+    queue =
+        new IssueQueue(
+            props,
+            forgejo,
+            tracker,
+            job -> {
+              ran.add(job);
+              if (report == null) {
+                throw new IllegalStateException("the build broke");
+              }
+              return report;
+            });
+  }
+
+  private static Issue issue(String repo, int number, String body, String... labels) {
+    List<String> all = new ArrayList<>(List.of("git-agent"));
+    all.addAll(List.of(labels));
+    return new Issue(
+        repo, number, "Fix the null", body, all, "https://f/ai/" + repo + "/issues/" + number);
+  }
+
+  private static final String FORM = "### Tool\n\nfix_issue\n\n### Ref\n\nmaster:src/A.java\n";
+
+  // ── Filing ────────────────────────────────────────────────────────────────
+
+  @Test
+  void aToolCallFilesAnIssue() {
+    when(forgejo.openIssues(anyString(), eq("git-agent")))
+        .thenReturn(List.of(issue("spock", 3, FORM)))
+        .thenReturn(List.of());
+    when(forgejo.createIssue(eq("spock"), anyString(), anyString(), any()))
+        .thenReturn(issue("spock", 9, FORM));
+
+    String answer = queue.file("fix_issue", "spock:master:src/A.java", "The null check");
+
+    verify(forgejo)
+        .createIssue(
+            eq("spock"),
+            eq("fix_issue: The null check"),
+            contains("### Ref\n\nspock:master:src/A.java"),
+            eq(List.of("git-agent")));
+    assertThat(answer)
+        .contains("https://f/ai/spock/issues/9")
+        .contains("1 ahead of it")
+        .contains("pull request");
+    assertThat(ran).isEmpty();
+  }
+
+  @Test
+  void filingChecksTheJobFirst() {
+    assertThatThrownBy(() -> queue.file("review_file", "spock:master:A.java", ""))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> queue.file("fix_issue", "nowhere:master:A.java", "x"))
+        .hasMessageContaining("Unknown repo: nowhere");
+    verify(forgejo, never()).createIssue(anyString(), anyString(), anyString(), any());
+  }
+
+  @Test
+  void enabledOnlyWithATokenAndTheSwitch() {
+    assertThat(queue.enabled()).isTrue();
+    when(forgejo.configured()).thenReturn(false);
+    assertThat(queue.enabled()).isFalse();
+    when(forgejo.configured()).thenReturn(true);
+    props.getPulls().setEnabled(false);
+    assertThat(queue.enabled()).isFalse();
+  }
+
+  // ── Working the queue ─────────────────────────────────────────────────────
+
+  @Test
+  void anIssueBecomesAPullRequest() {
+    when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+    when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenReturn(new ForgejoClient.Pull(4, "https://f/ai/spock/pulls/4"));
+
+    queue.poll();
+
+    assertThat(ran)
+        .containsExactly(new IssueForm.Job("fix_issue", "spock:master:src/A.java", "Fix the null"));
+    InOrder order = inOrder(forgejo);
+    order.verify(forgejo).setLabels("spock", 7, List.of("git-agent", "in-progress"));
+    order.verify(forgejo).comment(eq("spock"), eq(7), contains("working on this"));
+    order
+        .verify(forgejo)
+        .createPull(
+            eq("spock"),
+            eq("git-agent/fix-issue/master/20261120-1"),
+            eq("master"),
+            eq("Fix the null"),
+            contains("Closes #7"));
+    order.verify(forgejo).setLabels("spock", 4, List.of("git-agent"));
+    order.verify(forgejo).setLabels("spock", 7, List.of("git-agent", "pr-open"));
+    order.verify(forgejo).comment(eq("spock"), eq(7), contains("https://f/ai/spock/pulls/4"));
+    // The run is on the status page like a tool call.
+    assertThat(tracker.recent()).extracting(r -> r.tool()).containsExactly("fix_issue");
+  }
+
+  @Test
+  void theOldestWaitingIssueGoesFirstAndARestartFinishesTheClaimedOne() {
+    when(forgejo.openIssues("spock", "git-agent"))
+        .thenReturn(
+            List.of(
+                issue("spock", 9, FORM),
+                issue("spock", 5, FORM),
+                issue("spock", 2, FORM, "pr-open"),
+                issue("spock", 8, FORM, "in-progress")));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+
+    assertThat(queue.waiting()).extracting(Issue::number).containsExactly(8, 5, 9);
+  }
+
+  @Test
+  void aRepoForgejoCantListIsSkipped() {
+    when(forgejo.openIssues("spock", "git-agent")).thenThrow(new ForgejoException("down", 0, null));
+    when(forgejo.openIssues("Ai-router", "git-agent"))
+        .thenReturn(List.of(issue("Ai-router", 1, FORM)));
+
+    assertThat(queue.waiting()).extracting(Issue::repo).containsExactly("Ai-router");
+  }
+
+  @Test
+  void anIssueThatCantBeRunGoesBackToYou() {
+    when(forgejo.openIssues("spock", "git-agent"))
+        .thenReturn(List.of(issue("spock", 7, "Please fix it")));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+
+    queue.poll();
+
+    assertThat(ran).isEmpty();
+    verify(forgejo).comment(eq("spock"), eq(7), contains("### Tool"));
+    verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
+  }
+
+  @Test
+  void aFailedRunGoesBackToYou() {
+    report = null;
+    when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+
+    queue.poll();
+
+    verify(forgejo).comment(eq("spock"), eq(7), contains("the build broke"));
+    verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
+    verify(forgejo, never())
+        .createPull(anyString(), anyString(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void aRunWithNothingToProposeSaysSo() {
+    report = "No changes — Coder produced identical content.";
+    when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+
+    queue.poll();
+
+    verify(forgejo).comment(eq("spock"), eq(7), contains("identical content"));
+    verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
+  }
+
+  @Test
+  void aForgejoFailureMidRunIsLoggedNotThrown() {
+    when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+    when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenThrow(new ForgejoException("POST /pulls → 409", 409, null));
+
+    queue.poll();
+
+    verify(forgejo).comment(eq("spock"), eq(7), contains("409"));
+    verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
+  }
+
+  @Test
+  void aClaimedIssueIsWorkedAgainAfterARestart() {
+    when(forgejo.openIssues("spock", "git-agent"))
+        .thenReturn(List.of(issue("spock", 7, FORM, "in-progress")));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+    when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenReturn(new ForgejoClient.Pull(4, "u4"));
+
+    queue.poll();
+
+    verify(forgejo).setLabels("spock", 7, List.of("git-agent", "in-progress"));
+    verify(forgejo).comment(eq("spock"), eq(7), contains("again (it restarted"));
+    verify(forgejo).setLabels("spock", 7, List.of("git-agent", "pr-open"));
+  }
+
+  @Test
+  void anEmptyQueueDoesNothing() {
+    when(forgejo.openIssues(anyString(), eq("git-agent"))).thenReturn(List.of());
+
+    queue.poll();
+
+    assertThat(ran).isEmpty();
+    verify(forgejo, never()).setLabels(anyString(), anyInt(), any());
+  }
+
+  @Test
+  void aToolCallWithoutADescription() {
+    when(forgejo.openIssues(anyString(), eq("git-agent"))).thenReturn(List.of());
+    when(forgejo.createIssue(eq("spock"), anyString(), anyString(), any()))
+        .thenReturn(issue("spock", 9, FORM));
+
+    assertThat(queue.file("document_file", "spock:master:src/A.java", null)).contains("0 ahead");
+    verify(forgejo)
+        .createIssue(eq("spock"), eq("document_file: spock:master:src/A.java"), anyString(), any());
+  }
+
+  @Test
+  void nothingHappensWhenOff() {
+    props.getPulls().setEnabled(false);
+
+    queue.poll();
+
+    verify(forgejo, never()).openIssues(anyString(), anyString());
+    verify(forgejo, never()).comment(anyString(), anyInt(), anyString());
+  }
+}

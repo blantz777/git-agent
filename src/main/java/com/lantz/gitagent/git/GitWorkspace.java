@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -207,14 +209,53 @@ public class GitWorkspace {
   }
 
   /**
-   * Pushes the proposal branch from the working clone to origin (the git server).
+   * Pushes the proposal branch from the working clone: to origin (the git server), or, with the
+   * pull-request flow on ({@code git-agent.pulls.enabled}), to git-agent's fork of it, from which a
+   * pull request is opened.
    *
    * @param treeDir working clone directory (its origin points at the real server)
    * @param proposalBranch branch to push
    */
   public void pushProposalBranch(File treeDir, String proposalBranch) {
-    log.info("GitWorkspace.pushProposalBranch: pushing {}", proposalBranch);
+    String target = "origin";
+    if (props.getPulls().isEnabled()) {
+      target =
+          forkUrl(
+              git.run(treeDir, "remote", "get-url", "origin").strip(),
+              props.getForgejo().getForkOwner());
+    }
+    log.info("GitWorkspace.pushProposalBranch: pushing {} to {}", proposalBranch, target);
+    git.run(treeDir, "push", target, "refs/heads/" + proposalBranch);
+  }
+
+  /**
+   * Pushes the proposal branch to origin whatever the pull-request flow says: Spock's Apply, whose
+   * branches Spock lists and deletes on origin until it moves to pull requests (phase D).
+   *
+   * @param treeDir working clone directory
+   * @param proposalBranch branch to push
+   */
+  public void pushToOrigin(File treeDir, String proposalBranch) {
+    log.info("GitWorkspace.pushToOrigin: pushing {}", proposalBranch);
     git.run(treeDir, "push", "origin", "refs/heads/" + proposalBranch);
+  }
+
+  private static final Pattern OWNER_AND_REPO = Pattern.compile("/[^/]+/([^/]+)$");
+
+  /**
+   * The URL of a fork: the same server and repo name under another owner.
+   *
+   * @param url the repo's URL, such as {@code ssh://host:2222/ai/spock.git}
+   * @param owner the fork's owner
+   * @return the fork's URL, such as {@code ssh://host:2222/git-agent/spock.git}
+   * @throws IllegalArgumentException if the URL has no owner folder
+   */
+  public static String forkUrl(String url, String owner) {
+    Matcher m = OWNER_AND_REPO.matcher(url);
+    if (!m.find()) {
+      throw new IllegalArgumentException("No owner/repo in the repo URL " + url);
+    }
+    return url.substring(0, m.start()) + "/" + owner + "/" + m.group(1);
   }
 
   /**

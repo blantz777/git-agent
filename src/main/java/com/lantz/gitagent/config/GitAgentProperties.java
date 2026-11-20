@@ -12,6 +12,8 @@ import org.springframework.stereotype.Component;
 /** Binds {@code git-agent.*} properties, including the {@code repos} name→URL map. */
 @Component
 @ConfigurationProperties(prefix = "git-agent")
+// One field per settings group or top-level setting; a settings class is meant to have many.
+@SuppressWarnings("PMD.TooManyFields")
 public class GitAgentProperties {
 
   /**
@@ -33,6 +35,8 @@ public class GitAgentProperties {
   private Verify verify = new Verify();
   private CreateApp createApp = new CreateApp();
   private Queue queue = new Queue();
+  private Forgejo forgejo = new Forgejo();
+  private Pulls pulls = new Pulls();
   private Map<String, List<String>> toolSkills = new HashMap<>();
 
   /**
@@ -390,6 +394,186 @@ public class GitAgentProperties {
      */
     public void setLanes(Map<String, QueueLane> lanes) {
       this.lanes = lanes;
+    }
+  }
+
+  /**
+   * Returns the Forgejo API settings ({@code git-agent.forgejo.*}).
+   *
+   * @return the settings
+   */
+  public Forgejo getForgejo() {
+    return forgejo;
+  }
+
+  /**
+   * Sets the Forgejo API settings.
+   *
+   * @param forgejo the settings
+   */
+  public void setForgejo(Forgejo forgejo) {
+    this.forgejo = forgejo;
+  }
+
+  /**
+   * Returns the pull-request flow's settings ({@code git-agent.pulls.*}).
+   *
+   * @return the settings
+   */
+  public Pulls getPulls() {
+    return pulls;
+  }
+
+  /**
+   * Sets the pull-request flow's settings.
+   *
+   * @param pulls the settings
+   */
+  public void setPulls(Pulls pulls) {
+    this.pulls = pulls;
+  }
+
+  /** Where git-agent reaches Forgejo's API, as which user, and where its forks are. */
+  public static class Forgejo {
+    private String url = "http://synology.blantz.net:3000";
+    private String tokenFile = "";
+    private String org = "ai";
+    private String forkOwner = "git-agent";
+
+    /**
+     * Returns Forgejo's base URL.
+     *
+     * @return the URL
+     */
+    public String getUrl() {
+      return url;
+    }
+
+    /**
+     * Sets Forgejo's base URL.
+     *
+     * @param url the URL
+     */
+    public void setUrl(String url) {
+      this.url = url;
+    }
+
+    /**
+     * Returns the file holding git-agent's API token ({@code ~/} allowed; blank for none).
+     *
+     * @return the path
+     */
+    public String getTokenFile() {
+      return tokenFile;
+    }
+
+    /**
+     * Sets the token file.
+     *
+     * @param tokenFile the path
+     */
+    public void setTokenFile(String tokenFile) {
+      this.tokenFile = tokenFile;
+    }
+
+    /**
+     * Returns the organization that owns the repos.
+     *
+     * @return the organization
+     */
+    public String getOrg() {
+      return org;
+    }
+
+    /**
+     * Sets the organization.
+     *
+     * @param org the organization
+     */
+    public void setOrg(String org) {
+      this.org = org;
+    }
+
+    /**
+     * Returns the user that owns git-agent's forks.
+     *
+     * @return the user
+     */
+    public String getForkOwner() {
+      return forkOwner;
+    }
+
+    /**
+     * Sets the fork owner.
+     *
+     * @param forkOwner the user
+     */
+    public void setForkOwner(String forkOwner) {
+      this.forkOwner = forkOwner;
+    }
+  }
+
+  /**
+   * The pull-request flow: write-back tools file an issue; git-agent works the labelled issues one
+   * at a time, pushes to its fork and opens a pull request.
+   */
+  public static class Pulls {
+    private boolean enabled;
+    private Duration pollInterval = Duration.ofMinutes(1);
+    private String label = "git-agent";
+
+    /**
+     * Returns whether the flow is on (off: write-back tools push a proposal branch as before).
+     *
+     * @return whether it is on
+     */
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    /**
+     * Turns the flow on or off.
+     *
+     * @param enabled whether it is on
+     */
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    /**
+     * Returns how often the labelled issues are read.
+     *
+     * @return the interval
+     */
+    public Duration getPollInterval() {
+      return pollInterval;
+    }
+
+    /**
+     * Sets how often the labelled issues are read.
+     *
+     * @param pollInterval the interval
+     */
+    public void setPollInterval(Duration pollInterval) {
+      this.pollInterval = pollInterval;
+    }
+
+    /**
+     * Returns the label that puts an issue in git-agent's queue (and marks its pull requests).
+     *
+     * @return the label
+     */
+    public String getLabel() {
+      return label;
+    }
+
+    /**
+     * Sets the queue label.
+     *
+     * @param label the label
+     */
+    public void setLabel(String label) {
+      this.label = label;
     }
   }
 
