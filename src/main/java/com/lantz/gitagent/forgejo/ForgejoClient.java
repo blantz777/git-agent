@@ -133,18 +133,29 @@ public class ForgejoClient {
   }
 
   /**
-   * Files an issue.
+   * Files an issue, then gives it its labels (Forgejo takes label names only when setting them on
+   * an existing issue; creating one wants their ids).
    *
    * @param repo the repo's name in the organization
    * @param title the title
    * @param body the text
    * @param labels label names
-   * @return the new issue
+   * @return the new issue, with its labels
    */
   public Issue createIssue(String repo, String title, String body, List<String> labels) {
     ObjectNode request = JSON.createObjectNode().put("title", title).put("body", body);
-    labels.forEach(request.putArray("labels")::add);
-    return issue(repo, call("POST", repoPath(repo) + "/issues", request));
+    Issue created = issue(repo, call("POST", repoPath(repo) + "/issues", request));
+    if (labels.isEmpty()) {
+      return created;
+    }
+    setLabels(repo, created.number(), labels);
+    return new Issue(
+        repo,
+        created.number(),
+        created.title(),
+        created.body(),
+        List.copyOf(labels),
+        created.url());
   }
 
   /**

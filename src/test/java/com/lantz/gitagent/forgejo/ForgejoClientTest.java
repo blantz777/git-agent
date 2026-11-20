@@ -98,21 +98,24 @@ class ForgejoClientTest {
   }
 
   @Test
-  void createIssue() {
+  void createIssueThenItsLabelsByName() {
     answer(
         "POST /api/v1/repos/ai/spock/issues",
         201,
-        "{\"number\": 12, \"title\": \"t\", \"body\": \"b\", \"html_url\": \"u12\","
-            + " \"labels\": [{\"name\": \"git-agent\"}]}");
+        "{\"number\": 12, \"title\": \"t\", \"body\": \"b\", \"html_url\": \"u12\", \"labels\": []}");
+    answer("PUT /api/v1/repos/ai/spock/issues/12/labels", 200, "[]");
 
     ForgejoClient.Issue issue = client.createIssue("spock", "t", "b", List.of("git-agent"));
 
     assertThat(issue.number()).isEqualTo(12);
     assertThat(issue.url()).isEqualTo("u12");
-    assertThat(seen.get(0).body())
-        .contains("\"title\":\"t\"")
-        .contains("\"body\":\"b\"")
-        .contains("\"labels\":[\"git-agent\"]");
+    assertThat(issue.labels()).containsExactly("git-agent");
+    // Creating an issue takes label ids, so the names are set afterwards.
+    assertThat(seen.get(0).body()).isEqualTo("{\"title\":\"t\",\"body\":\"b\"}");
+    assertThat(seen.get(1).path()).isEqualTo("/api/v1/repos/ai/spock/issues/12/labels");
+    assertThat(seen.get(1).body()).isEqualTo("{\"labels\":[\"git-agent\"]}");
+    assertThat(client.createIssue("spock", "t", "b", List.of()).labels()).isEmpty();
+    assertThat(seen).hasSize(3);
   }
 
   @Test
