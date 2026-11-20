@@ -342,6 +342,10 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   choice; the build itself still runs generated code (Gradle scripts, Vite config), as every
   git-agent build check does.
 
+**Test runs:** `runs/` holds the run kit (`queue_runs.sh`, `launch_run.sh`, `verify_run.sh`,
+`mcp_call.py`) and the `spec-*.json` specs used for create_app runs against the deployed service;
+outputs go to `~/ai-env/git-agent-runs`, never the repo (`runs/README.md`).
+
 `enhance_app` (`name`, `description`): `name` is a repo under `new/` or the base name of a set (the
 backend is changed first). It refuses a repo with uncommitted changes, updates the contract first
 if the change needs it (planner answers `UNCHANGED` otherwise), plans per repo with every file's
