@@ -1183,7 +1183,8 @@ import java.util.List;
       assertThat(g.techNotes(AppType.BACKEND, 9001, "com.example.shop"))
           .contains("package com.example.shop")
           .contains("src/main/java/com/example/shop/")
-          .contains("no Lombok")
+          .contains("Use Lombok wherever it fits")
+          .contains("DTOs stay records")
           .contains("Spring Boot 3.5.16")
           .contains("Java 21")
           .contains("io.spring.dependency-management 1.1.7")
@@ -1345,6 +1346,26 @@ import java.util.List;
           generator(p -> "", p -> "").buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
       assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.SKIPPED);
       assertThat(out.report()).startsWith("**Build check:** skipped");
+    }
+
+    @Test
+    @DisplayName("Java files the build reformatted (Spotless) are read back")
+    void readsBackReformattedJava() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src/main/java"));
+      Files.writeString(repo.toPath().resolve("src/main/java/A.java"), "class A {}");
+      Files.writeString(repo.toPath().resolve("b.txt"), "b");
+      files.put("src/main/java/A.java", "class A {}");
+      files.put("b.txt", "b");
+      files.put("src/main/java/Gone.java", "class Gone {}");
+      props
+          .getCreateApp()
+          .setBackendBuildCommand(
+              "printf 'class A {\\n}\\n' > src/main/java/A.java && printf c > b.txt");
+      generator(p -> "", p -> "").buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
+      // The model's next round sees the lines the build's errors count.
+      assertThat(files.get("src/main/java/A.java")).isEqualTo("class A {\n}\n");
+      assertThat(files.get("b.txt")).isEqualTo("b");
+      assertThat(files.get("src/main/java/Gone.java")).isEqualTo("class Gone {}");
     }
 
     @Test

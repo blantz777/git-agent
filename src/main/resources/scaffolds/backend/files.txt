@@ -4,3 +4,4 @@ src/main/resources/application.properties
 src/main/java/__package__/Application.java
 src/main/java/__package__/config/CorsConfig.java
 src/test/java/__package__/ApplicationTests.java
+lombok.config

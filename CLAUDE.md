@@ -401,7 +401,7 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `default-port` | `8180` | Backend port when the request names none |
 | `java-version` / `spring-boot-version` / `dependency-management-version` | `21` / `3.5.16` / `1.1.7` | Stack given to the planner and coder for backends. The Java 21 toolchain is found by Gradle in SDKMAN |
 | `build-enabled` | `true` | Build and repair before the commit |
-| `backend-build-command` | `./gradlew build --console=plain -q` | Compile and tests |
+| `backend-build-command` | `./gradlew build --console=plain -q` | Compile and tests. Generated backends reformat their code first (Spotless, google-java-format, `compileJava` depends on `spotlessApply`; formatting never fails a build), and git-agent reads the reformatted Java back so repair rounds see the lines the errors count. They have Lombok for main and tests (entities are `@Data`, references excluded from toString/equals; the coder uses Lombok wherever it fits, DTOs stay records) and a `lombok.config` that keeps Lombok's methods out of JaCoCo |
 | `web-build-command` | `npm install … --ignore-scripts --legacy-peer-deps && npx --no-install tsc --noEmit -p . && npx --no-install vite build` | `--legacy-peer-deps`: a peer-version clash in a dev tool (run 3: stylelint 16 vs a config for 15) stopped the install |
 | `mobile-build-command` | `npm install … --ignore-scripts --legacy-peer-deps && npx --no-install tsc --noEmit -p .` | |
 | `build-timeout` | `PT20M` | Per build |

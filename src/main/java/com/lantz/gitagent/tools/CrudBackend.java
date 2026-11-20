@@ -168,7 +168,12 @@ final class CrudBackend {
       for (Field f : e.fields()) {
         body.append('\n');
         if (f.type() == Type.REF) {
+          // Lombok's toString, equals and hashCode leave related rows out: no walk through them.
           body.append("    @")
+              .append(im.use("lombok.ToString"))
+              .append(".Exclude\n    @")
+              .append(im.use("lombok.EqualsAndHashCode"))
+              .append(".Exclude\n    @")
               .append(im.use("jakarta.persistence.ManyToOne"))
               .append(f.required() ? "(optional = false)" : "")
               .append("\n    @")
@@ -212,10 +217,7 @@ final class CrudBackend {
             .append(f.name())
             .append(";\n");
       }
-      body.append(accessor("Long", "id"));
-      for (Field f : e.fields()) {
-        body.append(accessor(entityType(f), f.name()));
-      }
+      String data = im.use("lombok.Data");
       String entityAnn = im.use("jakarta.persistence.Entity");
       String table = im.use("jakarta.persistence.Table");
       return header(pkg + ".model", im)
@@ -224,6 +226,8 @@ final class CrudBackend {
           + ", stored in the "
           + snake(e.plural())
           + " table. */\n@"
+          + data
+          + "\n@"
           + entityAnn
           + "\n@"
           + table
@@ -234,27 +238,6 @@ final class CrudBackend {
           + " {\n\n"
           + body
           + "}\n";
-    }
-
-    private String accessor(String type, String field) {
-      String cap = Character.toUpperCase(field.charAt(0)) + field.substring(1);
-      return "\n    public "
-          + type
-          + " get"
-          + cap
-          + "() {\n        return "
-          + field
-          + ";\n    }\n\n    public void set"
-          + cap
-          + "("
-          + type
-          + " "
-          + field
-          + ") {\n        this."
-          + field
-          + " = "
-          + field
-          + ";\n    }\n";
     }
 
     // The field's Java type in the entity: a reference is the related entity.

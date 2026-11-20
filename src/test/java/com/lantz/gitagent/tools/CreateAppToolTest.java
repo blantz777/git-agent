@@ -639,13 +639,22 @@ class CreateAppToolTest {
       assertThat(coderPrompts.get(0)).contains("=== FILE: path/to/file.ext ===");
       assertThat(Files.readString(repo.toPath().resolve("build.gradle.kts")))
           .contains("spring-boot-starter-web")
+          .contains("id(\"com.diffplug.spotless\") version")
+          .contains("annotationProcessor(\"org.projectlombok:lombok\")")
+          .contains("testAnnotationProcessor(\"org.projectlombok:lombok\")")
+          // Every build reformats first; formatting never fails it.
+          .contains("isEnforceCheck = false")
+          .contains("tasks.compileJava { dependsOn(tasks.spotlessApply) }")
           .doesNotContain("plugins {}");
+      assertThat(repo.toPath().resolve("lombok.config"))
+          .content()
+          .contains("lombok.addLombokGeneratedAnnotation = true");
       assertThat(Files.readString(repo.toPath().resolve("settings.gradle.kts")))
           .isEqualTo("rootProject.name = \"svc\"\n");
       assertThat(Files.readString(repo.toPath().resolve("a"))).isEqualTo("file a\n");
       assertThat(Files.readString(repo.toPath().resolve("empty.txt"))).isEqualTo("\n");
       assertThat(tmp.resolve("ws/new/escape.txt")).doesNotExist();
-      assertThat(report).contains("**Files written:** 8").doesNotContain("Not generated");
+      assertThat(report).contains("**Files written:** 9").doesNotContain("Not generated");
       assertThat(Files.readString(repo.toPath().resolve("gradlew"))).isNotEqualTo("fake\n");
       assertThat(git.run(repo, "ls-files")).doesNotContain("escape").contains("build.gradle.kts");
     }

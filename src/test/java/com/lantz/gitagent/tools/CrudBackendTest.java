@@ -67,6 +67,23 @@ class CrudBackendTest {
   }
 
   @Test
+  void entitiesUseLombok() {
+    String task = files.get(MAIN + "model/Task.java");
+    assertThat(task)
+        .contains("import lombok.Data;")
+        .contains("@Data\n@Entity\n")
+        .doesNotContain("public Long getId()")
+        .doesNotContain("public void set");
+    // A reference stays out of toString, equals and hashCode: no walk through related rows.
+    assertThat(task)
+        .contains(
+            "    @ToString.Exclude\n    @EqualsAndHashCode.Exclude\n    @ManyToOne(optional ="
+                + " false)\n");
+    // DTOs stay records.
+    assertThat(files.get(MAIN + "dto/TaskDto.java")).contains("public record TaskDto(");
+  }
+
+  @Test
   void clashingNamesAreQualified() {
     Map<String, String> table =
         CrudBackend.files(

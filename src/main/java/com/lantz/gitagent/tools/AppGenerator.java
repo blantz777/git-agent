@@ -488,7 +488,10 @@ public class AppGenerator {
               + gradleVersion()
               + " wrapper are added for you; the build has only spring-boot-starter-web,"
               + " spring-boot-starter-validation, spring-boot-starter-data-jpa, H2 (runtime) and"
-              + " spring-boot-starter-test, so use no other library (no Lombok). All Java code is"
+              + " spring-boot-starter-test, plus Lombok (main and tests), so use no other library."
+              + " Use Lombok wherever it fits: @Data on entities, @RequiredArgsConstructor for"
+              + " injected final fields, @Getter/@Setter, @Builder, @Slf4j; DTOs stay records."
+              + " All Java code is"
               + " in package "
               + javaPackage
               + " and its subpackages: main code under src/main/java/"
@@ -2299,6 +2302,7 @@ public class AppGenerator {
           @Override
           public String compile() {
             BuildVerifier.Result r = build(repoDir, command);
+            readBackJava(repoDir, files);
             return r.status() == BuildVerifier.Status.FAILED && r.output() != null
                 ? r.output()
                 : "";
@@ -2346,8 +2350,30 @@ public class AppGenerator {
   /** The app's build, with the failed tests added when its tests ran (Gradle apps). */
   private BuildVerifier.Result appBuild(
       Spec spec, File repoDir, String command, Map<String, String> files) {
-    return BuildRepairs.withTestFailures(
-        build(repoDir, command), repoDir, files, spec.javaPackage());
+    BuildVerifier.Result result = build(repoDir, command);
+    readBackJava(repoDir, files);
+    return BuildRepairs.withTestFailures(result, repoDir, files, spec.javaPackage());
+  }
+
+  /**
+   * Reads back the Java files a build changed: a generated backend's build reformats its code
+   * (Spotless) before compiling, so the line numbers in its errors count the formatted files, and
+   * the model's next round must see those.
+   *
+   * @param repoDir the app's directory
+   * @param files the app's files, updated in place
+   */
+  static void readBackJava(File repoDir, Map<String, String> files) {
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      Path path = repoDir.toPath().resolve(e.getKey());
+      if (e.getKey().endsWith(".java") && Files.isRegularFile(path)) {
+        try {
+          e.setValue(Files.readString(path));
+        } catch (IOException ex) {
+          log.warn("AppGenerator: could not read back {}: {}", e.getKey(), ex.getMessage());
+        }
+      }
+    }
   }
 
   /**
