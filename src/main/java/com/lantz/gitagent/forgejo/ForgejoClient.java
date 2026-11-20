@@ -276,6 +276,19 @@ public class ForgejoClient {
   }
 
   /**
+   * Closes a pull request without merging it.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the pull request
+   */
+  public void closePull(String repo, int number) {
+    call(
+        "PATCH",
+        repoPath(repo) + "/pulls/" + number,
+        JSON.createObjectNode().put("state", "closed"));
+  }
+
+  /**
    * The open pull requests git-agent opened in a repo.
    *
    * @param repo the repo's name in the organization

@@ -5,6 +5,7 @@ import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.PullInfo;
 import com.lantz.gitagent.forgejo.ForgejoException;
+import com.lantz.gitagent.forgejo.RepoNames;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.PullReviser;
 import java.io.IOException;

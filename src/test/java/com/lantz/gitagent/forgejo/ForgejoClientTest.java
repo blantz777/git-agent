@@ -260,6 +260,15 @@ class ForgejoClientTest {
   }
 
   @Test
+  void closeAPull() {
+    answer("PATCH /api/v1/repos/ai/spock/pulls/8", 201, "{\"number\": 8}");
+
+    client.closePull("spock", 8);
+
+    assertThat(seen.get(0).body()).isEqualTo("{\"state\":\"closed\"}");
+  }
+
+  @Test
   void failuresSayWhatFailed() {
     answer("POST /api/v1/repos/ai/spock/issues/7/comments", 403, "{\"message\": \"forbidden\"}");
 

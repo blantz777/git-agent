@@ -2,7 +2,7 @@
 
 Spring Boot 3.5.16 service (port **8082**) that exposes eight AI-powered tools, plus five
 model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_for_each_ref`,
-`git_apply_files`, `git_push_delete`) and `revise_pr` (asks for a revision of one of its pull requests), over the MCP
+`git_apply_files`, `git_push_delete`, `git_list_pulls`, `git_close_pull`) and `revise_pr` (asks for a revision of one of its pull requests), over the MCP
 protocol (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
 working directory (a `git clone --local` of a bare cache), run one or more LLM pipelines, and
 return a markdown result. Write-back tools commit to
@@ -37,7 +37,7 @@ Deployed as the launchd system daemon `com.lantz.git-agent` on defiant (plist in
 that is missing). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and hands it to
 `cluster-build/ops/activate.sh`: the jar is kept as a release in `~/ai-env/git-agent/releases` (newest 3)
 and copied into `~/ai-env/git-agent`, `./restart.sh` restarts the daemon, and `ops/smoke.sh git-agent`
-checks health, Ollama and all 14 MCP tools; a failed smoke test puts the previous release back.
+checks health, Ollama and all 16 MCP tools; a failed smoke test puts the previous release back.
 `./deploy.sh --rollback` goes back one release, `--list` shows them. Since 2026-11-14 a local
 `bootJar` no longer replaces the jar the service runs. Claude runs `deploy.sh` only after the user
 approves each deploy.
@@ -92,7 +92,7 @@ src/main/java/com/lantz/gitagent/
 │                                  the server; startProposalBranch(); pushProposalBranch(); remove();
 │                                  newRunId() = timestamp + random suffix
 ├── mcp/
-│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all fourteen tools;
+│   └── GitAgentMcpTools.java      Implements McpToolProvider; registers all sixteen tools;
 │                                  mcpServerName() = "git-agent"; every handler goes through
 │                                  run(), which records the call in ToolRunTracker
 ├── forgejo/
@@ -104,6 +104,7 @@ src/main/java/com/lantz/gitagent/
 │   ├── IssueForm.java             The job an issue asks for: ### Tool / ### Ref / ### Description
 │   ├── IssueQueue.java            The queue: labelled issues, one at a time; claim, run, open the PR
 │   ├── PullScanner.java           git-agent's open PRs: labels, fork-branch cleanup, the next task
+│   ├── PullTools.java             git_list_pulls / git_close_pull: Spock's view of git-agent's PRs
 │   ├── PullTriage.java            What a PR needs, from its comments, reviews and checks (markers)
 │   ├── RepoNames.java             Forgejo's repo names ↔ git-agent.repos keys
 │   ├── Worker.java                The one scheduled loop: an issue first, else a PR's task
@@ -184,6 +185,8 @@ src/main/java/com/lantz/gitagent/
 | `git_cat_file` | `RepoReadTools` | Read-only | None. `ref` `repo:branch:path` → JSON `{path, blob, content}` (≤ 1 MB, text only) |
 | `git_for_each_ref` | `RepoReadTools` | Read-only | None. optional `repo` → JSON `{repos:[{repo, branches:[{branch, source, sourceExists, merged, ahead, commit, date, subject}]} \| {repo, error}]}`, oldest first, every repo (fetched) or one (Spock's "git-agent branches") |
 | `git_push_delete` | `ApplyChangeTool` | Write-back | None. `ref` `repo:git-agent/…` → deletes that branch from the server → JSON `{branch, deleted}`; any other branch is refused (Spock's "Discard branch") |
+| `git_list_pulls` | `PullTools` | Read-only | None. optional `repo` → JSON `{pulls:[{repo, number, title, base, branch, checks, labels[], url}], errors?}`: git-agent's open PRs (Spock's "git-agent pull requests") |
+| `git_close_pull` | `PullTools` | Write-back | None. `repo`, `pr` → closes one of git-agent's open PRs unmerged and deletes its fork branch → JSON `{repo, number, closed, branchDeleted}` or `{error}` |
 | `revise_pr` | `PullScanner.request` | Write-back | None at once: posts `/git-agent <instructions>` on one of git-agent's open PRs (`repo`, `pr`, `instructions`), which the scanner answers like a comment of yours |
 | `git_apply_files` | `ApplyChangeTool` | Write-back | None. `files` (JSON string `[{path, content, base}]`) → base-blob check → write → build check → commit + push `git-agent/apply/<branch>/<run>` → JSON `{branch, commit, build, buildOutput?, files[]}` or `{error[, conflicts[]]}` |
 
@@ -374,9 +377,10 @@ commits `feat: <change> [git-agent]` on the current branch. The report gives `gi
 
 Plan: `cluster-build/ops/forgejo/PULL_REQUESTS.md`. On with `git-agent.pulls.enabled=true`, which
 needs `git-agent.ssh-key=${user.home}/.ssh/id_git_agent` (git-agent pushes to its own fork as
-itself); `false` goes back to proposal branches on origin. Spock's Apply (`git_apply_files`) still
-pushes its branch to origin (`GitWorkspace.pushToOrigin`) until Spock moves to pull requests
-(phase D). When it's on:
+itself); `false` goes back to proposal branches on origin. Spock's Apply (`git_apply_files`) also
+pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since phase D; its JSON adds
+`pr` and `url` (or `prError`, the branch still pushed). Spock lists and closes git-agent's PRs with
+`git_list_pulls` / `git_close_pull` and asks for revisions with `revise_pr`. When it's on:
 
 - **A write-back tool call files an issue** (`IssueQueue.file`) in the ref's repo, labelled
   `git-agent`, with `### Tool`, `### Ref` and `### Description` sections, and answers with its link

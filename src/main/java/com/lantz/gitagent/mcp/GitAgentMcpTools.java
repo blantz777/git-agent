@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.gitagent.pulls.IssueQueue;
 import com.lantz.gitagent.pulls.PullScanner;
+import com.lantz.gitagent.pulls.PullTools;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
 import com.lantz.gitagent.tools.ApplyChangeTool;
@@ -64,6 +65,7 @@ public class GitAgentMcpTools implements McpToolProvider {
    * @param issueQueue when on, a write-back tool call files an issue for git-agent's queue instead
    *     of running at once
    * @param pullScanner backs {@code revise_pr}
+   * @param pullTools backs {@code git_list_pulls} and {@code git_close_pull} (Spock)
    */
   public GitAgentMcpTools(
       ReviewFileTool reviewFileTool,
@@ -78,7 +80,8 @@ public class GitAgentMcpTools implements McpToolProvider {
       RepoReadTools repoReadTools,
       ApplyChangeTool applyChangeTool,
       IssueQueue issueQueue,
-      PullScanner pullScanner) {
+      PullScanner pullScanner,
+      PullTools pullTools) {
     this.issueQueue = issueQueue;
     this.reviewFileTool = reviewFileTool;
     this.documentFileTool = documentFileTool;
@@ -104,6 +107,8 @@ public class GitAgentMcpTools implements McpToolProvider {
     all.add(buildApplyChangeTool(applyChangeTool));
     all.add(buildDiscardTool(applyChangeTool));
     all.add(buildRevisePrTool(pullScanner));
+    all.add(buildListPullsTool(pullTools));
+    all.add(buildClosePullTool(pullTools));
     this.tools = List.copyOf(all);
   }
 
@@ -167,6 +172,35 @@ public class GitAgentMcpTools implements McpToolProvider {
                         args.path("ref").asText(),
                         args.path("files").asText(),
                         args.path("message").asText(""))));
+  }
+
+  // Spock's pull requests dialog; named like the other plumbing tools so chat keyword matching
+  // never picks them.
+  private ToolDefinition buildListPullsTool(PullTools pullTools) {
+    return ToolDefinition.of(
+        "git_list_pulls",
+        "Lists git-agent's open pull requests as JSON {pulls:[{repo, number, title, base, branch,"
+            + " checks, labels[], url}], errors?}: every repo, or the one named.",
+        List.of(new ToolParameter("repo", "One repo, e.g. spock; blank for all", true)),
+        prompt -> false,
+        (args, memoryKey) ->
+            run("git_list_pulls", args, () -> pullTools.listPulls(args.path("repo").asText(""))));
+  }
+
+  private ToolDefinition buildClosePullTool(PullTools pullTools) {
+    return ToolDefinition.of(
+        "git_close_pull",
+        "Closes one of git-agent's open pull requests without merging and deletes its fork branch."
+            + " Answers JSON {repo, number, closed, branchDeleted} or {error}.",
+        List.of(
+            new ToolParameter("repo", "The repo, e.g. spock"),
+            new ToolParameter("pr", "The pull request's number")),
+        prompt -> false,
+        (args, memoryKey) ->
+            run(
+                "git_close_pull",
+                args,
+                () -> pullTools.closePull(args.path("repo").asText(), args.path("pr").asInt())));
   }
 
   private ToolDefinition buildRevisePrTool(PullScanner pullScanner) {

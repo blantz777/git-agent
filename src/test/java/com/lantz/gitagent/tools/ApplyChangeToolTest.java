@@ -58,6 +58,48 @@ class ApplyChangeToolTest {
   }
 
   @Test
+  void withThePullRequestFlowOnApplyOpensAPullRequestFromTheFork() throws Exception {
+    // The repo is <tmp>/ai/server.git, git-agent's fork <tmp>/git-agent/server.git.
+    GitFixture ai = GitFixture.create(tmp.resolve("ai"));
+    File fork = tmp.resolve("git-agent/server.git").toFile();
+    ai.git.run(
+        tmp.toFile(), "clone", "--bare", "--quiet", ai.server.getAbsolutePath(), fork.getPath());
+    ai.props.getPulls().setEnabled(true);
+    com.lantz.gitagent.forgejo.PullRequests pulls =
+        mock(com.lantz.gitagent.forgejo.PullRequests.class);
+    when(pulls.enabled()).thenReturn(true);
+    when(pulls.open(
+            org.mockito.ArgumentMatchers.eq("demo"),
+            org.mockito.ArgumentMatchers.startsWith("git-agent/apply/main/"),
+            org.mockito.ArgumentMatchers.eq("main"),
+            org.mockito.ArgumentMatchers.eq("Return zero"),
+            org.mockito.ArgumentMatchers.contains(FOO_PATH)))
+        .thenReturn(new com.lantz.gitagent.forgejo.ForgejoClient.Pull(12, "https://f/pulls/12"));
+    ApplyChangeTool withPulls = new ApplyChangeTool(ai.workspace, ai.git, verifier, pulls);
+    String blob = ai.serverGit("rev-parse", "main:" + FOO_PATH).strip();
+
+    JsonNode out =
+        JSON.readTree(
+            withPulls.apply(
+                "demo:main", files(FOO_PATH, FOO.replace("1;", "0;"), blob), "Return zero"));
+
+    String branch = out.path("branch").asText();
+    assertThat(out.path("pr").asInt()).isEqualTo(12);
+    assertThat(out.path("url").asText()).isEqualTo("https://f/pulls/12");
+    assertThat(ai.git.run(fork, "branch", "--format=%(refname:short)")).contains(branch);
+    assertThat(ai.serverBranches()).doesNotContain(branch);
+
+    // A pull request Forgejo refuses still leaves the branch, and says why.
+    when(pulls.open(any(), any(), any(), any(), any()))
+        .thenThrow(new com.lantz.gitagent.forgejo.ForgejoException("409 exists", 409, null));
+    String blob2 = ai.serverGit("rev-parse", "main:" + BAR_PATH).strip();
+    JsonNode refused =
+        JSON.readTree(withPulls.apply("demo:main", files(BAR_PATH, "class Bar {}", blob2), "x"));
+    assertThat(refused.path("branch").asText()).startsWith("git-agent/apply/main/");
+    assertThat(refused.path("prError").asText()).contains("409 exists");
+  }
+
+  @Test
   void commitsReviewedFilesToAProposalBranch_mainUnchanged() throws Exception {
     String mainBefore = fx.serverMain();
     String fixed = FOO.replace("return 1;", "return 0;");

@@ -1,4 +1,4 @@
-package com.lantz.gitagent.pulls;
+package com.lantz.gitagent.forgejo;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -9,7 +9,7 @@ import java.util.Map;
  *
  * @param byForgejoName Forgejo name → git-agent's name
  */
-record RepoNames(Map<String, String> byForgejoName) {
+public record RepoNames(Map<String, String> byForgejoName) {
 
   /**
    * The names of the configured repos.
@@ -17,7 +17,7 @@ record RepoNames(Map<String, String> byForgejoName) {
    * @param repos {@code git-agent.repos}: git-agent's name → URL
    * @return the names
    */
-  static RepoNames of(Map<String, String> repos) {
+  public static RepoNames of(Map<String, String> repos) {
     Map<String, String> names = new LinkedHashMap<>();
     repos.forEach(
         (key, url) ->
@@ -33,7 +33,7 @@ record RepoNames(Map<String, String> byForgejoName) {
    * @return Forgejo's name
    * @throws IllegalArgumentException if no repo has that name
    */
-  String forgejoName(String key) {
+  public String forgejoName(String key) {
     return byForgejoName.entrySet().stream()
         .filter(e -> e.getValue().equals(key))
         .map(Map.Entry::getKey)
@@ -47,7 +47,7 @@ record RepoNames(Map<String, String> byForgejoName) {
    * @param forgejoName Forgejo's name
    * @return git-agent's name, or null
    */
-  String key(String forgejoName) {
+  public String key(String forgejoName) {
     return byForgejoName.get(forgejoName);
   }
 }

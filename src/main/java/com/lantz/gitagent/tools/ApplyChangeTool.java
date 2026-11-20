@@ -41,6 +41,7 @@ public class ApplyChangeTool {
   private final GitWorkspace workspace;
   private final GitRunner git;
   private final BuildVerifier verifier;
+  private final com.lantz.gitagent.forgejo.PullRequests pulls;
 
   /** One file to write: its path, new content, and the blob it was based on (or null if new). */
   record Change(String path, String content, String base) {}
@@ -53,9 +54,28 @@ public class ApplyChangeTool {
    * @param verifier the build check
    */
   public ApplyChangeTool(GitWorkspace workspace, GitRunner git, BuildVerifier verifier) {
+    this(workspace, git, verifier, null);
+  }
+
+  /**
+   * Creates the tool; with the pull-request flow on, an apply pushes to git-agent's fork and opens
+   * a pull request.
+   *
+   * @param workspace the bare cache and working clones
+   * @param git runs git
+   * @param verifier the build check
+   * @param pulls opens the pull request, or null for none
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  public ApplyChangeTool(
+      GitWorkspace workspace,
+      GitRunner git,
+      BuildVerifier verifier,
+      com.lantz.gitagent.forgejo.PullRequests pulls) {
     this.workspace = workspace;
     this.git = git;
     this.verifier = verifier;
+    this.pulls = pulls;
   }
 
   /**
@@ -139,12 +159,20 @@ public class ApplyChangeTool {
           "-m",
           subject + " [git-agent apply]" + (build.ok() ? "" : " [does-not-compile]"));
       String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
-      workspace.pushToOrigin(treeDir, proposalBranch);
+      boolean viaPull = pulls != null && pulls.enabled();
+      if (viaPull) {
+        workspace.pushProposalBranch(treeDir, proposalBranch);
+      } else {
+        workspace.pushToOrigin(treeDir, proposalBranch);
+      }
       ObjectNode out =
           JSON.createObjectNode()
               .put("branch", proposalBranch)
               .put("commit", sha)
               .put("build", build.status().name().toLowerCase());
+      if (viaPull) {
+        openPull(out, r, proposalBranch, subject, build, changes);
+      }
       if (build.status() != BuildVerifier.Status.PASSED) {
         String output = build.output() == null ? "" : build.output();
         out.put(
@@ -158,6 +186,27 @@ public class ApplyChangeTool {
       return out;
     } finally {
       workspace.remove(treeDir);
+    }
+  }
+
+  // The pull request for an apply: its number and link, or why Forgejo refused it.
+  private void openPull(
+      ObjectNode out,
+      GitRef r,
+      String branch,
+      String subject,
+      BuildVerifier.Result build,
+      List<Change> changes) {
+    StringBuilder body = new StringBuilder(subject).append("\n\nApplied from Spock:\n");
+    changes.forEach(c -> body.append("- `").append(c.path()).append("`\n"));
+    body.append('\n').append(build.summary());
+    try {
+      com.lantz.gitagent.forgejo.ForgejoClient.Pull pull =
+          pulls.open(r.repo(), branch, r.branch(), subject, body.toString());
+      out.put("pr", pull.number()).put("url", pull.url());
+    } catch (com.lantz.gitagent.forgejo.ForgejoException | IllegalArgumentException e) {
+      log.warn("ApplyChangeTool: no pull request for {}: {}", branch, e.getMessage());
+      out.put("prError", e.getMessage());
     }
   }
 

@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.gitagent.git.GitWorkspace;
 import com.lantz.gitagent.pulls.IssueQueue;
 import com.lantz.gitagent.pulls.PullScanner;
+import com.lantz.gitagent.pulls.PullTools;
 import com.lantz.gitagent.status.ToolRun;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.AddUnitTestsTool;
@@ -47,6 +48,7 @@ class GitAgentMcpToolsTest {
   ToolRunTracker tracker = new ToolRunTracker();
   IssueQueue queue = mock(IssueQueue.class);
   PullScanner scanner = mock(PullScanner.class);
+  PullTools pullTools = mock(PullTools.class);
   GitAgentMcpTools tools;
   Map<String, ToolDefinition> byName;
 
@@ -66,7 +68,8 @@ class GitAgentMcpToolsTest {
             new RepoReadTools(mock(GitWorkspace.class)),
             apply,
             queue,
-            scanner);
+            scanner,
+            pullTools);
     byName =
         tools.toolDefinitions().stream()
             .collect(Collectors.toMap(ToolDefinition::name, Function.identity()));
@@ -117,6 +120,17 @@ class GitAgentMcpToolsTest {
         .isEqualTo("Asked for a revision");
     assertThat(matches("revise_pr", "please revise_pr 8")).isTrue();
     assertThat(matches("revise_pr", "revise this")).isFalse();
+  }
+
+  @Test
+  void spocksPullRequestTools() throws Exception {
+    when(pullTools.listPulls("")).thenReturn("{\"pulls\":[]}");
+    when(pullTools.closePull("spock", 8)).thenReturn("{\"closed\":true}");
+
+    assertThat(call("git_list_pulls", args())).isEqualTo("{\"pulls\":[]}");
+    assertThat(call("git_close_pull", args("repo", "spock", "pr", "8"))).contains("closed");
+    assertThat(matches("git_list_pulls", "git list pulls")).isFalse();
+    assertThat(matches("git_close_pull", "git close pull")).isFalse();
   }
 
   @Test
@@ -174,7 +188,9 @@ class GitAgentMcpToolsTest {
             "git_for_each_ref",
             "git_apply_files",
             "git_push_delete",
-            "revise_pr");
+            "revise_pr",
+            "git_list_pulls",
+            "git_close_pull");
     assertThat(tools.toolDefinitions()).allSatisfy(d -> assertThat(d.description()).isNotBlank());
     assertThat(byName.get("fix_issue").parameters())
         .extracting(ToolParameter::name)

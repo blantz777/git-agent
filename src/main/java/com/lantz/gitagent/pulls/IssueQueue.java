@@ -7,6 +7,7 @@ import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
 import com.lantz.gitagent.forgejo.ForgejoClient.Pull;
 import com.lantz.gitagent.forgejo.ForgejoException;
+import com.lantz.gitagent.forgejo.RepoNames;
 import com.lantz.gitagent.git.GitRef;
 import com.lantz.gitagent.status.ToolRunTracker;
 import java.util.ArrayList;
@@ -39,6 +40,7 @@ public class IssueQueue {
   private final ForgejoClient forgejo;
   private final ToolRunTracker tracker;
   private final JobRunner runner;
+  private final com.lantz.gitagent.forgejo.PullRequests pullRequests;
 
   /**
    * Creates the queue.
@@ -54,6 +56,7 @@ public class IssueQueue {
     this.forgejo = forgejo;
     this.tracker = tracker;
     this.runner = runner;
+    this.pullRequests = new com.lantz.gitagent.forgejo.PullRequests(props, forgejo);
   }
 
   /**
@@ -168,8 +171,8 @@ public class IssueQueue {
         return;
       }
       Pull pull =
-          forgejo.createPull(
-              issue.repo(),
+          pullRequests.open(
+              repo,
               branch,
               GitRef.parse(job.ref()).branch(),
               issue.title(),
@@ -181,8 +184,6 @@ public class IssueQueue {
                   + " tool="
                   + job.tool()
                   + " -->");
-      forgejo.setLabels(issue.repo(), pull.number(), List.of(label()));
-      forgejo.requestReview(issue.repo(), pull.number(), props.getPulls().getReviewers());
       List<String> done = plus(minus(issue.labels(), IN_PROGRESS), PR_OPEN);
       forgejo.setLabels(issue.repo(), issue.number(), done);
       forgejo.comment(issue.repo(), issue.number(), "Pull request opened: " + pull.url());
