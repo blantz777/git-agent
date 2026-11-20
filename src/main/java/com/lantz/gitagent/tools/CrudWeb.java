@@ -24,6 +24,9 @@ final class CrudWeb {
   /** The file the coder rewrites to add pages. */
   static final String CUSTOM_ROUTES = "src/customRoutes.tsx";
 
+  /** The file the coder rewrites to add dashboard cards. */
+  static final String CUSTOM_DASHBOARD = "src/customDashboard.tsx";
+
   private CrudWeb() {}
 
   /**
@@ -56,6 +59,11 @@ final class CrudWeb {
       }
     }
     files.put(CUSTOM_ROUTES, CUSTOM);
+    files.put(CUSTOM_DASHBOARD, CUSTOM_CARDS);
+    files.put("src/icons.tsx", icons());
+    files.put("src/icons.test.tsx", ICONS_TEST);
+    files.put("src/pages/DashboardPage.tsx", dashboard(model, title));
+    files.put("src/pages/DashboardPage.test.tsx", dashboardTest(model));
     files.put("src/App.tsx", app(model, title));
     files.put("src/App.test.tsx", appTest(model));
     files.put("src/index.css", CSS);
@@ -63,13 +71,13 @@ final class CrudWeb {
   }
 
   /**
-   * Whether the coder may rewrite a templated file: the custom routes.
+   * Whether the coder may rewrite a templated file: the custom routes and dashboard cards.
    *
    * @param path the file's path
    * @return whether it is the coder's to fill in
    */
   static boolean rewritable(String path) {
-    return CUSTOM_ROUTES.equals(path);
+    return CUSTOM_ROUTES.equals(path) || CUSTOM_DASHBOARD.equals(path);
   }
 
   /**
@@ -84,15 +92,22 @@ final class CrudWeb {
         + " or rewrite these files): src/types.ts (an interface per entity, <Entity>Input without"
         + " the id, and a union type plus <ENUM>_VALUES array per enum), src/labels.ts"
         + " (<entity>Label(row) names a row), src/format.ts (message(error), show(value),"
-        + " words(ENUM_VALUE)), src/api/client.ts (request<T>(path, init) on /api, throwing"
+        + " words(ENUM_VALUE), matches(row, filter)), src/api/client.ts (request<T>(path, init) on"
+        + " /api, throwing"
         + " ApiError with the server's message; query(params)), and for each of "
         + names
         + ": src/api/<plural>.ts (list<Plural>(filter by <ref>Id), get<Entity>(id),"
         + " create<Entity>(input), update<Entity>(id, input), delete<Entity>(id)), and"
         + " src/pages/<Entity>ListPage.tsx, <Entity>FormPage.tsx and, for an entity others refer"
-        + " to, <Entity>DetailPage.tsx; src/App.tsx routes /<plural>, /<plural>/new,"
-        + " /<plural>/:id/edit and /<plural>/:id, with a menu; src/index.css styles tables,"
-        + " forms, .page-header, .button, .error and .details. The entities:\n"
+        + " to, <Entity>DetailPage.tsx; src/pages/DashboardPage.tsx at / (a count per entity,"
+        + " the latest rows, then the app's own cards); src/icons.tsx (<Icon name=\"...\" />,"
+        + " names: "
+        + String.join(", ", DomainModel.ICONS)
+        + "); src/App.tsx routes /<plural>, /<plural>/new, /<plural>/:id/edit and"
+        + " /<plural>/:id, with a sidebar; src/index.css styles .card, .card-header, .muted,"
+        + " .subtitle, .badge (plus .ok, .warn, .danger for a state such as due soon or"
+        + " overdue), tables, forms, .page-header, .button, .error and .details. The"
+        + " entities:\n"
         + model.summary()
         + "Beyond those, write only the pages the description names, and add no page the"
         + " description doesn't name: each is a new page in src/pages/ named for what the"
@@ -100,9 +115,14 @@ final class CrudWeb {
         + " module with vi.mock and render the page in a MemoryRouter), plus a rewrite of "
         + CUSTOM_ROUTES
         + ", which lists them: `export const customRoutes: CustomRoute[] = [{ path:"
-        + " '/<path>', label: '<Label>', element: <<Name>Page /> }]` (label puts it in the menu; leave"
-        + " it out for a page reached by a link). An API call the CRUD modules don't have goes"
-        + " in a new module in src/api/ that calls request() from './client'.";
+        + " '/<path>', label: '<Label>', icon: '<icon>', element: <<Name>Page /> }]` (label puts"
+        + " it in the menu; leave it out for a page reached by a link). Each such page also gets a"
+        + " short card on the dashboard: a <Name>Card component in src/components/ (the first"
+        + " few rows, using the same API module) with its test, plus a rewrite of "
+        + CUSTOM_DASHBOARD
+        + ": `export const dashboardCards: DashboardCard[] = [{ key: '<key>', title: '<Title>',"
+        + " link: '/<path>', element: <<Name>Card /> }]`. An API call the CRUD modules don't"
+        + " have goes in a new module in src/api/ that calls request() from './client'.";
   }
 
   // ── Per-entity code ───────────────────────────────────────────────────────
@@ -320,7 +340,7 @@ final class CrudWeb {
         }
       }
       String label0 = e.label();
-      List<String> helpers = new ArrayList<>(List.of("message"));
+      List<String> helpers = new ArrayList<>(List.of("matches", "message"));
       if (!e.refs().isEmpty()) {
         helpers.add("nameOf");
       }
@@ -359,6 +379,7 @@ final class CrudWeb {
         }
       }
       state.append("  const [error, setError] = useState<string | null>(null);\n");
+      state.append("  const [filter, setFilter] = useState('');\n");
       List<String> calls = new ArrayList<>();
       List<String> results = new ArrayList<>();
       StringBuilder sets = new StringBuilder();
@@ -400,7 +421,12 @@ final class CrudWeb {
                   + DomainModel.camel(f.ref())
                   + "Label)}";
         } else if (f.type() == Type.ENUM) {
-          value = "{row." + f.name() + " ? words(row." + f.name() + ") : '—'}";
+          value =
+              "{row."
+                  + f.name()
+                  + " ? <span className=\"badge\">{words(row."
+                  + f.name()
+                  + ")}</span> : '—'}";
         } else {
           value = "{show(row." + f.name() + ")}";
         }
@@ -430,6 +456,7 @@ final class CrudWeb {
           + name
           + "(row.id);\n      setRows((current) => (current ?? []).filter((r) => r.id !=="
           + " row.id));\n    } catch (e) {\n      setError(message(e));\n    }\n  }\n\n"
+          + "  const shown = (rows ?? []).filter((row) => matches(row, filter));\n\n"
           + "  return (\n    <section>\n      <header className=\"page-header\">\n        <h1>"
           + pluralWords
           + "</h1>\n        <Link className=\"button\" to=\""
@@ -441,18 +468,27 @@ final class CrudWeb {
           + "      {rows === null && !error && <p>Loading…</p>}\n"
           + "      {rows !== null && rows.length === 0 && <p>No "
           + pluralWords.toLowerCase(Locale.ROOT)
-          + " yet.</p>}\n      {rows !== null && rows.length > 0 && (\n        <table>\n"
+          + " yet.</p>}\n      {rows !== null && rows.length > 0 && (\n"
+          + "        <div className=\"card table-card\">\n          <input\n"
+          + "            className=\"filter\"\n            type=\"search\"\n"
+          + "            aria-label=\"Filter "
+          + pluralWords.toLowerCase(Locale.ROOT)
+          + "\"\n            placeholder=\"Filter…\"\n            value={filter}\n"
+          + "            onChange={(e) => setFilter(e.target.value)}\n          />\n"
+          + "          {shown.length === 0 ? (\n            <p className=\"muted\">No "
+          + pluralWords.toLowerCase(Locale.ROOT)
+          + " match.</p>\n          ) : (\n        <table>\n"
           + "          <thead>\n            <tr>\n"
           + head
           + "              <th aria-label=\"Actions\" />\n            </tr>\n          </thead>\n"
-          + "          <tbody>\n            {rows.map((row) => (\n              <tr key={row.id}>\n"
+          + "          <tbody>\n            {shown.map((row) => (\n              <tr key={row.id}>\n"
           + cells
           + "                <td className=\"actions\">\n                  <Link to={`"
           + path
           + "/${row.id}/edit`}>Edit</Link>\n                  <button type=\"button\""
           + " onClick={() => remove(row)}>\n                    Delete\n                  </button>\n"
           + "                </td>\n              </tr>\n            ))}\n          </tbody>\n"
-          + "        </table>\n      )}\n    </section>\n  );\n}\n";
+          + "        </table>\n          )}\n        </div>\n      )}\n    </section>\n  );\n}\n";
     }
 
     private String link(String detail, String text) {
@@ -534,7 +570,13 @@ final class CrudWeb {
           + "')).length).toBeGreaterThan(0);\n    expect(screen.getByRole('link', { name: 'Edit'"
           + " })).toHaveAttribute('href', '"
           + path
-          + "/1/edit');\n  });\n\n  it('says when there are none', async () => {\n"
+          + "/1/edit');\n  });\n\n  it('filters the rows', async () => {\n    renderPage();\n\n"
+          + "    fireEvent.change(await screen.findByLabelText('Filter "
+          + pluralWords.toLowerCase(Locale.ROOT)
+          + "'), {\n      target: { value: 'no such thing' },\n    });\n\n"
+          + "    expect(screen.getByText('No "
+          + pluralWords.toLowerCase(Locale.ROOT)
+          + " match.')).toBeInTheDocument();\n  });\n\n  it('says when there are none', async () => {\n"
           + "    vi.mocked(list"
           + pluralCap()
           + ").mockResolvedValue([]);\n    renderPage();\n\n    expect(await screen.findByText('No "
@@ -738,18 +780,29 @@ final class CrudWeb {
           + path
           + "');\n    } catch (e) {\n      setError(message(e));\n    }\n  }\n\n"
           + "  if (loading) {\n    return <p>Loading…</p>;\n  }\n\n  return (\n    <section>\n"
-          + "      <h1>{editing ? 'Edit "
+          + "      <Link className=\"back\" to=\""
+          + path
+          + "\">\n        ‹ "
+          + pluralWords
+          + "\n      </Link>\n      <h1>{editing ? 'Edit "
           + words
           + "' : 'New "
           + words
-          + "'}</h1>\n      {error && (\n        <p role=\"alert\" className=\"error\">\n"
-          + "          {error}\n        </p>\n      )}\n      <form className=\"form\""
+          + "'}</h1>\n"
+          + (e.purpose().isEmpty()
+              ? ""
+              : "      <p className=\"subtitle\">" + e.purpose() + "</p>\n")
+          + "      {error && (\n        <p role=\"alert\" className=\"error\">\n"
+          + "          {error}\n        </p>\n      )}\n      <form className=\"form card\""
           + " onSubmit={submit}>\n"
           + inputs
-          + "        <div className=\"form-actions\">\n          <button type=\"submit\">Save</button>\n"
-          + "          <Link to=\""
+          + "        <div className=\"form-actions\">\n          <button type=\"submit\">"
+          + "{editing ? 'Save changes' : 'Create "
+          + words
+          + "'}</button>\n          <Link className=\"button secondary\" to=\""
           + path
-          + "\">Cancel</Link>\n        </div>\n      </form>\n    </section>\n  );\n}\n";
+          + "\">\n            Cancel\n          </Link>\n        </div>\n      </form>\n"
+          + "    </section>\n  );\n}\n";
     }
 
     private String formKey(Field f) {
@@ -799,7 +852,15 @@ final class CrudWeb {
                     + key
                     + "', e.target.checked)}\n          />";
             case TEXT ->
-                "<textarea id=\"" + id + "\" value={form." + key + "} " + onChange + req + " />";
+                "<textarea id=\""
+                    + id
+                    + "\" value={form."
+                    + key
+                    + "} "
+                    + onChange
+                    + placeholder(f, " ", "")
+                    + req
+                    + " />";
             case ENUM ->
                 "<select id=\""
                     + id
@@ -836,6 +897,7 @@ final class CrudWeb {
                     + inputType(f)
                     + "\"\n"
                     + (f.type() == Type.DECIMAL ? "            step=\"any\"\n" : "")
+                    + placeholder(f, "            ", "\n")
                     + "            value={form."
                     + key
                     + "}\n            "
@@ -852,7 +914,31 @@ final class CrudWeb {
           + label
           + "</label>\n          "
           + control
-          + "\n        </div>\n";
+          + "\n"
+          + hint(f)
+          + "        </div>\n";
+    }
+
+    // A placeholder attribute with the field's example, between lead and tail; empty without one.
+    private String placeholder(Field f, String lead, String tail) {
+      return f.example().isEmpty() ? "" : lead + "placeholder=\"" + f.example() + "\"" + tail;
+    }
+
+    // The rules a field's input must follow, under it.
+    private String hint(Field f) {
+      List<String> rules = new ArrayList<>();
+      if (f.unique()) {
+        rules.add("Must be unique across all " + pluralWords.toLowerCase(Locale.ROOT) + ".");
+      }
+      if (f.positive()) {
+        rules.add("Must be above zero.");
+      }
+      if (f.notPast()) {
+        rules.add("Can't be in the past.");
+      }
+      return rules.isEmpty()
+          ? ""
+          : "          <small className=\"hint\">" + String.join(" ", rules) + "</small>\n";
     }
 
     private String inputType(Field f) {
@@ -920,7 +1006,7 @@ final class CrudWeb {
                   + ": 'Changed' })),\n    );\n";
       String shown =
           label == null
-              ? "    await screen.findByRole('button', { name: 'Save' });\n"
+              ? "    await screen.findByRole('button', { name: 'Save changes' });\n"
               : "    expect((await screen.findAllByDisplayValue('"
                   + labelText(model, e, 1)
                   + "')).length).toBeGreaterThan(0);\n";
@@ -948,8 +1034,8 @@ final class CrudWeb {
           + "FormPage />} />\n        <Route path=\""
           + path
           + "\" element={<p>Back to the list</p>} />\n      </Routes>\n    </MemoryRouter>,\n"
-          + "  );\n}\n\nfunction submit() {\n  fireEvent.submit(screen.getByRole('button', {"
-          + " name: 'Save' }).closest('form')!);\n}\n\ndescribe('"
+          + "  );\n}\n\nfunction submit() {\n  fireEvent.submit(document.querySelector('form')!);\n"
+          + "}\n\ndescribe('"
           + name
           + "FormPage', () => {\n  beforeEach(() => {\n    vi.resetAllMocks();\n"
           + ready
@@ -961,7 +1047,9 @@ final class CrudWeb {
           + name
           + "(1));\n    renderAt('"
           + path
-          + "/new');\n\n"
+          + "/new');\n\n    expect(screen.getByRole('button', { name: 'Create "
+          + words
+          + "' })).toBeInTheDocument();\n"
           + fill
           + "    submit();\n\n"
           + created
@@ -1086,19 +1174,22 @@ final class CrudWeb {
                 ? childPath + "/${item.id}/edit"
                 : childPath + "/${item.id}";
         sections
-            .append("      <h2>")
+            .append("      <article className=\"card\">\n        <h2>")
             .append(heading)
-            .append("</h2>\n      {")
+            .append("</h2>\n        {")
             .append(stateName)
             .append(
-                ".length === 0 ? (\n        <p>None yet.</p>\n      ) : (\n        <ul>\n          {")
+                ".length === 0 ? (\n          <p className=\"muted\">None yet.</p>\n        ) : (\n"
+                    + "          <ul className=\"recent\">\n            {")
             .append(stateName)
-            .append(".map((item) => (\n            <li key={item.id}>\n              <Link to={`")
+            .append(
+                ".map((item) => (\n              <li key={item.id}>\n                <Link to={`")
             .append(target)
             .append("`}>{")
             .append(DomainModel.camel(child))
             .append(
-                "Label(item)}</Link>\n            </li>\n          ))}\n        </ul>\n      )}\n");
+                "Label(item)}</Link>\n              </li>\n            ))}\n          </ul>\n"
+                    + "        )}\n      </article>\n");
       }
       StringBuilder details = new StringBuilder();
       for (Field f : shown) {
@@ -1133,6 +1224,11 @@ final class CrudWeb {
           + "  if (error) {\n    return (\n      <p role=\"alert\" className=\"error\">\n"
           + "        {error}\n      </p>\n    );\n  }\n  if (row === null) {\n"
           + "    return <p>Loading…</p>;\n  }\n\n  return (\n    <section>\n"
+          + "      <Link className=\"back\" to=\""
+          + path
+          + "\">\n        ‹ "
+          + pluralWords
+          + "\n      </Link>\n"
           + "      <header className=\"page-header\">\n        <h1>{"
           + var
           + "Label(row)}</h1>\n        <Link className=\"button\" to={`"
@@ -1140,7 +1236,7 @@ final class CrudWeb {
           + "/${row.id}/edit`}>\n          Edit\n        </Link>\n      </header>\n"
           + (details.isEmpty()
               ? ""
-              : "      <dl className=\"details\">\n" + details + "      </dl>\n")
+              : "      <dl className=\"details card\">\n" + details + "      </dl>\n")
           + sections
           + "    </section>\n  );\n}\n";
     }
@@ -1380,9 +1476,11 @@ final class CrudWeb {
 
   private static String app(DomainModel model, String title) {
     String firstImport =
-        "import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom';\n";
+        "import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';\n";
     StringBuilder imports = new StringBuilder(firstImport);
     imports.append("import { customRoutes } from './customRoutes';\n");
+    imports.append("import { Icon } from './icons';\n");
+    imports.append("import { DashboardPage } from './pages/DashboardPage';\n");
     StringBuilder links = new StringBuilder();
     StringBuilder routes = new StringBuilder();
     for (Entity e : model.entities()) {
@@ -1409,11 +1507,13 @@ final class CrudWeb {
             .append("DetailPage';\n");
       }
       links
-          .append("        <NavLink to=\"")
+          .append("          <NavLink to=\"")
           .append(path)
-          .append("\">")
+          .append("\">\n            <Icon name=\"")
+          .append(e.icon())
+          .append("\" />\n            ")
           .append(DomainModel.words(e.plural()))
-          .append("</NavLink>\n");
+          .append("\n          </NavLink>\n");
       routes
           .append("          <Route path=\"")
           .append(path)
@@ -1442,21 +1542,27 @@ final class CrudWeb {
       }
     }
     imports.append("import './index.css';\n");
-    String first = "/" + DomainModel.kebab(model.entities().get(0).plural());
+    String name = jsxText(title);
+    String mark = name.isBlank() ? "A" : name.strip().substring(0, 1).toUpperCase(Locale.ROOT);
     return imports
-        + "\n/** The menu and every page, inside whatever router the caller gives. */\n"
+        + "\n/** The sidebar and every page, inside whatever router the caller gives. */\n"
         + "export function AppRoutes() {\n  return (\n    <div className=\"app\">\n"
-        + "      <nav className=\"nav\">\n        <span className=\"brand\">"
-        + title.replace("<", "").replace("{", "")
-        + "</span>\n"
+        + "      <aside className=\"sidebar\">\n        <div className=\"brand\">\n"
+        + "          <span className=\"brand-mark\">"
+        + mark
+        + "</span>\n          <span className=\"brand-name\">"
+        + name
+        + "</span>\n        </div>\n        <nav className=\"nav\">\n"
+        + "          <NavLink to=\"/\" end>\n            <Icon name=\"dashboard\" />\n"
+        + "            Dashboard\n          </NavLink>\n"
         + links
-        + "        {customRoutes\n          .filter((route) => route.label)\n"
-        + "          .map((route) => (\n            <NavLink key={route.path} to={route.path}>\n"
-        + "              {route.label}\n            </NavLink>\n          ))}\n      </nav>\n"
+        + "          {customRoutes\n            .filter((route) => route.label)\n"
+        + "            .map((route) => (\n              <NavLink key={route.path}"
+        + " to={route.path}>\n                <Icon name={route.icon ?? 'list'} />\n"
+        + "                {route.label}\n              </NavLink>\n            ))}\n"
+        + "        </nav>\n      </aside>\n"
         + "      <main className=\"content\">\n        <Routes>\n          <Route path=\"/\""
-        + " element={<Navigate to=\""
-        + first
-        + "\" replace />} />\n"
+        + " element={<DashboardPage />} />\n"
         + routes
         + "          {customRoutes.map((route) => (\n            <Route key={route.path}"
         + " path={route.path} element={route.element} />\n          ))}\n"
@@ -1483,20 +1589,21 @@ final class CrudWeb {
           .append(cap(e.plural()))
           .append(").mockResolvedValue([]);\n");
     }
-    Entity first = model.entities().get(0);
-    String firstPlural = DomainModel.words(first.plural());
     return "import { render, screen } from '@testing-library/react';\n"
-        + "import { MemoryRouter } from 'react-router-dom';\nimport { beforeEach, describe,"
-        + " expect, it, vi } from 'vitest';\nimport { App, AppRoutes } from './App';\n"
+        + "import { MemoryRouter } from 'react-router-dom';\nimport { afterEach, beforeEach,"
+        + " describe, expect, it, vi } from 'vitest';\nimport { App, AppRoutes } from './App';\n"
+        + "import { dashboardCards } from './customDashboard';\n"
         + imports
         + "\n"
         + mocks
-        + "\ndescribe('App', () => {\n  beforeEach(() => {\n"
+        + "\n// The app's own dashboard cards have their own tests; these set them aside.\n"
+        + "const ownCards = [...dashboardCards];\n\ndescribe('App', () => {\n  beforeEach(() =>"
+        + " {\n    dashboardCards.splice(0);\n"
         + ready
-        + "  });\n\n  it('opens on the first list', async () => {\n    render(<App />);\n\n"
-        + "    expect(await screen.findByRole('heading', { name: '"
-        + firstPlural
-        + "' })).toBeInTheDocument();\n  });\n\n  it('has a menu entry per entity', () => {\n"
+        + "  });\n\n  afterEach(() => {\n    dashboardCards.splice(0, dashboardCards.length,"
+        + " ...ownCards);\n  });\n\n  it('opens on the dashboard', async () => {\n    render(<App />);\n\n"
+        + "    expect(await screen.findByRole('heading', { name: 'Dashboard' }))"
+        + ".toBeInTheDocument();\n  });\n\n  it('has a menu entry per entity', () => {\n"
         + "    render(\n      <MemoryRouter initialEntries={['/nowhere']}>\n        <AppRoutes />\n"
         + "      </MemoryRouter>,\n    );\n\n    expect(screen.getByText('Page not"
         + " found.')).toBeInTheDocument();\n"
@@ -1510,6 +1617,273 @@ final class CrudWeb {
         + "  });\n});\n";
   }
 
+  // ── Icons and dashboard ───────────────────────────────────────────────────
+
+  // Simple strokes on a 24-unit grid, one per DomainModel.ICONS name.
+  private static final Map<String, String> ICON_PATHS =
+      Map.ofEntries(
+          Map.entry("dashboard", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"),
+          Map.entry("list", "M8 6h13M8 12h13M8 18h13M3.5 6h.5M3.5 12h.5M3.5 18h.5"),
+          Map.entry("person", "M8 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M4 21a8 8 0 0 1 16 0"),
+          Map.entry(
+              "people",
+              "M5 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a6 6 0 0 1 4 7"),
+          Map.entry(
+              "pet",
+              "M4.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M8.2 6a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M12.2 6a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M16.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M8 17c0-3 2-5 4-5s4 2 4 5-2 3-4 3-4 0-4-3z"),
+          Map.entry("calendar", "M4 6h16v15H4zM4 10h16M8 3v4M16 3v4"),
+          Map.entry("clock", "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 7v5l3 2"),
+          Map.entry("syringe", "M14 4l6 6M17 7l-9 9H4v-4l9-9M9 10l5 5M4 20l2-2"),
+          Map.entry(
+              "heart", "M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.5A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z"),
+          Map.entry("money", "M3 6h18v12H3zM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"),
+          Map.entry("receipt", "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"),
+          Map.entry("box", "M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"),
+          Map.entry(
+              "cart",
+              "M3 4h2l2.5 11h11L21 7H6.5M7.5 20a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M15.5 20a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0"),
+          Map.entry(
+              "book",
+              "M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"),
+          Map.entry("ticket", "M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zM14 7v10"),
+          Map.entry("building", "M5 21V3h10v18M15 9h4v12M3 21h18M8 7h4M8 11h4M8 15h4"),
+          Map.entry("home", "M3 11l9-7 9 7M5 9v12h14V9M10 21v-6h4v6"),
+          Map.entry("briefcase", "M3 7h18v13H3zM8 7V4h8v3M3 12h18"),
+          Map.entry("tag", "M3 3h8l10 10-8 8L3 11zM7 7h.5"),
+          Map.entry("clipboard", "M8 3h8v3H8zM6 4H5v17h14V4h-1M8 11h8M8 15h6"),
+          Map.entry("chart", "M4 4v16h16M8 16v-5M12 16V8M16 16v-3"),
+          Map.entry(
+              "star", "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"),
+          Map.entry("bell", "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"));
+
+  private static String icons() {
+    StringBuilder names = new StringBuilder();
+    StringBuilder paths = new StringBuilder();
+    for (String icon : DomainModel.ICONS) {
+      names.append(names.isEmpty() ? "" : " | ").append('\'').append(icon).append('\'');
+      paths.append("  ").append(icon).append(": '").append(ICON_PATHS.get(icon)).append("',\n");
+    }
+    return "/** The icons the app draws: simple strokes in the text colour. */\nexport type IconName"
+        + " = "
+        + names
+        + ";\n\nconst PATHS: Record<IconName, string> = {\n"
+        + paths
+        + "};\n\n/** Every icon's name. */\nexport const ICON_NAMES = Object.keys(PATHS) as"
+        + " IconName[];\n\n/** One icon, hidden from screen readers: its link or button has the"
+        + " words. */\nexport function Icon({ name }: { name: IconName }) {\n  return (\n    <svg\n"
+        + "      className=\"icon\"\n      viewBox=\"0 0 24 24\"\n      width=\"20\"\n"
+        + "      height=\"20\"\n      fill=\"none\"\n      stroke=\"currentColor\"\n"
+        + "      strokeWidth=\"1.8\"\n      strokeLinecap=\"round\"\n"
+        + "      strokeLinejoin=\"round\"\n      aria-hidden=\"true\"\n    >\n"
+        + "      <path d={PATHS[name]} />\n    </svg>\n  );\n}\n";
+  }
+
+  // The entity the dashboard lists the latest of: the last one with a date, else the last one.
+  private static Entity recentEntity(DomainModel model) {
+    List<Entity> all = model.entities();
+    for (int i = all.size() - 1; i >= 0; i--) {
+      if (dateField(all.get(i)) != null) {
+        return all.get(i);
+      }
+    }
+    return all.get(all.size() - 1);
+  }
+
+  private static Field dateField(Entity e) {
+    return e.fields().stream()
+        .filter(f -> f.type() == Type.DATE || f.type() == Type.DATETIME)
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static String dashboard(DomainModel model, String title) {
+    Entity recent = recentEntity(model);
+    Field date = dateField(recent);
+    String recentVar = DomainModel.camel(recent.name());
+    String recentPlural = recent.plural();
+    String recentPath = "/" + DomainModel.kebab(recentPlural);
+    String recentWords = DomainModel.words(recentPlural).toLowerCase(Locale.ROOT);
+    boolean recentDetail = !model.children(recent.name()).isEmpty();
+    StringBuilder imports = new StringBuilder("import { useEffect, useState } from 'react';\n");
+    imports.append("import { Link } from 'react-router-dom';\n");
+    StringBuilder counts = new StringBuilder();
+    StringBuilder calls = new StringBuilder();
+    StringBuilder results = new StringBuilder();
+    StringBuilder setCounts = new StringBuilder();
+    StringBuilder stats = new StringBuilder();
+    for (Entity e : model.entities()) {
+      String plural = e.plural();
+      imports
+          .append("import { list")
+          .append(cap(plural))
+          .append(" } from '../api/")
+          .append(plural)
+          .append("';\n");
+      counts.append("  ").append(plural).append(": number;\n");
+      calls.append(calls.isEmpty() ? "" : ", ").append("list").append(cap(plural)).append("()");
+      results.append(results.isEmpty() ? "" : ", ").append(plural);
+      setCounts
+          .append(setCounts.isEmpty() ? "" : ", ")
+          .append(plural)
+          .append(": ")
+          .append(plural)
+          .append(".length");
+      stats
+          .append("        <Link className=\"stat card\" to=\"/")
+          .append(DomainModel.kebab(plural))
+          .append("\">\n          <span className=\"stat-label\">")
+          .append(DomainModel.words(plural))
+          .append("</span>\n          <span className=\"stat-value\">{counts ? counts.")
+          .append(plural)
+          .append(" : '…'}</span>\n          <span className=\"stat-note\">View all</span>\n")
+          .append("        </Link>\n");
+    }
+    imports.append("import { dashboardCards } from '../customDashboard';\n");
+    imports.append(
+        date == null
+            ? "import { message } from '../format';\n"
+            : "import { message, show } from '../format';\n");
+    imports.append("import { ").append(recentVar).append("Label } from '../labels';\n");
+    imports.append("import type { ").append(recent.name()).append(" } from '../types';\n");
+    String sort =
+        date == null
+            ? ".sort((a, b) => b.id - a.id)"
+            : ".sort((a, b) => (b."
+                + date.name()
+                + " ?? '').localeCompare(a."
+                + date.name()
+                + " ?? ''))";
+    String rowLink = recentPath + "/${row.id}" + (recentDetail ? "" : "/edit");
+    String when =
+        date == null
+            ? ""
+            : "\n                <span className=\"muted\">{show(row." + date.name() + ")}</span>";
+    return imports
+        + "\ninterface Counts {\n"
+        + counts
+        + "}\n\n/** The home page: how many of each there are, the app's own cards and the latest "
+        + recentWords
+        + ". */\nexport function DashboardPage() {\n"
+        + "  const [counts, setCounts] = useState<Counts | null>(null);\n"
+        + "  const [recent, setRecent] = useState<"
+        + recent.name()
+        + "[]>([]);\n  const [error, setError] = useState<string | null>(null);\n\n"
+        + "  useEffect(() => {\n    Promise.all(["
+        + calls
+        + "])\n      .then((["
+        + results
+        + "]) => {\n        setCounts({ "
+        + setCounts
+        + " });\n        setRecent([..."
+        + recentPlural
+        + "]"
+        + sort
+        + ".slice(0, 5));\n      })\n      .catch((e: unknown) => setError(message(e)));\n"
+        + "  }, []);\n\n  return (\n    <section>\n      <p className=\"eyebrow\">"
+        + jsxText(title)
+        + "</p>\n      <h1>Dashboard</h1>\n      <p className=\"subtitle\">Everything at a"
+        + " glance.</p>\n      {error && (\n        <p role=\"alert\" className=\"error\">\n"
+        + "          {error}\n        </p>\n      )}\n      <div className=\"stats\">\n"
+        + stats
+        + "      </div>\n      {dashboardCards.length > 0 && (\n        <div className=\"cards\">\n"
+        + "          {dashboardCards.map((card) => (\n            <article key={card.key}"
+        + " className=\"card\">\n              <header className=\"card-header\">\n"
+        + "                <h2>{card.title}</h2>\n                {card.link && <Link"
+        + " to={card.link}>View all →</Link>}\n              </header>\n"
+        + "              {card.element}\n            </article>\n          ))}\n"
+        + "        </div>\n      )}\n      <article className=\"card\">\n"
+        + "        <header className=\"card-header\">\n          <h2>Recent "
+        + recentWords
+        + "</h2>\n          <Link to=\""
+        + recentPath
+        + "\">All</Link>\n        </header>\n        {recent.length === 0 ? (\n"
+        + "          <p className=\"muted\">No "
+        + recentWords
+        + " yet.</p>\n        ) : (\n          <ul className=\"recent\">\n"
+        + "            {recent.map((row) => (\n              <li key={row.id}>\n"
+        + "                <Link to={`"
+        + rowLink
+        + "`}>{"
+        + recentVar
+        + "Label(row)}</Link>"
+        + when
+        + "\n              </li>\n            ))}\n          </ul>\n        )}\n"
+        + "      </article>\n    </section>\n  );\n}\n";
+  }
+
+  private static String dashboardTest(DomainModel model) {
+    Entity recent = recentEntity(model);
+    Entity first = model.entities().get(0);
+    StringBuilder imports = new StringBuilder();
+    StringBuilder mocks = new StringBuilder();
+    StringBuilder ready = new StringBuilder();
+    List<String> samples = new ArrayList<>();
+    for (Entity e : model.entities()) {
+      String plural = e.plural();
+      imports
+          .append("import { list")
+          .append(cap(plural))
+          .append(" } from '../api/")
+          .append(plural)
+          .append("';\n");
+      mocks.append("vi.mock('../api/").append(plural).append("');\n");
+      String rows =
+          e.equals(first)
+              ? "[sample" + e.name() + "(1), sample" + e.name() + "(2)]"
+              : "[sample" + e.name() + "(1)]";
+      ready
+          .append("    vi.mocked(list")
+          .append(cap(plural))
+          .append(").mockResolvedValue(")
+          .append(rows)
+          .append(");\n");
+      samples.add("sample" + e.name());
+    }
+    String recentWords = DomainModel.words(recent.plural()).toLowerCase(Locale.ROOT);
+    return "import { render, screen } from '@testing-library/react';\n"
+        + "import { MemoryRouter } from 'react-router-dom';\nimport { afterEach, beforeEach,"
+        + " describe, expect, it, vi } from 'vitest';\n"
+        + imports
+        + "import { dashboardCards } from '../customDashboard';\nimport { "
+        + String.join(", ", samples.stream().sorted().toList())
+        + " } from '../test/samples';\nimport { DashboardPage } from './DashboardPage';\n\n"
+        + mocks
+        + "\nfunction renderPage() {\n  render(\n    <MemoryRouter>\n      <DashboardPage />\n"
+        + "    </MemoryRouter>,\n  );\n}\n\n// The app's own cards have their own tests; these set"
+        + " them aside.\nconst ownCards = [...dashboardCards];\n\ndescribe('DashboardPage', () =>"
+        + " {\n  beforeEach(() => {\n    vi.resetAllMocks();\n    dashboardCards.splice(0);\n"
+        + ready
+        + "  });\n\n  afterEach(() => {\n    dashboardCards.splice(0, dashboardCards.length,"
+        + " ...ownCards);\n  });\n\n  it('counts each kind and lists the latest', async () => {\n"
+        + "    renderPage();\n\n    expect(await screen.findByText('2')).toBeInTheDocument();\n"
+        + "    expect(screen.getByRole('link', { name: /^"
+        + DomainModel.words(first.plural())
+        + "/ })).toHaveAttribute('href', '/"
+        + DomainModel.kebab(first.plural())
+        + "');\n    expect((await screen.findAllByText('"
+        + labelText(model, recent, 1)
+        + "')).length).toBeGreaterThan(0);\n  });\n\n  it('says when there are none yet',"
+        + " async () => {\n    vi.mocked(list"
+        + cap(recent.plural())
+        + ").mockResolvedValue([]);\n    renderPage();\n\n    expect(await screen.findByText('No "
+        + recentWords
+        + " yet.')).toBeInTheDocument();\n  });\n\n  it('shows why loading failed', async ()"
+        + " => {\n    vi.mocked(list"
+        + cap(first.plural())
+        + ").mockRejectedValue(new Error('Server down'));\n    renderPage();\n\n    expect(await"
+        + " screen.findByRole('alert')).toHaveTextContent('Server down');\n  });\n\n"
+        + "  it(\"shows the app's own cards\", async () => {\n    dashboardCards.push({ key:"
+        + " 'test-card', title: 'Extra', link: '/extra', element: <p>Extra card</p> });\n"
+        + "    renderPage();\n\n    expect(await screen.findByText('Extra"
+        + " card')).toBeInTheDocument();\n    expect(screen.getByRole('link', { name: 'View all"
+        + " →' })).toHaveAttribute('href', '/extra');\n  });\n});\n";
+  }
+
+  // Text for JSX: no braces or angle brackets.
+  private static String jsxText(String text) {
+    return text.replaceAll("[<>{}]", "");
+  }
+
   private static String cap(String s) {
     return Character.toUpperCase(s.charAt(0)) + s.substring(1);
   }
@@ -1519,16 +1893,51 @@ final class CrudWeb {
   private static final String CUSTOM =
       """
       import type { ReactElement } from 'react';
+      import type { IconName } from './icons';
 
-      /** A page beyond the CRUD ones; a label also puts it in the menu. */
+      /** A page beyond the CRUD ones; a label also puts it in the menu, with its icon. */
       export interface CustomRoute {
         path: string;
         element: ReactElement;
         label?: string;
+        icon?: IconName;
       }
 
       /** The app's own pages, routed after the CRUD ones. */
       export const customRoutes: CustomRoute[] = [];
+      """;
+
+  private static final String CUSTOM_CARDS =
+      """
+      import type { ReactElement } from 'react';
+
+      /** A card the app adds to the dashboard, after the counts; link goes to its full page. */
+      export interface DashboardCard {
+        key: string;
+        title: string;
+        element: ReactElement;
+        link?: string;
+      }
+
+      /** The app's own dashboard cards. */
+      export const dashboardCards: DashboardCard[] = [];
+      """;
+
+  private static final String ICONS_TEST =
+      """
+      import { render } from '@testing-library/react';
+      import { describe, expect, it } from 'vitest';
+      import { ICON_NAMES, Icon } from './icons';
+
+      describe('Icon', () => {
+        it('draws every icon', () => {
+          for (const name of ICON_NAMES) {
+            const { container, unmount } = render(<Icon name={name} />);
+            expect(container.querySelector('path')?.getAttribute('d')).toBeTruthy();
+            unmount();
+          }
+        });
+      });
       """;
 
   private static final String FORMAT =
@@ -1567,12 +1976,21 @@ final class CrudWeb {
         const row = rows.find((r) => r.id === id);
         return row ? label(row) : `#${id}`;
       }
+
+      /** Whether any of a row's values contains the filter text, ignoring case. */
+      export function matches(row: object, filter: string): boolean {
+        const text = filter.trim().toLowerCase();
+        return (
+          text === '' ||
+          Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(text))
+        );
+      }
       """;
 
   private static final String FORMAT_TEST =
       """
       import { describe, expect, it } from 'vitest';
-      import { message, nameOf, show, words } from './format';
+      import { matches, message, nameOf, show, words } from './format';
 
       describe('format', () => {
         it('reads an error', () => {
@@ -1590,6 +2008,14 @@ final class CrudWeb {
 
         it('turns enum values into words', () => {
           expect(words('IN_PROGRESS')).toBe('In progress');
+        });
+
+        it('matches a filter in any value', () => {
+          const row = { id: 7, name: 'Biscuit', note: null };
+          expect(matches(row, '')).toBe(true);
+          expect(matches(row, ' bisc ')).toBe(true);
+          expect(matches(row, '7')).toBe(true);
+          expect(matches(row, 'luna')).toBe(false);
         });
 
         it('names a row by id', () => {
@@ -1689,11 +2115,14 @@ final class CrudWeb {
   private static final String CSS =
       """
       :root {
-        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-        color: #1f2933;
-        background: #f5f7fa;
-        --accent: #2f6fde;
-        --border: #d9dee5;
+        font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        color: #1e293b;
+        background: #f6f8fa;
+        --accent: #0f8b7d;
+        --accent-soft: #e6f4f2;
+        --border: #e2e8f0;
+        --muted: #64748b;
+        --card: #fff;
       }
 
       body {
@@ -1705,96 +2134,263 @@ final class CrudWeb {
         min-height: 100vh;
       }
 
-      .nav {
-        display: flex;
-        flex-direction: column;
-        gap: 0.25rem;
-        width: 13rem;
-        padding: 1rem;
-        background: #1f2933;
-      }
-
-      .nav a {
-        color: #d9dee5;
-        text-decoration: none;
-        padding: 0.4rem 0.6rem;
-        border-radius: 4px;
-      }
-
-      .nav a.active,
-      .nav a:hover {
-        background: #323f4b;
-        color: #fff;
+      .sidebar {
+        width: 15rem;
+        padding: 1.25rem 1rem;
+        background: var(--card);
+        border-right: 1px solid var(--border);
       }
 
       .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        margin-bottom: 1.5rem;
+        font-weight: 700;
+        font-size: 1.15rem;
+      }
+
+      .brand-mark {
+        display: grid;
+        place-items: center;
+        width: 2.2rem;
+        height: 2.2rem;
+        border-radius: 0.6rem;
+        background: var(--accent);
         color: #fff;
+      }
+
+      .nav {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+      }
+
+      .nav a {
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        padding: 0.55rem 0.7rem;
+        border-radius: 0.5rem;
+        color: #334155;
+        text-decoration: none;
+      }
+
+      .nav a:hover {
+        background: #f1f5f9;
+      }
+
+      .nav a.active {
+        background: var(--accent-soft);
+        color: var(--accent);
         font-weight: 600;
-        margin-bottom: 1rem;
+      }
+
+      .icon {
+        flex: none;
       }
 
       .content {
         flex: 1;
-        padding: 1.5rem 2rem;
-        max-width: 70rem;
+        padding: 2rem 2.5rem;
+        max-width: 72rem;
+      }
+
+      h1 {
+        margin: 0.2rem 0 0.4rem;
+        font-size: 2rem;
+        letter-spacing: -0.02em;
+      }
+
+      h2 {
+        margin: 0;
+        font-size: 1.1rem;
+      }
+
+      .eyebrow {
+        margin: 0;
+        color: var(--accent);
+        font-size: 0.8rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .subtitle,
+      .muted {
+        color: var(--muted);
+      }
+
+      .subtitle {
+        margin: 0 0 1.5rem;
+      }
+
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 0.9rem;
+        padding: 1.25rem;
+        margin-bottom: 1.25rem;
+      }
+
+      .card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 0.75rem;
+      }
+
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.25rem;
+      }
+
+      .stat {
+        display: grid;
+        gap: 0.3rem;
+        margin: 0;
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .stat-label {
+        color: var(--muted);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .stat-value {
+        font-size: 2rem;
+        font-weight: 700;
+      }
+
+      .stat-note {
+        color: var(--accent);
+        font-size: 0.85rem;
+      }
+
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+        gap: 1.25rem;
+      }
+
+      .recent {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      .recent li {
+        display: flex;
+        justify-content: space-between;
+        padding: 0.6rem 0;
+        border-top: 1px solid var(--border);
       }
 
       .page-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        margin-bottom: 1rem;
+      }
+
+      .table-card {
+        padding: 0.75rem 1.25rem;
+      }
+
+      .filter {
+        width: 100%;
+        max-width: 20rem;
+        margin: 0.5rem 0;
       }
 
       table {
         width: 100%;
         border-collapse: collapse;
-        background: #fff;
       }
 
       th,
       td {
         text-align: left;
-        padding: 0.5rem 0.75rem;
+        padding: 0.65rem 0.75rem;
         border-bottom: 1px solid var(--border);
+      }
+
+      th {
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-weight: 600;
       }
 
       .actions {
         display: flex;
         gap: 0.75rem;
         justify-content: flex-end;
+        align-items: center;
       }
 
       a {
         color: var(--accent);
       }
 
+      td a,
+      .recent a,
+      .card-header a {
+        font-weight: 600;
+        text-decoration: none;
+      }
+
       button,
       .button {
         font: inherit;
-        padding: 0.4rem 0.9rem;
+        font-weight: 600;
+        padding: 0.6rem 1.1rem;
         border: 1px solid var(--accent);
-        border-radius: 4px;
+        border-radius: 0.6rem;
         background: var(--accent);
         color: #fff;
         cursor: pointer;
         text-decoration: none;
       }
 
+      .button.secondary {
+        background: var(--card);
+        color: #1e293b;
+        border-color: var(--border);
+      }
+
       .actions button {
-        background: #fff;
-        color: #c2410c;
-        border-color: #c2410c;
+        padding: 0.3rem 0.7rem;
+        background: var(--card);
+        color: #b42318;
+        border-color: #f2c7c3;
+      }
+
+      .back {
+        display: inline-block;
+        margin-bottom: 0.75rem;
+        color: var(--muted);
+        text-decoration: none;
       }
 
       .form {
         display: grid;
-        gap: 1rem;
-        max-width: 32rem;
+        gap: 1.1rem;
+        max-width: 34rem;
       }
 
       .field {
         display: grid;
-        gap: 0.3rem;
+        gap: 0.35rem;
+      }
+
+      .field label {
+        font-weight: 600;
       }
 
       .field-check {
@@ -1804,36 +2400,74 @@ final class CrudWeb {
         gap: 0.5rem;
       }
 
+      .hint {
+        color: var(--muted);
+      }
+
       input,
       select,
       textarea {
         font: inherit;
-        padding: 0.4rem;
+        padding: 0.65rem 0.8rem;
         border: 1px solid var(--border);
-        border-radius: 4px;
+        border-radius: 0.6rem;
+        background: #fff;
+      }
+
+      input:focus,
+      select:focus,
+      textarea:focus {
+        outline: 2px solid var(--accent-soft);
+        border-color: var(--accent);
       }
 
       .form-actions {
         display: flex;
-        gap: 1rem;
+        gap: 0.75rem;
         align-items: center;
       }
 
+      .badge {
+        display: inline-block;
+        padding: 0.1rem 0.55rem;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #4338ca;
+        font-size: 0.75rem;
+        font-weight: 600;
+      }
+
+      .badge.ok {
+        background: #ecfdf3;
+        color: #067647;
+      }
+
+      .badge.warn {
+        background: #fffaeb;
+        color: #b54708;
+      }
+
+      .badge.danger {
+        background: #fef3f2;
+        color: #b42318;
+      }
+
       .error {
-        color: #b91c1c;
-        background: #fef2f2;
-        padding: 0.5rem 0.75rem;
-        border-radius: 4px;
+        color: #b42318;
+        background: #fef3f2;
+        padding: 0.6rem 0.8rem;
+        border-radius: 0.6rem;
       }
 
       .details {
         display: grid;
         grid-template-columns: max-content 1fr;
-        gap: 0.4rem 1.5rem;
+        gap: 0.5rem 1.5rem;
       }
 
       .details dt {
         font-weight: 600;
+        color: var(--muted);
       }
       """;
 }

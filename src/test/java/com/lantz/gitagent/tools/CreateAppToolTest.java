@@ -398,6 +398,7 @@ class CreateAppToolTest {
 
       // The first model answer had no entities; the retry said so.
       assertThat(plannerPrompts.get(1)).contains("couldn't be used: no entities");
+      assertThat(plannerPrompts.get(0)).contains("\"icon\", one of dashboard, list, person");
       assertThat(report).contains("**CRUD templates:** written by git-agent for 1 entities (Item)");
       File repo = newDir("items");
       assertThat(new File(repo, pkg + "model/Item.java")).exists();
@@ -473,7 +474,7 @@ class CreateAppToolTest {
       assertThat(newDir("notes").toPath().resolve("src/pages/NoteListPage.tsx")).exists();
       assertThat(newDir("notes").toPath().resolve("src/App.tsx").toFile())
           .content()
-          .contains("<span className=\"brand\">Notes</span>");
+          .contains("<span className=\"brand-name\">Notes</span>");
     }
 
     private CreateAppTool tool(String plan, Function<String, String> coder) {

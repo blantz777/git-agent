@@ -26,6 +26,11 @@ class CrudWebTest {
             "src/pages/ProjectDetailPage.tsx",
             "src/pages/ProjectDetailPage.test.tsx",
             "src/customRoutes.tsx",
+            "src/customDashboard.tsx",
+            "src/icons.tsx",
+            "src/icons.test.tsx",
+            "src/pages/DashboardPage.tsx",
+            "src/pages/DashboardPage.test.tsx",
             "src/App.tsx",
             "src/App.test.tsx",
             "src/index.css",
@@ -33,7 +38,7 @@ class CrudWebTest {
     // Nothing refers to a task: no detail page.
     assertThat(files).doesNotContainKey("src/pages/TaskDetailPage.tsx");
     assertThat(files.keySet().stream().filter(CrudWeb::rewritable))
-        .containsExactly(CrudWeb.CUSTOM_ROUTES);
+        .containsExactly(CrudWeb.CUSTOM_ROUTES, CrudWeb.CUSTOM_DASHBOARD);
   }
 
   @Test
@@ -63,9 +68,9 @@ class CrudWebTest {
         .contains("listTasks({ projectId: key })")
         .contains("<h2>Tasks</h2>");
     assertThat(files.get("src/App.tsx"))
-        .contains("<span className=\"brand\">Team tasks</span>")
+        .contains("<span className=\"brand-name\">Team tasks</span>")
         .contains("<Route path=\"/projects/:id\" element={<ProjectDetailPage />} />")
-        .contains("<Navigate to=\"/members\" replace />");
+        .contains("<span className=\"brand-mark\">T</span>");
   }
 
   @Test
@@ -109,5 +114,50 @@ class CrudWebTest {
     // Every field type and flag: the samples build these for real; here, every file is written.
     Map<String, String> all = CrudWeb.files(DomainModel.parse(DomainModelTest.KITCHEN), "Kitchen");
     assertThat(all.values()).allMatch(content -> !content.isBlank());
+  }
+
+  @Test
+  void shellAndDashboard() {
+    assertThat(files.get("src/App.tsx"))
+        .contains("<aside className=\"sidebar\">")
+        .contains("<Icon name=\"person\" />")
+        .contains("<Icon name=\"dashboard\" />")
+        .contains("<Route path=\"/\" element={<DashboardPage />} />")
+        .doesNotContain("<Navigate");
+    assertThat(files.get("src/pages/DashboardPage.tsx"))
+        .contains("listMembers()")
+        .contains("listProjects()")
+        .contains("className=\"stats\"")
+        .contains("dashboardCards.map(")
+        // The last entity with a date: the latest rows by it.
+        .contains("<h2>Recent projects</h2>")
+        .contains(".sort((a, b) => (b.dueDate ?? '').localeCompare(a.dueDate ?? ''))");
+    // Run 65: the app's own cards (with their own API calls) stay out of these tests.
+    assertThat(files.get("src/pages/DashboardPage.test.tsx"))
+        .contains("dashboardCards.splice(0);")
+        .contains("dashboardCards.splice(0, dashboardCards.length, ...ownCards);");
+    assertThat(files.get("src/App.test.tsx")).contains("dashboardCards.splice(0);");
+    assertThat(files.get(CrudWeb.CUSTOM_DASHBOARD))
+        .contains("export const dashboardCards: DashboardCard[] = [];");
+    assertThat(files.get("src/icons.tsx")).contains("export type IconName =").contains("'syringe'");
+  }
+
+  @Test
+  void styledFormsAndLists() {
+    assertThat(files.get("src/pages/MemberFormPage.tsx"))
+        .contains("<Link className=\"back\" to=\"/members\">")
+        .contains("Add someone to the team so tasks can be assigned to them.")
+        .contains("placeholder=\"Ada Lovelace\"")
+        .contains("Must be unique across all members.")
+        .contains("{editing ? 'Save changes' : 'Create member'}")
+        .contains("className=\"form card\"");
+    assertThat(files.get("src/pages/TaskFormPage.tsx")).contains("Must be above zero.");
+    assertThat(files.get("src/pages/ProjectFormPage.tsx"))
+        .contains("Can't be in the past.")
+        .doesNotContain("className=\"subtitle\"");
+    assertThat(files.get("src/pages/TaskListPage.tsx"))
+        .contains("aria-label=\"Filter tasks\"")
+        .contains("<span className=\"badge\">{words(row.priority)}</span>")
+        .contains("No tasks match.");
   }
 }

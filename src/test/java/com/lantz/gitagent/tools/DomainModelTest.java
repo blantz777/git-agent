@@ -16,7 +16,7 @@ class DomainModelTest {
       Here is the model:
       ```json
       {"entities": [
-        {"name": "task", "fields": [
+        {"name": "task", "icon": "Clipboard", "fields": [
           {"name": "project", "type": "ref", "ref": "Project", "required": true},
           {"name": "assignee", "type": "ref", "ref": "Member"},
           {"name": "title", "type": "string", "required": true},
@@ -24,10 +24,10 @@ class DomainModelTest {
           {"name": "status", "type": "enum", "enum": "TaskStatus", "values": ["TODO", "IN_PROGRESS", "DONE"]},
           {"name": "estimate_hours", "type": "decimal", "positive": true}
         ]},
-        {"name": "Member", "fields": [
+        {"name": "Member", "icon": "person", "purpose": "Add someone to the team so tasks can be assigned to them.", "fields": [
           {"name": "id", "type": "int"},
-          {"name": "name", "type": "string", "required": true},
-          {"name": "email", "type": "email", "required": true, "unique": true}
+          {"name": "name", "type": "string", "required": true, "example": "Ada Lovelace"},
+          {"name": "email", "type": "email", "required": true, "unique": true, "example": "ada@example.com"}
         ]},
         {"name": "Project", "fields": [
           {"name": "name", "type": "string", "required": true, "unique": true},
@@ -275,5 +275,32 @@ class DomainModelTest {
         .contains("Member (/api/members): name string required, email email required unique")
         .contains("Task (/api/tasks): project → Project required, assignee → Member,")
         .contains("priority Priority [LOW, MEDIUM, HIGH] required");
+  }
+
+  @Test
+  void iconPurposeAndExamples() {
+    DomainModel m = DomainModel.parse(TASKS);
+    assertThat(m.entity("Member").icon()).isEqualTo("person");
+    assertThat(m.entity("Member").purpose())
+        .isEqualTo("Add someone to the team so tasks can be assigned to them.");
+    assertThat(m.entity("Member").field("name").example()).isEqualTo("Ada Lovelace");
+    assertThat(m.entity("Task").icon()).isEqualTo("clipboard");
+    // None given, or one not in the set: the plain list icon and no purpose or example.
+    assertThat(m.entity("Project").icon()).isEqualTo("list");
+    assertThat(m.entity("Project").purpose()).isEmpty();
+    assertThat(m.entity("Project").field("name").example()).isEmpty();
+    DomainModel odd =
+        DomainModel.parse(
+            "{\"entities\": [{\"name\": \"A\", \"icon\": \"rocket\", \"purpose\":"
+                + " \"  Keep <b>{x}</b> \\\"safe\\\"  \", \"fields\": [{\"name\": \"n\","
+                + " \"example\": \"say \\\"hi\\\" {now} <b>\"}, {\"name\": \"d\", \"type\":"
+                + " \"date\", \"example\": \"2026-01-01\"}]}]}");
+    assertThat(odd.entity("A").icon()).isEqualTo("list");
+    // Text that lands in JSX and attributes keeps no quotes, braces or angle brackets.
+    assertThat(odd.entity("A").purpose()).isEqualTo("Keep bx/b safe");
+    assertThat(odd.entity("A").field("n").example()).isEqualTo("say hi now b");
+    // A date input shows no placeholder.
+    assertThat(odd.entity("A").field("d").example()).isEmpty();
+    assertThat(DomainModel.ICONS).contains("dashboard", "person", "pet", "syringe", "list");
   }
 }

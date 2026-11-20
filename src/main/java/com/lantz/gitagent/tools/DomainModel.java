@@ -50,6 +50,7 @@ record DomainModel(List<Entity> entities) {
    * @param unique whether two rows may not share it
    * @param positive whether a number must be above zero
    * @param notPast whether a date may not be before today
+   * @param example a sample value for the form's placeholder, else empty
    */
   record Field(
       String name,
@@ -60,15 +61,18 @@ record DomainModel(List<Entity> entities) {
       boolean required,
       boolean unique,
       boolean positive,
-      boolean notPast) {}
+      boolean notPast,
+      String example) {}
 
   /**
    * One entity.
    *
    * @param name PascalCase name
    * @param fields its fields, without the id
+   * @param icon its menu icon, one of {@link #ICONS}
+   * @param purpose one sentence for its form page, else empty
    */
-  record Entity(String name, List<Field> fields) {
+  record Entity(String name, List<Field> fields, String icon, String purpose) {
 
     /**
      * The collection name, such as {@code mealPlans}.
@@ -125,6 +129,33 @@ record DomainModel(List<Entity> entities) {
    * @param values its values
    */
   record EnumType(String name, List<String> values) {}
+
+  /** The icons the web app draws itself; an entity names one for its menu entry. */
+  static final List<String> ICONS =
+      List.of(
+          "dashboard",
+          "list",
+          "person",
+          "people",
+          "pet",
+          "calendar",
+          "clock",
+          "syringe",
+          "heart",
+          "money",
+          "receipt",
+          "box",
+          "cart",
+          "book",
+          "ticket",
+          "building",
+          "home",
+          "briefcase",
+          "tag",
+          "clipboard",
+          "chart",
+          "star",
+          "bell");
 
   private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -247,7 +278,14 @@ record DomainModel(List<Entity> entities) {
           fields.add(field);
         }
       }
-      byName.put(name, new Entity(name, List.copyOf(fields)));
+      String icon = e.path("icon").asText("").strip().toLowerCase(Locale.ROOT);
+      byName.put(
+          name,
+          new Entity(
+              name,
+              List.copyOf(fields),
+              ICONS.contains(icon) ? icon : "list",
+              plainText(e.path("purpose").asText(""), MAX_PURPOSE)));
     }
     for (Entity entity : byName.values()) {
       for (Field ref : entity.refs()) {
@@ -306,7 +344,26 @@ record DomainModel(List<Entity> entities) {
         f.path("required").asBoolean(false),
         (text || type == Type.INT) && f.path("unique").asBoolean(false),
         number && f.path("positive").asBoolean(false),
-        date && f.path("notPast").asBoolean(false));
+        date && f.path("notPast").asBoolean(false),
+        date || type == Type.BOOLEAN || type == Type.ENUM || type == Type.REF
+            ? ""
+            : plainText(f.path("example").asText(""), MAX_EXAMPLE));
+  }
+
+  private static final int MAX_PURPOSE = 140;
+  private static final int MAX_EXAMPLE = 60;
+
+  /**
+   * Model-written text for a page, safe in JSX text and double-quoted attributes: no double quotes,
+   * backticks, braces or angle brackets, spaces collapsed, cut to a length.
+   *
+   * @param raw the text
+   * @param max the longest it may be
+   * @return the text
+   */
+  static String plainText(String raw, int max) {
+    String t = raw.replaceAll("[\"`{}<>\\\\]", "").replaceAll("\\s+", " ").strip();
+    return t.length() > max ? t.substring(0, max).strip() : t;
   }
 
   private static Type type(String raw) {
