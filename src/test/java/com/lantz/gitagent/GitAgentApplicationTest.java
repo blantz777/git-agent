@@ -27,7 +27,12 @@ import org.springframework.test.web.servlet.MockMvc;
       "ollama.base-url=http://127.0.0.1:1",
       "ollama.critic-base-url=http://127.0.0.1:1",
       "git-agent.ssh-key=/dev/null",
-      "git-agent.repos.test-repo=git@localhost:test/test.git"
+      "git-agent.repos.test-repo=git@localhost:test/test.git",
+      // Never the real Forgejo: this app would otherwise work the real issue queue (it claimed
+      // ai/spock#9 from a CI run on 2026-11-20).
+      "git-agent.pulls.enabled=false",
+      "git-agent.forgejo.token-file=",
+      "git-agent.forgejo.url=http://127.0.0.1:1"
     })
 class GitAgentApplicationTest {
 
@@ -39,7 +44,13 @@ class GitAgentApplicationTest {
   }
 
   @Autowired GitAgentMcpTools tools;
+  @Autowired com.lantz.gitagent.pulls.IssueQueue issueQueue;
   @Autowired MockMvc mvc;
+
+  @Test
+  void theTestAppNeverReachesTheRealIssueQueue() {
+    assertThat(issueQueue.enabled()).isFalse();
+  }
 
   @Test
   void contextLoads() {
