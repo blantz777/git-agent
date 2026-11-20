@@ -124,6 +124,9 @@ class EnhanceAppToolTest {
         .contains("**Build check:** skipped")
         .contains("git reset --hard " + head + "   # undo")
         .doesNotContain("API contract");
+    // An app from before git-agent wrote docs gets them with its first change.
+    assertThat(Files.readString(repo.toPath().resolve("README.md"))).startsWith("# shop-api");
+    assertThat(git.run(repo, "show", "--stat", "--format=", "HEAD")).contains("CLAUDE.md");
   }
 
   @Test
@@ -159,6 +162,10 @@ class EnhanceAppToolTest {
         .contains("## shop-web (React");
     assertThat(report.indexOf("## shop-api")).isLessThan(report.indexOf("## shop-web"));
     assertThat(coderPrompts).allSatisfy(p -> assertThat(p).contains("/api/search"));
+    // The docs' generated blocks follow the change; the web app's names its API.
+    assertThat(Files.readString(web.toPath().resolve("README.md")))
+        .contains("Start shop-api first");
+    assertThat(Files.readString(api.toPath().resolve("README.md"))).contains("shop-web");
   }
 
   @Test

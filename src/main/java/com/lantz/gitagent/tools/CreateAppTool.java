@@ -393,12 +393,16 @@ public class CreateAppTool {
    * app and the API share only the contract, which is written first.
    */
   private List<ScaffoldResult> scaffoldAll(List<AppGenerator.Spec> specs) {
+    Map<String, AppType> repos = new LinkedHashMap<>();
+    specs.forEach(spec -> repos.put(spec.repoName(), spec.type()));
+    java.util.function.Function<AppGenerator.Spec, ScaffoldResult> one =
+        spec -> scaffold(spec, AppDocs.sibling(spec.type(), repos));
     if (specs.size() == 1 || !props.getCreateApp().isParallelTypes()) {
-      return specs.stream().map(this::scaffold).toList();
+      return specs.stream().map(one).toList();
     }
     try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
       List<java.util.concurrent.Future<ScaffoldResult>> futures =
-          specs.stream().map(spec -> pool.submit(() -> scaffold(spec))).toList();
+          specs.stream().map(spec -> pool.submit(() -> one.apply(spec))).toList();
       List<ScaffoldResult> results = new ArrayList<>();
       for (java.util.concurrent.Future<ScaffoldResult> future : futures) {
         results.add(future.get());
@@ -412,7 +416,7 @@ public class CreateAppTool {
     }
   }
 
-  private ScaffoldResult scaffold(AppGenerator.Spec spec) {
+  private ScaffoldResult scaffold(AppGenerator.Spec spec, String sibling) {
     log.info("CreateAppTool: scaffolding {} → {}", spec.type().label, spec.repoName());
     String repoName = spec.repoName();
     File repoDir = repoDir(repoName);
@@ -468,6 +472,7 @@ public class CreateAppTool {
       List<String> todo = new ArrayList<>();
       for (String path : paths) {
         if (AppGenerator.PROVIDED.contains(path)
+            || AppDocs.covers(path)
             || files.containsKey(path) && !generator.rewritable(spec, path)
             || generator.scaffolded(spec, path)) {
           continue;
@@ -518,7 +523,10 @@ public class CreateAppTool {
     // Stage 4: Build, repairing what fails
     AppGenerator.BuildOutcome build = generator.buildAndRepair(spec, plan, repoDir, files);
 
-    // Stage 5: Git init + commit
+    // Stage 5: README.md and CLAUDE.md, from the files as built (no model)
+    AppGenerator.writeFiles(AppDocs.fresh(spec, files, sibling), repoDir);
+
+    // Stage 6: Git init + commit
     git.run(repoDir, "init", "--quiet", "-b", "main");
     git.run(repoDir, "add", ".");
     git.run(

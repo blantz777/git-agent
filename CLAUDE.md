@@ -243,6 +243,17 @@ tested on its own:
    Turned on 2026-11-17 after run 31 built clean (on a copy, its API had 93.9% line coverage and
    its web app 26.5%: 18 of its files had no test).
 
+7. **README.md and CLAUDE.md** (`AppDocs`, since 2026-11-20, git-agent#4). Written after the build,
+   without a model, from the app's own files: the stack, how to run, test and build it, the
+   coverage gate read from `build.gradle.kts` / `vite.config.ts`, the endpoints read from the
+   controllers (the contract's summaries name what each does; an endpoint only the contract has is
+   left out), the pages from `App.tsx` and `customRoutes.tsx`, the layout from the paths, the
+   conventions the templates rely on, and the entities from the domain model. A planned
+   `README.md` or `CLAUDE.md` is never sent to the coder. The parts that follow the code are blocks
+   between `<!-- git-agent:NAME start -->` and `<!-- git-agent:NAME end -->`: `enhance_app` rewrites
+   only those after a change (or writes both files whole in an app that has none), so text written
+   by hand outside them stays.
+
 Multiple types are separated by `+` or `,` (e.g. `react+backend`); each gets its own repo under
 `{workspace}/new/{repoName}/`, committed and ready to push. Arguments: `description` and `type`
 required; `baseName` optional (the planner suggests one, made free with `-2`, `-3`, …); `port`

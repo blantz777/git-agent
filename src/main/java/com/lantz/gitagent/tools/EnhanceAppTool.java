@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -145,8 +146,18 @@ public class EnhanceAppTool {
     }
     report.append('\n');
     for (File repo : repos) {
+      Map<String, AppType> others = new LinkedHashMap<>();
+      repos.stream()
+          .filter(other -> !other.equals(repo))
+          .forEach(other -> others.put(other.getName(), type(other, Map.of())));
       enhanceRepo(
-          repo, description, change, contractChanged ? updated : contract, contractChanged, report);
+          repo,
+          description,
+          change,
+          contractChanged ? updated : contract,
+          contractChanged,
+          AppDocs.sibling(type(repo, Map.of()), others),
+          report);
     }
     return report.toString().strip();
   }
@@ -234,6 +245,7 @@ public class EnhanceAppTool {
       String change,
       String contract,
       boolean contractChanged,
+      String sibling,
       StringBuilder report) {
     Map<String, String> files = generator.readFiles(repo);
     AppType type = type(repo, files);
@@ -299,11 +311,13 @@ public class EnhanceAppTool {
     }
 
     AppGenerator.BuildOutcome build = generator.buildAndRepair(spec, plan, repo, files);
-    git.run(repo, "add", "-A");
     if (git.run(repo, "status", "--porcelain").isBlank()) {
       report.append("The planned changes left every file as it was; nothing committed.\n\n");
       return;
     }
+    // The docs' generated blocks follow the change (written whole if the app has none yet).
+    AppGenerator.writeFiles(AppDocs.docs(spec, files, sibling), repo);
+    git.run(repo, "add", "-A");
     git.run(
         repo,
         "commit",

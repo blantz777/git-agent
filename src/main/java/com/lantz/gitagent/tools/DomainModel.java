@@ -482,7 +482,7 @@ record DomainModel(List<Entity> entities) {
     return sb.toString();
   }
 
-  private static String describe(Field f) {
+  static String describe(Field f) {
     String type =
         switch (f.type()) {
           case REF -> "→ " + f.ref();

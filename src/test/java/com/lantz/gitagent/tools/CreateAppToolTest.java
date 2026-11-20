@@ -554,7 +554,8 @@ class CreateAppToolTest {
     void perFileGeneration() throws Exception {
       String plan =
           "1. package.json — manifest\n2. src/App.tsx: component\n3. public/logo.png — logo\n"
-              + "4. src/empty.ts — coder returns nothing\n5. src/late.ts — empty, then written";
+              + "4. src/empty.ts — coder returns nothing\n5. src/late.ts — empty, then written\n"
+              + "6. README.md — written by git-agent, not the coder";
       java.util.concurrent.atomic.AtomicInteger lateAsks =
           new java.util.concurrent.atomic.AtomicInteger();
       CreateAppTool t =
@@ -596,6 +597,13 @@ class CreateAppToolTest {
       // late.ts asked twice
       assertThat(coderPrompts).hasSize(5);
       assertThat(coderPrompts).noneMatch(p -> p.contains("complete content of: package.json"));
+      assertThat(coderPrompts).noneMatch(p -> p.contains("complete content of: README.md"));
+      // README.md and CLAUDE.md come from the app's own files, without a model.
+      assertThat(Files.readString(repo.toPath().resolve("README.md")))
+          .startsWith("# todo\n\nA todo app")
+          .contains("npm run dev");
+      assertThat(Files.readString(repo.toPath().resolve("CLAUDE.md")))
+          .contains("export function App");
       assertThat(coderPrompts.get(0))
           .contains("Declarations of the other files")
           .contains("--- package.json")
@@ -673,7 +681,7 @@ class CreateAppToolTest {
     @Test
     @DisplayName("multiple types → one suffixed repo each")
     void multipleTypes() {
-      CreateAppTool t = tool("1. README.md — readme", p -> "# readme");
+      CreateAppTool t = tool("1. NOTES.md — readme", p -> "# readme");
       String report = t.createApp("x", "shop", "react+backend");
       assertThat(newDir("shop-web")).isDirectory();
       assertThat(newDir("shop-api")).isDirectory();
@@ -682,6 +690,13 @@ class CreateAppToolTest {
           .contains("## shop-web (React")
           .contains("## shop-api (Spring Boot")
           .contains("ssh://git.example.test/shop-api.git");
+      // Each half of the pair names the other in its README.
+      assertThat(newDir("shop-web").toPath().resolve("README.md"))
+          .content()
+          .contains("Start shop-api first");
+      assertThat(newDir("shop-api").toPath().resolve("README.md"))
+          .content()
+          .contains("./gradlew bootRun");
     }
 
     @Test
@@ -692,7 +707,7 @@ class CreateAppToolTest {
           new java.util.concurrent.atomic.AtomicBoolean();
       CreateAppTool t =
           tool(
-              "1. README.md — readme",
+              "1. NOTES.md — readme",
               p -> {
                 if (p.contains("Repo name: shop-api")) {
                   apiStarted.countDown();
@@ -728,7 +743,7 @@ class CreateAppToolTest {
     @DisplayName("existing directory refused before anything is generated")
     void existingDirectoryRefused() {
       assertThat(newDir("shop-api").mkdirs()).isTrue();
-      CreateAppTool t = tool("1. README.md — readme", p -> "# readme");
+      CreateAppTool t = tool("1. NOTES.md — readme", p -> "# readme");
       assertThatThrownBy(() -> t.createApp("x", "shop", "react+backend"))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessageContaining("Directory already exists");
@@ -741,7 +756,7 @@ class CreateAppToolTest {
     void mkdirsFails() throws Exception {
       Path file = Files.writeString(tmp.resolve("plain"), "x");
       props.setWorkspace(file.toString());
-      CreateAppTool t = tool("1. README.md — readme", p -> "# readme");
+      CreateAppTool t = tool("1. NOTES.md — readme", p -> "# readme");
       assertThatThrownBy(() -> t.createApp("x", "app", "react"))
           .isInstanceOf(IllegalStateException.class)
           .hasMessageContaining("Cannot create");
@@ -767,7 +782,7 @@ class CreateAppToolTest {
               p ->
                   p.startsWith("Suggest a short git repository name")
                       ? "Pet Store!"
-                      : "1. README.md — x",
+                      : "1. NOTES.md — x",
               p -> "# readme");
       String report = t.createApp("Sell pets", " ", "backend+react", 0);
       assertThat(newDir("pet-store-2-api")).isDirectory();
@@ -790,7 +805,7 @@ class CreateAppToolTest {
                   return "```yaml\n" + contract + "```";
                 }
                 assertThat(p).contains("The REST API is fixed by this OpenAPI contract");
-                return "1. README.md — readme\n2. gradlew — wrapper\n3. openapi.yaml — contract";
+                return "1. NOTES.md — readme\n2. gradlew — wrapper\n3. openapi.yaml — contract";
               },
               p -> "# readme");
       String report = t.createApp("Items", "items", "react+backend", 9090);
