@@ -37,6 +37,7 @@ public class PullScanner {
   private final ForgejoClient forgejo;
   private final ToolRunTracker tracker;
   private final PullReviser reviser;
+  private final QueueView view;
 
   /**
    * Creates the scanner.
@@ -45,16 +46,19 @@ public class PullScanner {
    * @param forgejo the Forgejo API, as git-agent
    * @param tracker records each revision for the status page
    * @param reviser changes a pull request
+   * @param view keeps the open pull requests for the status page
    */
   public PullScanner(
       GitAgentProperties props,
       ForgejoClient forgejo,
       ToolRunTracker tracker,
-      PullReviser reviser) {
+      PullReviser reviser,
+      QueueView view) {
     this.props = props;
     this.forgejo = forgejo;
     this.tracker = tracker;
     this.reviser = reviser;
+    this.view = view;
   }
 
   /**
@@ -67,6 +71,7 @@ public class PullScanner {
     String self = props.getForgejo().getForkOwner();
     PullInfo chosen = null;
     PullTriage.Task task = null;
+    List<QueueView.OpenPull> seen = new java.util.ArrayList<>();
     for (String repo : RepoNames.of(props.getRepos()).byForgejoName().keySet()) {
       try {
         for (String branch : forgejo.closedPullBranches(repo)) {
@@ -76,10 +81,11 @@ public class PullScanner {
           }
         }
         for (PullInfo pr : forgejo.openPulls(repo)) {
+          String checks = forgejo.checks(repo, pr.sha());
           PullTriage.Decision d =
               PullTriage.decide(
                   pr,
-                  forgejo.checks(repo, pr.sha()),
+                  checks,
                   forgejo.reviews(repo, pr.number()),
                   id -> forgejo.reviewComments(repo, pr.number(), id),
                   forgejo.comments(repo, pr.number()),
@@ -90,6 +96,15 @@ public class PullScanner {
           if (!new HashSet<>(d.labels()).equals(new HashSet<>(pr.labels()))) {
             forgejo.setLabels(repo, pr.number(), d.labels());
           }
+          seen.add(
+              new QueueView.OpenPull(
+                  repo,
+                  pr.number(),
+                  pr.title(),
+                  checks,
+                  d.labels(),
+                  QueueView.words(d.task()),
+                  pr.url()));
           if (chosen == null && d.task() != null) {
             chosen = pr;
             task = d.task();
@@ -99,6 +114,7 @@ public class PullScanner {
         log.warn("PullScanner: can't read {}'s pull requests: {}", repo, e.getMessage());
       }
     }
+    view.pulls(seen);
     if (chosen == null) {
       return false;
     }

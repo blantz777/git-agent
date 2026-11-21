@@ -34,10 +34,13 @@ class StatusControllerTest {
     when(tools.mcpServerVersion()).thenReturn("0.0.1");
   }
 
+  private final com.lantz.gitagent.pulls.QueueView queueView =
+      new com.lantz.gitagent.pulls.QueueView();
+
   private StatusController controller(String base, String critic) {
     return new StatusController(
-        props, health, tools, tracker, base, critic, "plan:1", 1000, "code:1", 2000, "crit:1", 3000,
-        "PT10M");
+        props, health, tools, tracker, queueView, base, critic, "plan:1", 1000, "code:1", 2000,
+        "crit:1", 3000, "PT10M");
   }
 
   private static Map<String, Object> map(Object o) {
@@ -55,6 +58,13 @@ class StatusControllerTest {
         .containsEntry("version", "0.0.1")
         .containsKeys("java", "now");
     assertThat((Instant) service.get("startedAt")).isBefore(Instant.now().plusSeconds(1));
+
+    Map<String, Object> pulls = map(s.get("pulls"));
+    assertThat(pulls)
+        .containsEntry("enabled", false)
+        .containsEntry("issues", List.of())
+        .containsEntry("pulls", List.of())
+        .containsKeys("issuesRead", "pullsRead");
 
     Map<String, Object> config = map(s.get("config"));
     Map<String, Object> roles = map(map(config.get("ollama")).get("roles"));

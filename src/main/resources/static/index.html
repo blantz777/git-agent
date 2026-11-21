@@ -138,6 +138,12 @@
   <h2 class="section-title">Queued runs <span class="count" id="queued-count"></span></h2>
   <div class="table-wrap" id="queued"></div>
 
+  <h2 class="section-title">Issue queue <span class="count" id="issues-count"></span></h2>
+  <div class="table-wrap" id="issues"></div>
+
+  <h2 class="section-title">Pull requests <span class="count" id="pulls-count"></span></h2>
+  <div class="table-wrap" id="pulls"></div>
+
   <h2 class="section-title">In-flight runs <span class="count" id="inflight-count"></span></h2>
   <div class="table-wrap" id="inflight"></div>
 
@@ -337,6 +343,45 @@
         </tr>`).join("")}</tbody></table>`;
   }
 
+  // The pull-request flow as the worker last read it from Forgejo (git-agent#6): the issues
+  // waiting, first in line first, and git-agent's open pull requests.
+  function renderPulls() {
+    const p = status.pulls || {};
+    const read = (at) => at ? `read ${when(at)}` : "not read yet";
+    const issues = p.issues || [];
+    const pulls = p.pulls || [];
+    if (!p.enabled) {
+      $("issues-count").textContent = "pull-request flow off";
+      $("pulls-count").textContent = "";
+      $("issues").innerHTML = `<div class="empty">The pull-request flow is off (git-agent.pulls.enabled).</div>`;
+      $("pulls").innerHTML = "";
+      return;
+    }
+    $("issues-count").textContent = `${issues.length} waiting · ${read(p.issuesRead)}`;
+    $("issues").innerHTML = issues.length === 0
+      ? `<div class="empty">No issue waiting.</div>`
+      : `<table><thead><tr><th>Place</th><th>Issue</th><th>Tool</th><th>Ref</th><th>Title</th></tr></thead><tbody>
+        ${issues.map((i, n) => `<tr>
+          <td class="nowrap">${n + 1}</td>
+          <td class="nowrap"><a href="${esc(i.url)}">${esc(i.repo)}#${i.number}</a>${i.inProgress ? ` <span class="badge running">working</span>` : ""}</td>
+          <td class="nowrap">${i.tool ? `<code>${esc(i.tool)}</code>` : `<span class="muted">unreadable</span>`}</td>
+          <td><code>${esc(i.ref)}</code></td>
+          <td>${esc(i.title)}</td>
+        </tr>`).join("")}</tbody></table>`;
+    const checkBadge = (c) => c === "success" ? "ok" : c === "failure" || c === "error" ? "error" : "queued";
+    $("pulls-count").textContent = `${pulls.length} open · ${read(p.pullsRead)}`;
+    $("pulls").innerHTML = pulls.length === 0
+      ? `<div class="empty">No open pull request${p.pullsRead ? "" : " read yet (the worker reads them when no issue waits)"}.</div>`
+      : `<table><thead><tr><th>Pull request</th><th>Checks</th><th>Labels</th><th>Waiting for git-agent</th><th>Title</th></tr></thead><tbody>
+        ${pulls.map((r) => `<tr>
+          <td class="nowrap"><a href="${esc(r.url)}">${esc(r.repo)}#${r.number}</a></td>
+          <td class="nowrap">${r.checks ? `<span class="badge ${checkBadge(r.checks)}">${esc(r.checks)}</span>` : `<span class="muted">none</span>`}</td>
+          <td>${(r.labels || []).map((l) => `<code>${esc(l)}</code>`).join(" ")}</td>
+          <td>${r.task ? esc(r.task) : `<span class="muted">nothing</span>`}</td>
+          <td>${esc(r.title)}</td>
+        </tr>`).join("")}</tbody></table>`;
+  }
+
   function renderRecent() {
     const recent = status.runs.recent;
     $("recent-count").textContent = recent.length
@@ -402,6 +447,7 @@
       clockSkew = new Date(status.service.now).getTime() - fetchedAt;
       renderConfig();
       renderQueued();
+      renderPulls();
       renderInflight();
       renderRecent();
       renderOllama();

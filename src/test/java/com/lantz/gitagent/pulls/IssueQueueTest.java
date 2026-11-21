@@ -34,6 +34,7 @@ class IssueQueueTest {
   private String report =
       "## Fix applied\n\n**Proposal branch:** `git-agent/fix-issue/master/20261120-1`\n";
   private IssueQueue queue;
+  private final QueueView view = new QueueView();
 
   @BeforeEach
   void setUp() {
@@ -55,7 +56,8 @@ class IssueQueueTest {
                 throw new IllegalStateException("the build broke");
               }
               return report;
-            });
+            },
+            view);
   }
 
   private static Issue issue(String repo, int number, String body, String... labels) {
@@ -155,6 +157,20 @@ class IssueQueueTest {
     when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
 
     assertThat(queue.waiting()).extracting(Issue::number).containsExactly(8, 5, 9);
+    // git-agent#6: the status page sees them in the same order, with their tool and ref.
+    @SuppressWarnings("unchecked")
+    List<QueueView.WaitingIssue> seen = (List<QueueView.WaitingIssue>) view.view().get("issues");
+    assertThat(seen).extracting(QueueView.WaitingIssue::number).containsExactly(8, 5, 9);
+    assertThat(seen.get(0))
+        .isEqualTo(
+            new QueueView.WaitingIssue(
+                "spock",
+                8,
+                "Fix the null",
+                "fix_issue",
+                "spock:master:src/A.java",
+                true,
+                "https://f/ai/spock/issues/8"));
   }
 
   @Test

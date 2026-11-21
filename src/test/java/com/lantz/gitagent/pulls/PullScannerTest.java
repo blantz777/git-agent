@@ -37,6 +37,7 @@ class PullScannerTest {
   private final ToolRunTracker tracker = new ToolRunTracker();
   private final List<Comment> comments = new ArrayList<>();
   private PullScanner scanner;
+  private final QueueView view = new QueueView();
 
   private static final PullInfo PR =
       new PullInfo(
@@ -59,7 +60,7 @@ class PullScannerTest {
     when(forgejo.comments("spock", 8)).thenReturn(comments);
     when(forgejo.reviews("spock", 8)).thenReturn(List.of());
     when(forgejo.checks("spock", "abc1234")).thenReturn("success");
-    scanner = new PullScanner(props, forgejo, tracker, reviser);
+    scanner = new PullScanner(props, forgejo, tracker, reviser, view);
   }
 
   @Test
@@ -102,6 +103,13 @@ class PullScannerTest {
     verify(forgejo).comment(eq("spock"), eq(8), contains("**Changed:** `A.java`"));
     verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.marker("comment:140")));
     assertThat(tracker.recent()).extracting(r -> r.tool()).containsExactly("revise_pr");
+    // git-agent#6: the status page sees the pull request as the scanner read it.
+    @SuppressWarnings("unchecked")
+    List<QueueView.OpenPull> seen = (List<QueueView.OpenPull>) view.view().get("pulls");
+    assertThat(seen).hasSize(1);
+    assertThat(seen.get(0).number()).isEqualTo(8);
+    assertThat(seen.get(0).task()).isEqualTo("revision asked (comment 140)");
+    assertThat(view.view().get("pullsRead")).isNotNull();
   }
 
   @Test

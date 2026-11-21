@@ -41,6 +41,7 @@ public class IssueQueue {
   private final ToolRunTracker tracker;
   private final JobRunner runner;
   private final com.lantz.gitagent.forgejo.PullRequests pullRequests;
+  private final QueueView view;
 
   /**
    * Creates the queue.
@@ -49,13 +50,19 @@ public class IssueQueue {
    * @param forgejo the Forgejo API, as git-agent
    * @param tracker records each run for the status page
    * @param runner runs a job's write-back tool
+   * @param view keeps the waiting issues for the status page
    */
   public IssueQueue(
-      GitAgentProperties props, ForgejoClient forgejo, ToolRunTracker tracker, JobRunner runner) {
+      GitAgentProperties props,
+      ForgejoClient forgejo,
+      ToolRunTracker tracker,
+      JobRunner runner,
+      QueueView view) {
     this.props = props;
     this.forgejo = forgejo;
     this.tracker = tracker;
     this.runner = runner;
+    this.view = view;
     this.pullRequests = new com.lantz.gitagent.forgejo.PullRequests(props, forgejo);
   }
 
@@ -122,6 +129,7 @@ public class IssueQueue {
         Comparator.comparing((Issue i) -> !i.has(IN_PROGRESS))
             .thenComparingInt(Issue::number)
             .thenComparing(Issue::repo));
+    view.issues(issues, RepoNames.of(props.getRepos())::key);
     return issues;
   }
 

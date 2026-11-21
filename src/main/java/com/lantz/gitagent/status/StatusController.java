@@ -3,6 +3,7 @@ package com.lantz.gitagent.status;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.config.OllamaHealthIndicator;
 import com.lantz.gitagent.mcp.GitAgentMcpTools;
+import com.lantz.gitagent.pulls.QueueView;
 import com.lantz.mcp.api.ToolDefinition;
 import java.lang.management.ManagementFactory;
 import java.time.Instant;
@@ -22,7 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <ul>
  *   <li>{@code GET /api/status} — service identity and uptime, effective configuration, the tool
- *       list (with the queue's lanes), and queued / in-flight / recent tool runs. Cheap; the page
+ *       list (with the queue's lanes), queued / in-flight / recent tool runs, and the pull-request
+ *       flow's issue queue and open pull requests as the worker last read them. Cheap; the page
  *       polls it every few seconds.
  *   <li>{@code GET /api/status/ollama} — the {@link OllamaHealthIndicator} check (one {@code
  *       /api/tags} call per endpoint, 5 s timeout each). Polled less often.
@@ -36,6 +38,7 @@ public class StatusController {
   private final OllamaHealthIndicator ollamaHealth;
   private final GitAgentMcpTools tools;
   private final ToolRunTracker tracker;
+  private final QueueView queueView;
   private final Map<String, Object> ollamaConfig;
   private final Instant startedAt;
 
@@ -46,6 +49,7 @@ public class StatusController {
    * @param ollamaHealth Ollama endpoint/model check
    * @param tools registered MCP tools
    * @param tracker tool-run history
+   * @param queueView what the pull-request worker last read: waiting issues, open pull requests
    * @param baseUrl planner/coder endpoint
    * @param criticBaseUrl critic endpoint; blank means {@code baseUrl}
    * @param plannerModel planner model name
@@ -61,6 +65,7 @@ public class StatusController {
       OllamaHealthIndicator ollamaHealth,
       GitAgentMcpTools tools,
       ToolRunTracker tracker,
+      QueueView queueView,
       @Value("${ollama.base-url}") String baseUrl,
       @Value("${ollama.critic-base-url:}") String criticBaseUrl,
       @Value("${ollama.planner-model}") String plannerModel,
@@ -74,6 +79,7 @@ public class StatusController {
     this.ollamaHealth = ollamaHealth;
     this.tools = tools;
     this.tracker = tracker;
+    this.queueView = queueView;
     String base = trim(baseUrl);
     String critic = criticBaseUrl == null || criticBaseUrl.isBlank() ? base : trim(criticBaseUrl);
     Map<String, Object> roles = new LinkedHashMap<>();
@@ -138,6 +144,9 @@ public class StatusController {
     out.put("config", config);
     out.put("tools", toolNames);
     out.put("runs", runs);
+    Map<String, Object> pulls = new LinkedHashMap<>(queueView.view());
+    pulls.put("enabled", props.getPulls().isEnabled());
+    out.put("pulls", pulls);
     return out;
   }
 
