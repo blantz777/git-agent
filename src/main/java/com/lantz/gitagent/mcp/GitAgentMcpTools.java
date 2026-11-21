@@ -329,8 +329,9 @@ public class GitAgentMcpTools implements McpToolProvider {
     return ToolDefinition.of(
         "fix_issue",
         "Applies a described fix to a single source file, compiles it (retrying once on a build "
-            + "failure), commits the result to a proposal branch, and pushes it to origin — the "
-            + "source branch is never modified. "
+            + "failure) and commits the result to a proposal branch — the source branch is never "
+            + "modified. With the pull-request flow on, the call files an issue and answers with "
+            + "its link; git-agent then works it into a pull request with you as reviewer. "
             + "Use this when the user describes a bug or problem in a specific file and wants it fixed.",
         List.of(
             new ToolParameter(
