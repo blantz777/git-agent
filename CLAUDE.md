@@ -483,6 +483,16 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
   writes each item's job and state into its line (`queued`, `being worked on`, `pull request open:
   <link>`, `needs you`, `closed`; marker `<!-- finding=N file=PATH job=J -->`). Reviews stay
   read-only: findings become small PRs, not the coder's whole rewrite.
+- **App requests (git-agent#8).** An issue labelled `git-agent` in `apps/app-requests` (its
+  **New app** form: Type, Base name, Port, Description) asks for a new app. After the issue queue
+  and before the pull requests, the worker (`AppRequests`) claims the oldest (`in-progress`), runs
+  `create_app` (in the `apps` lane, on the status page), and for each repo it made creates
+  `apps/<repo>` (private; git-agent's token needs `write:organization`), pushes an empty commit as
+  `main` and the app on `create-app` (a commit on top of it, from the local repo under `new/`), and
+  opens a pull request into `main` with you as reviewer. The request gets the links and `pr-open`;
+  a failure goes back with `needs-you`. Generated apps live in the `apps` org (no GitHub mirrors).
+  Direct `create_app` calls still only write `new/` (the run kit uses them); `enhance_app` and the
+  scanner don't cover the `apps` repos yet. Settings: `git-agent.apps.*`.
 - **Markers instead of state.** Each reply carries a hidden `<!-- git-agent answered=ci:<sha> -->`,
   `…=review:<id>` or `…=comment:<id>`, and nothing is answered twice. After `max-rounds` (5)
   answers on a PR git-agent comments once (`<!-- git-agent cap -->`) and stops until a new
@@ -585,6 +595,7 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `git-agent.pulls.max-rounds` | `5` | Answers (repairs plus revisions) per PR before it stops until asked again |
 | `git-agent.pulls.trigger` | `/git-agent` | The comment prefix that asks for a revision |
 | `git-agent.pulls.ci-logs` | `${user.home}/ai-env/ci/logs` | Where CI saves each check's output; a repair reads the failed one |
+| `git-agent.apps.enabled` / `.org` / `.request-repo` / `.repo-url-template` / `.branch` | `true` / `apps` / `app-requests` / `ssh://…/apps/{name}.git` / `create-app` | App requests (git-agent#8) |
 | `git-agent.pulls.review-issues` / `.review-label` | `true` / `git-agent-review` | Reviews filed as review issues whose findings can be picked for fixing (git-agent#9) |
 
 ### Skills

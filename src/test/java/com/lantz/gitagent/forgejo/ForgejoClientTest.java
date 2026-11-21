@@ -98,6 +98,27 @@ class ForgejoClientTest {
   }
 
   @Test
+  void aRepoAndAPullRequestBetweenItsOwnBranches() {
+    answer("POST /api/v1/orgs/ai/repos", 201, "{\"html_url\": \"https://f/ai/vet-api\"}");
+    answer(
+        "POST /api/v1/repos/ai/vet-api/pulls",
+        201,
+        "{\"number\": 1, \"html_url\": \"https://f/ai/vet-api/pulls/1\"}");
+
+    assertThat(client.createRepo("vet-api", "From a request")).isEqualTo("https://f/ai/vet-api");
+    assertThat(client.createPullInRepo("vet-api", "create-app", "main", "t", "b"))
+        .isEqualTo(new ForgejoClient.Pull(1, "https://f/ai/vet-api/pulls/1"));
+
+    assertThat(seen.get(0).body())
+        .contains("\"name\":\"vet-api\"")
+        .contains("\"private\":true")
+        .contains("\"auto_init\":false");
+    assertThat(seen.get(1).body())
+        .contains("\"head\":\"create-app\"")
+        .contains("\"base\":\"main\"");
+  }
+
+  @Test
   void anIssuesStateAndEditingItsText() {
     answer(
         "GET /api/v1/repos/ai/spock/issues/12",

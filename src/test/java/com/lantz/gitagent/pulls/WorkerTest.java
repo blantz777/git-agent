@@ -12,7 +12,8 @@ class WorkerTest {
   private final IssueQueue issues = mock(IssueQueue.class);
   private final PullScanner pulls = mock(PullScanner.class);
   private final ReviewIssues reviews = mock(ReviewIssues.class);
-  private final Worker worker = new Worker(issues, pulls, reviews);
+  private final AppRequests apps = mock(AppRequests.class);
+  private final Worker worker = new Worker(issues, pulls, reviews, apps);
 
   @Test
   void anIssueComesBeforeThePullRequests() {
@@ -41,5 +42,16 @@ class WorkerTest {
     verify(issues, never()).workNext();
     verify(pulls, never()).workNext();
     verify(reviews, never()).sync();
+  }
+
+  @Test
+  void anAppRequestComesBeforeThePullRequests() {
+    when(issues.enabled()).thenReturn(true);
+    when(apps.workNext()).thenReturn(true);
+
+    worker.poll();
+
+    verify(apps).workNext();
+    verify(pulls, never()).workNext();
   }
 }

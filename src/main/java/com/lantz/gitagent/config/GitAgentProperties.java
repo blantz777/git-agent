@@ -37,6 +37,7 @@ public class GitAgentProperties {
   private Queue queue = new Queue();
   private Forgejo forgejo = new Forgejo();
   private Pulls pulls = new Pulls();
+  private AppRequestSettings apps = new AppRequestSettings();
   private Map<String, List<String>> toolSkills = new HashMap<>();
 
   /**
@@ -413,6 +414,126 @@ public class GitAgentProperties {
    */
   public void setForgejo(Forgejo forgejo) {
     this.forgejo = forgejo;
+  }
+
+  /**
+   * Returns the app requests' settings ({@code git-agent.apps.*}).
+   *
+   * @return the settings
+   */
+  public AppRequestSettings getApps() {
+    return apps;
+  }
+
+  /**
+   * Sets the app requests' settings.
+   *
+   * @param apps the settings
+   */
+  public void setApps(AppRequestSettings apps) {
+    this.apps = apps;
+  }
+
+  /**
+   * App requests (git-agent#8): an issue in the request repo asks git-agent for a new app;
+   * git-agent creates its repos in the apps organization and opens a pull request into each.
+   */
+  public static class AppRequestSettings {
+    private boolean enabled;
+    private String org = "apps";
+    private String requestRepo = "app-requests";
+    private String repoUrlTemplate = "ssh://git@synology.blantz.net:2222/apps/{name}.git";
+    private String branch = "create-app";
+
+    /**
+     * Returns whether git-agent works app requests (with the pull-request flow on).
+     *
+     * @return whether it does
+     */
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    /**
+     * Sets whether git-agent works app requests.
+     *
+     * @param enabled whether it does
+     */
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    /**
+     * Returns the organization the apps' repos are created in, which holds the request repo.
+     *
+     * @return the organization
+     */
+    public String getOrg() {
+      return org;
+    }
+
+    /**
+     * Sets the apps' organization.
+     *
+     * @param org the organization
+     */
+    public void setOrg(String org) {
+      this.org = org;
+    }
+
+    /**
+     * Returns the repo whose labelled issues are app requests.
+     *
+     * @return the repo's name in the organization
+     */
+    public String getRequestRepo() {
+      return requestRepo;
+    }
+
+    /**
+     * Sets the request repo.
+     *
+     * @param requestRepo the repo's name in the organization
+     */
+    public void setRequestRepo(String requestRepo) {
+      this.requestRepo = requestRepo;
+    }
+
+    /**
+     * Returns where an app's repo is pushed, {@code {name}} its name.
+     *
+     * @return the URL template
+     */
+    public String getRepoUrlTemplate() {
+      return repoUrlTemplate;
+    }
+
+    /**
+     * Sets where an app's repo is pushed.
+     *
+     * @param repoUrlTemplate the URL template
+     */
+    public void setRepoUrlTemplate(String repoUrlTemplate) {
+      this.repoUrlTemplate = repoUrlTemplate;
+    }
+
+    /**
+     * Returns the branch the generated app is pushed to, whose pull request goes into {@code main}.
+     *
+     * @return the branch
+     */
+    public String getBranch() {
+      return branch;
+    }
+
+    /**
+     * Sets the generated app's branch.
+     *
+     * @param branch the branch
+     */
+    public void setBranch(String branch) {
+      this.branch = branch;
+    }
   }
 
   /**

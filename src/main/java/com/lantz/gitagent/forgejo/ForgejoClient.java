@@ -293,6 +293,47 @@ public class ForgejoClient {
   }
 
   /**
+   * Opens a pull request between two branches of the organization's own repo (an app's first
+   * version into its {@code main}, git-agent#8).
+   *
+   * @param repo the repo's name in the organization
+   * @param branch the branch with the change
+   * @param base the branch to merge into
+   * @param title the title
+   * @param body the description (Markdown)
+   * @return the pull request
+   */
+  public Pull createPullInRepo(String repo, String branch, String base, String title, String body) {
+    ObjectNode request =
+        JSON.createObjectNode()
+            .put("head", branch)
+            .put("base", base)
+            .put("title", title)
+            .put("body", body);
+    JsonNode pull = call("POST", repoPath(repo) + "/pulls", request);
+    return new Pull(pull.path("number").asInt(), pull.path("html_url").asText());
+  }
+
+  /**
+   * Creates an empty private repo in the organization (git-agent's token needs {@code
+   * write:organization}).
+   *
+   * @param name the repo's name
+   * @param description its description
+   * @return its page
+   */
+  public String createRepo(String name, String description) {
+    ObjectNode request =
+        JSON.createObjectNode()
+            .put("name", name)
+            .put("description", description)
+            .put("private", true)
+            .put("default_branch", "main")
+            .put("auto_init", false);
+    return call("POST", "/orgs/" + org + "/repos", request).path("html_url").asText();
+  }
+
+  /**
    * Asks people to review a pull request, so it waits on their approval in Forgejo.
    *
    * @param repo the repo's name in the organization
