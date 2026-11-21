@@ -392,11 +392,14 @@ public class GitAgentMcpTools implements McpToolProvider {
             + "git repository under {workspace}/new/. Supports three component types — "
             + "react (Vite + TypeScript), react-native (Expo + TypeScript), and backend "
             + "(Spring Boot 3 / Java / Gradle) — or any combination. "
-            + "For combinations, each component gets its own repo suffixed with -web, -mobile, or -api; "
+            + "For combinations, the web and mobile apps share one repo suffixed -app (with a "
+            + "shared TypeScript core) and the backend gets its own, suffixed -api; "
             + "a backend with a frontend shares one OpenAPI contract (openapi.yaml). Each app is "
             + "built, and build errors are repaired before the commit. Returns local paths, build "
             + "results and push instructions for each created repo. Generates one file per model "
             + "call, so it can take an hour or more. "
+            + "To have git-agent create the repos on Forgejo and open a pull request into each, "
+            + "file the request as a New app issue in apps/app-requests instead. "
             + "Use this when the user wants to create, scaffold, or bootstrap a new application.",
         List.of(
             new ToolParameter(
