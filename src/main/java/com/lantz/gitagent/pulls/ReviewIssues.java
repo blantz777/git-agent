@@ -134,6 +134,8 @@ public class ReviewIssues {
     List<Comment> comments = forgejo.comments(issue.repo(), issue.number());
     Set<Long> answered = new java.util.HashSet<>();
     String self = props.getForgejo().getForkOwner();
+    java.util.function.Predicate<String> allowed = Allowed.users(props);
+    List<Comment> refused = new ArrayList<>();
     for (Comment c : comments) {
       if (self.equals(c.author())) {
         Matcher m = ANSWERED.matcher(c.body());
@@ -144,7 +146,12 @@ public class ReviewIssues {
     }
     for (Comment c : comments) {
       List<Integer> numbers = ReviewIssue.picked(c.body(), props.getPulls().getTrigger());
-      if (!self.equals(c.author()) && !numbers.isEmpty() && !answered.contains(c.id())) {
+      if (self.equals(c.author()) || numbers.isEmpty() || answered.contains(c.id())) {
+        continue;
+      }
+      if (!allowed.test(c.author())) {
+        refused.add(c);
+      } else {
         asks.add(c);
         asked.put(c.id(), numbers);
         numbers.stream()
@@ -183,6 +190,12 @@ public class ReviewIssues {
     }
     for (Comment c : asks) {
       forgejo.comment(issue.repo(), issue.number(), answer(c, asked.get(c.id()), byNumber, jobOf));
+    }
+    for (Comment c : refused) {
+      forgejo.comment(
+          issue.repo(),
+          issue.number(),
+          Allowed.refusal(c.author()) + "\n\n<!-- git-agent answered=comment:" + c.id() + " -->");
     }
   }
 

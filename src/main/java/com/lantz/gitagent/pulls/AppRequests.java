@@ -142,6 +142,10 @@ public class AppRequests {
   }
 
   private void work(Issue issue) {
+    if (!Allowed.users(props).test(issue.author())) {
+      giveBack(issue, Allowed.refusal(issue.author()));
+      return;
+    }
     Request request;
     try {
       request = parse(issue);

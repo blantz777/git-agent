@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.LongFunction;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -31,6 +32,7 @@ final class PullTriage {
   static final String NEEDS_YOU = "needs-you";
 
   private static final Pattern ANSWERED = Pattern.compile("<!-- git-agent answered=(\\S+) -->");
+  private static final Pattern IGNORED = Pattern.compile("<!-- git-agent ignored=(\\S+) -->");
 
   /** What git-agent does. */
   enum Kind {
@@ -39,7 +41,9 @@ final class PullTriage {
     /** Fix what made the newest commit's check fail. */
     CI_REPAIR,
     /** Say it has stopped: the pull request had its rounds. */
-    CAP
+    CAP,
+    /** Say a comment or review was ignored: its author isn't allowed (git-agent#13). */
+    IGNORE
   }
 
   /**
@@ -47,7 +51,8 @@ final class PullTriage {
    *
    * @param kind what to do
    * @param answers the marker key the reply carries, {@code ""} for {@link Kind#CAP}
-   * @param instructions what was asked, {@code ""} for a repair or the cap
+   * @param instructions what was asked, {@code ""} for a repair or the cap; for {@link
+   *     Kind#IGNORE}, who asked
    */
   record Task(Kind kind, String answers, String instructions) {}
 
@@ -72,6 +77,16 @@ final class PullTriage {
   }
 
   /**
+   * The hidden marker a reply carries for a request it ignored; it doesn't count as a round.
+   *
+   * @param key {@code review:<id>} or {@code comment:<id>}
+   * @return the marker
+   */
+  static String ignoredMarker(String key) {
+    return "<!-- git-agent ignored=" + key + " -->";
+  }
+
+  /**
    * Decides what a pull request needs.
    *
    * @param pr the pull request
@@ -80,6 +95,7 @@ final class PullTriage {
    * @param lineComments a review's comments on lines, by review id
    * @param comments its comments, oldest first
    * @param self git-agent's user name
+   * @param allowed whose comments and reviews are acted on
    * @param trigger the comment prefix that asks for a revision
    * @param label the label that marks git-agent's pull requests
    * @param maxRounds answers before git-agent stops
@@ -92,6 +108,7 @@ final class PullTriage {
       LongFunction<List<LineComment>> lineComments,
       List<Comment> comments,
       String self,
+      Predicate<String> allowed,
       String trigger,
       String label,
       int maxRounds) {
@@ -99,7 +116,7 @@ final class PullTriage {
     int rounds = 0;
     boolean capped = false;
     for (Comment c : comments) {
-      if (c.body().strip().startsWith(trigger) && capped) {
+      if (c.body().strip().startsWith(trigger) && capped && allowed.test(c.author())) {
         rounds = 0;
         capped = false;
       }
@@ -111,6 +128,10 @@ final class PullTriage {
         answered.add(m.group(1));
         rounds++;
       }
+      Matcher ignored = IGNORED.matcher(c.body());
+      while (ignored.find()) {
+        answered.add(ignored.group(1));
+      }
       if (c.body().contains(CAP_MARKER)) {
         capped = true;
       }
@@ -120,7 +141,11 @@ final class PullTriage {
     for (Comment c : comments) {
       String body = c.body().strip();
       if (body.startsWith(trigger) && !answered.contains("comment:" + c.id())) {
-        task = new Task(Kind.REVISE, "comment:" + c.id(), body.substring(trigger.length()).strip());
+        task =
+            allowed.test(c.author())
+                ? new Task(
+                    Kind.REVISE, "comment:" + c.id(), body.substring(trigger.length()).strip())
+                : new Task(Kind.IGNORE, "comment:" + c.id(), c.author());
         break;
       }
     }
@@ -131,7 +156,10 @@ final class PullTriage {
             && !self.equals(r.author())
             && !answered.contains("review:" + r.id())) {
           task =
-              new Task(Kind.REVISE, "review:" + r.id(), reviewText(r, lineComments.apply(r.id())));
+              allowed.test(r.author())
+                  ? new Task(
+                      Kind.REVISE, "review:" + r.id(), reviewText(r, lineComments.apply(r.id())))
+                  : new Task(Kind.IGNORE, "review:" + r.id(), r.author());
           break;
         }
       }
@@ -140,7 +168,9 @@ final class PullTriage {
     if (task == null && failing && !answered.contains("ci:" + pr.sha())) {
       task = new Task(Kind.CI_REPAIR, "ci:" + pr.sha(), "");
     }
-    task = withinRounds(task, capped, rounds, maxRounds);
+    if (task == null || task.kind() != Kind.IGNORE) {
+      task = withinRounds(task, capped, rounds, maxRounds);
+    }
 
     List<String> labels = new ArrayList<>(pr.labels());
     labels.remove(CI_FAILING);
@@ -151,7 +181,10 @@ final class PullTriage {
     if (failing) {
       labels.add(CI_FAILING);
     }
-    boolean waitsOnYou = task == null ? !"pending".equals(checks) : task.kind() == Kind.CAP;
+    boolean waitsOnYou =
+        task == null || task.kind() == Kind.IGNORE
+            ? !"pending".equals(checks)
+            : task.kind() == Kind.CAP;
     if (waitsOnYou) {
       labels.add(NEEDS_YOU);
     }

@@ -90,6 +90,7 @@ public class PullScanner {
                   id -> forgejo.reviewComments(repo, pr.number(), id),
                   forgejo.comments(repo, pr.number()),
                   self,
+                  Allowed.users(props),
                   cfg.getTrigger(),
                   cfg.getLabel(),
                   cfg.getMaxRounds());
@@ -157,6 +158,13 @@ public class PullScanner {
 
   private void act(PullInfo pr, PullTriage.Task task) {
     String repo = pr.repo();
+    if (task.kind() == PullTriage.Kind.IGNORE) {
+      forgejo.comment(
+          repo,
+          pr.number(),
+          Allowed.refusal(task.instructions()) + "\n\n" + PullTriage.ignoredMarker(task.answers()));
+      return;
+    }
     if (task.kind() == PullTriage.Kind.CAP) {
       forgejo.comment(
           repo,

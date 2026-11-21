@@ -128,6 +128,7 @@ public class QueueView {
       case REVISE -> "revision asked (" + task.answers().replace(':', ' ') + ")";
       case CI_REPAIR -> "repair of the failed check";
       case CAP -> "rounds used up: a last comment";
+      case IGNORE -> "ignoring a request from " + task.instructions();
     };
   }
 }

@@ -36,9 +36,31 @@ public class ForgejoClient {
    * @param body its text, or {@code ""}
    * @param labels its label names
    * @param url its page
+   * @param author who opened it, or {@code ""} when not known
    */
   public record Issue(
-      String repo, int number, String title, String body, List<String> labels, String url) {
+      String repo,
+      int number,
+      String title,
+      String body,
+      List<String> labels,
+      String url,
+      String author) {
+
+    /**
+     * An issue whose author isn't known.
+     *
+     * @param repo the repo's name in the organization
+     * @param number the issue number
+     * @param title its title
+     * @param body its text
+     * @param labels its label names
+     * @param url its web page
+     */
+    public Issue(
+        String repo, int number, String title, String body, List<String> labels, String url) {
+      this(repo, number, title, body, labels, url, "");
+    }
 
     /**
      * Whether it has a label.
@@ -208,7 +230,8 @@ public class ForgejoClient {
         created.title(),
         created.body(),
         List.copyOf(labels),
-        created.url());
+        created.url(),
+        created.author());
   }
 
   /**
@@ -530,7 +553,8 @@ public class ForgejoClient {
         node.path("title").asText(),
         node.path("body").isTextual() ? node.path("body").asText() : "",
         List.copyOf(labels),
-        node.path("html_url").asText());
+        node.path("html_url").asText(),
+        node.path("user").path("login").asText());
   }
 
   private JsonNode call(String method, String path, JsonNode body) {

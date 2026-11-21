@@ -64,7 +64,13 @@ class IssueQueueTest {
     List<String> all = new ArrayList<>(List.of("git-agent"));
     all.addAll(List.of(labels));
     return new Issue(
-        repo, number, "Fix the null", body, all, "https://f/ai/" + repo + "/issues/" + number);
+        repo,
+        number,
+        "Fix the null",
+        body,
+        all,
+        "https://f/ai/" + repo + "/issues/" + number,
+        "brian");
   }
 
   private static final String FORM = "### Tool\n\nfix_issue\n\n### Ref\n\nmaster:src/A.java\n";
@@ -192,6 +198,20 @@ class IssueQueueTest {
 
     assertThat(ran).isEmpty();
     verify(forgejo).comment(eq("spock"), eq(7), contains("### Tool"));
+    verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
+  }
+
+  @Test
+  void anIssueFromSomeoneNotAllowedGoesBackUnrun() {
+    Issue stranger =
+        new Issue("spock", 7, "Fix", FORM, List.of("git-agent"), "https://f/7", "mallory");
+    when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(stranger));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+
+    queue.workNext();
+
+    assertThat(ran).isEmpty();
+    verify(forgejo).comment(eq("spock"), eq(7), contains("`mallory` isn't one of them"));
     verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
   }
 

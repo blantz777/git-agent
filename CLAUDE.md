@@ -592,6 +592,7 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `git-agent.pulls.poll-interval` | `PT1M` | How often the labelled issues are read |
 | `git-agent.pulls.label` | `git-agent` | The label that queues an issue and marks git-agent's PRs |
 | `git-agent.pulls.reviewers` | `brian` | Asked to review every PR git-agent opens (Forgejo's requested reviewers), so it waits on their approval |
+| `git-agent.pulls.allowed-users` | `brian` | Whose requests git-agent acts on, besides itself (git-agent#13): `/git-agent` comments and Request changes reviews on its PRs, picks on review issues, queued issues and app requests (by the issue's author). Anyone else gets a reply saying it was ignored (an `ignored=` marker on PRs, not a round); an issue goes back with `needs-you` |
 | `git-agent.pulls.max-rounds` | `5` | Answers (repairs plus revisions) per PR before it stops until asked again |
 | `git-agent.pulls.trigger` | `/git-agent` | The comment prefix that asks for a revision |
 | `git-agent.pulls.ci-logs` | `${user.home}/ai-env/ci/logs` | Where CI saves each check's output; a repair reads the failed one |

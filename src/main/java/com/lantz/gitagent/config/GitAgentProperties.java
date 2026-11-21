@@ -643,6 +643,7 @@ public class GitAgentProperties {
     private Duration pollInterval = Duration.ofMinutes(1);
     private String label = "git-agent";
     private List<String> reviewers = new ArrayList<>(List.of("brian"));
+    private List<String> allowedUsers = new ArrayList<>(List.of("brian"));
     private int maxRounds = 5;
     private String trigger = "/git-agent";
     private String ciLogs = "";
@@ -739,6 +740,24 @@ public class GitAgentProperties {
      */
     public void setCiLogs(String ciLogs) {
       this.ciLogs = ciLogs;
+    }
+
+    /**
+     * Returns whose requests git-agent acts on, besides its own (git-agent#13).
+     *
+     * @return user names
+     */
+    public List<String> getAllowedUsers() {
+      return allowedUsers;
+    }
+
+    /**
+     * Sets whose requests git-agent acts on.
+     *
+     * @param allowedUsers user names
+     */
+    public void setAllowedUsers(List<String> allowedUsers) {
+      this.allowedUsers = allowedUsers;
     }
 
     /**

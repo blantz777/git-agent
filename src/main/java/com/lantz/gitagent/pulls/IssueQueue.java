@@ -152,6 +152,10 @@ public class IssueQueue {
 
   private void work(Issue issue) {
     String repo = RepoNames.of(props.getRepos()).key(issue.repo());
+    if (!Allowed.users(props).test(issue.author())) {
+      giveBack(issue, Allowed.refusal(issue.author()));
+      return;
+    }
     IssueForm.Job job;
     try {
       job = IssueForm.parse(issue, repo);

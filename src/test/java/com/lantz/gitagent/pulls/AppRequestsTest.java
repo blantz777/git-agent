@@ -71,7 +71,13 @@ class AppRequestsTest {
     List<String> all = new ArrayList<>(List.of("git-agent"));
     all.addAll(List.of(labels));
     return new Issue(
-        "app-requests", number, "Vet clinic", body, all, "https://f/apps/app-requests/" + number);
+        "app-requests",
+        number,
+        "Vet clinic",
+        body,
+        all,
+        "https://f/apps/app-requests/" + number,
+        "brian");
   }
 
   // A local repo as create_app leaves it, and its empty stand-in on "Forgejo".
@@ -224,6 +230,18 @@ class AppRequestsTest {
             eq("app-requests"), eq(4), contains("couldn't create the app: the planner is down"));
     verify(forgejo).comment(eq("app-requests"), eq(5), contains("`### Type` section"));
     verify(forgejo).setLabels("app-requests", 5, List.of("needs-you"));
+  }
+
+  @Test
+  void aRequestFromSomeoneNotAllowedGoesBackUnrun() {
+    when(forgejo.openIssues("app-requests", "git-agent"))
+        .thenReturn(
+            List.of(new Issue("app-requests", 6, "x", FORM, List.of("git-agent"), "u6", "")));
+
+    assertThat(apps.workNext()).isTrue();
+
+    verify(forgejo).comment(eq("app-requests"), eq(6), contains("`unknown` isn't one of them"));
+    verify(forgejo).setLabels("app-requests", 6, List.of("needs-you"));
   }
 
   @Test

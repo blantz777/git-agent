@@ -188,6 +188,30 @@ class ReviewIssuesTest {
   }
 
   @Test
+  void aStrangersPicksAreIgnoredAndAnsweredOnce() {
+    openReviews(review(reviewBody()));
+    when(forgejo.comments("spock", 9))
+        .thenReturn(List.of(new Comment(110, "mallory", "/git-agent fix 1")));
+
+    reviews.sync();
+
+    verify(forgejo, never()).createIssue(anyString(), anyString(), anyString(), any());
+    ArgumentCaptor<String> reply = ArgumentCaptor.forClass(String.class);
+    verify(forgejo).comment(eq("spock"), eq(9), reply.capture());
+    assertThat(reply.getValue())
+        .contains("`mallory` isn't one of them")
+        .endsWith("<!-- git-agent answered=comment:110 -->");
+
+    when(forgejo.comments("spock", 9))
+        .thenReturn(
+            List.of(
+                new Comment(110, "mallory", "/git-agent fix 1"),
+                new Comment(111, "git-agent", reply.getValue())));
+    reviews.sync();
+    verify(forgejo, times(1)).comment(anyString(), anyInt(), anyString());
+  }
+
+  @Test
   void eachJobsStateShowsByItsFindings() {
     String body = reviewBody();
     body = ReviewIssue.withState(body, 1, 31, "queued: #31");
