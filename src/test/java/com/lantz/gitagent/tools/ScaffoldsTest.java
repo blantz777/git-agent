@@ -114,6 +114,8 @@ class ScaffoldsTest {
         .contains("http://localhost:8180/api")
         .contains("\"tsconfigPaths\": false");
     assertThat(files.get("metro.config.js")).contains("disableHierarchicalLookup = true");
+    // On iOS 27 a transparent glass header covered each screen's first rows.
+    assertThat(files.get("app/_layout.tsx")).contains("headerTransparent: false");
     assertThat(
             Scaffolds.files(
                     AppType.REACT_NATIVE,

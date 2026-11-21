@@ -291,7 +291,7 @@ tested on its own:
      Native 0.88, Expo Router), screens per entity (list, new, `[id]`) over two generic components
      (`EntityList`, `EntityForm`, with `src/form.ts` and a field list in `src/fields.ts`), Jest +
      jest-expo + the React Native Testing Library 14 (`render` and `fireEvent` are async: always
-     awaited). The coder writes only extra screens, listed in `src/customScreens.ts`.
+     awaited). The coder writes only extra screens, listed in `src/customScreens.ts`. The scaffold's `app/_layout.tsx` makes the header opaque (`headerTransparent: false`): on iOS 27 the glass header covered every screen's first rows (seen in the Simulator on run 70).
    - **Installs run at the workspace root** (`Workspace.inWorkspace`): `npm install` inside an app
      folder installs only that app. The root `package.json` pins React 18.3.1 and its types for the
      web app, so whatever is installed first, the root keeps React 18 and the mobile app's React 19
