@@ -215,10 +215,9 @@ public class AppRequests {
     String branch = props.getApps().getBranch();
     git.run(dir, "push", url, root + ":refs/heads/main", app + ":refs/heads/" + branch);
     Pull pull =
-        forgejo.createPullInRepo(
+        openPull(
             name,
             branch,
-            "main",
             "create_app: " + name,
             "The first version of `"
                 + name
@@ -229,6 +228,50 @@ public class AppRequests {
     forgejo.setLabels(name, pull.number(), List.of(label()));
     forgejo.requestReview(name, pull.number(), props.getPulls().getReviewers());
     return pull;
+  }
+
+  /**
+   * Opens the pull request, waiting for Forgejo to know the branches: a push into a new, empty repo
+   * is registered in the background, and a pull request asked for right after it got a 404 (the
+   * first live request, 2026-11-21).
+   */
+  private Pull openPull(String name, String branch, String title, String body) {
+    for (int attempt = 1; ; attempt++) {
+      try {
+        return forgejo.createPullInRepo(name, branch, "main", title, body);
+      } catch (ForgejoException e) {
+        if (e.status() != 404 || attempt >= PULL_ATTEMPTS) {
+          throw e;
+        }
+        log.info("AppRequests: {} isn't ready for a pull request yet (try {})", name, attempt);
+        pause.accept(PULL_WAIT_MS * attempt);
+      }
+    }
+  }
+
+  /** How often a pull request into a new repo is tried. */
+  static final int PULL_ATTEMPTS = 6;
+
+  /** The wait before the next try, times the try's number, in milliseconds. */
+  static final long PULL_WAIT_MS = 2000;
+
+  private java.util.function.LongConsumer pause =
+      ms -> {
+        try {
+          Thread.sleep(ms);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException("Interrupted while waiting for Forgejo", e);
+        }
+      };
+
+  /**
+   * Replaces how the worker waits between tries (tests don't wait).
+   *
+   * @param pause takes the wait in milliseconds
+   */
+  void setPause(java.util.function.LongConsumer pause) {
+    this.pause = pause;
   }
 
   /**

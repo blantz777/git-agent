@@ -136,6 +136,64 @@ class AppRequestsTest {
   }
 
   @Test
+  void aPullRequestIsRetriedUntilForgejoKnowsTheNewBranches() throws Exception {
+    // The first live request: the pull request, asked for a second after the push into a new
+    // repo, got a 404.
+    Files.createDirectories(remotes.toPath());
+    File api = localApp("late-api");
+    report = "**Local path:** `" + api + "`\n";
+    when(forgejo.openIssues("app-requests", "git-agent")).thenReturn(List.of(request(7, FORM)));
+    when(forgejo.createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenThrow(new ForgejoException("not found", 404, null))
+        .thenThrow(new ForgejoException("not found", 404, null))
+        .thenReturn(new Pull(1, "https://f/apps/late-api/pulls/1"));
+    List<Long> waits = new ArrayList<>();
+    apps.setPause(waits::add);
+
+    assertThat(apps.workNext()).isTrue();
+
+    assertThat(waits).containsExactly(2000L, 4000L);
+    verify(forgejo).setLabels("app-requests", 7, List.of("git-agent", "pr-open"));
+  }
+
+  @Test
+  void otherErrorsAndTooManyTriesGoBackToYou() throws Exception {
+    Files.createDirectories(remotes.toPath());
+    File one = localApp("one-api");
+    File two = localApp("two-api");
+    when(forgejo.openIssues("app-requests", "git-agent"))
+        .thenReturn(List.of(request(8, FORM)))
+        .thenReturn(List.of(request(9, FORM)));
+    when(forgejo.createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenThrow(new ForgejoException("forbidden", 403, null))
+        .thenThrow(new ForgejoException("not found", 404, null));
+    List<Long> waits = new ArrayList<>();
+    apps.setPause(waits::add);
+
+    report = "**Local path:** `" + one + "`\n";
+    assertThat(apps.workNext()).isTrue();
+    report = "**Local path:** `" + two + "`\n";
+    assertThat(apps.workNext()).isTrue();
+
+    verify(forgejo).comment(eq("app-requests"), eq(8), contains("forbidden"));
+    verify(forgejo).comment(eq("app-requests"), eq(9), contains("not found"));
+    assertThat(waits).hasSize(AppRequests.PULL_ATTEMPTS - 1);
+  }
+
+  @Test
+  void theDefaultPauseWaitsAndStopsWhenInterrupted() {
+    AppRequests plain = new AppRequests(fx.props, forgejo, tracker, r -> "", fx.git);
+    java.util.function.LongConsumer pause =
+        (java.util.function.LongConsumer)
+            org.springframework.test.util.ReflectionTestUtils.getField(plain, "pause");
+
+    pause.accept(1);
+    Thread.currentThread().interrupt();
+    assertThatThrownBy(() -> pause.accept(1000)).hasMessageContaining("Interrupted");
+    assertThat(Thread.interrupted()).isTrue();
+  }
+
+  @Test
   void aClaimedRequestGoesFirstAndOnesWithPullRequestsAreDone() {
     report = "no app";
     when(forgejo.openIssues("app-requests", "git-agent"))
