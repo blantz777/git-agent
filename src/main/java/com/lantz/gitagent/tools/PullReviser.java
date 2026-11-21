@@ -221,7 +221,7 @@ public class PullReviser {
                   + feedback);
       if (!content.isBlank()) {
         file.getParentFile().mkdirs();
-        ToolSupport.write(file, content, path);
+        ToolSupport.writeCode(tree, file, content, path);
         written.add(path);
       }
     }

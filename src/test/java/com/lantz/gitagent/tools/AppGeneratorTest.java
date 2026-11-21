@@ -1133,6 +1133,23 @@ import java.util.List;
           .isFalse();
       assertThat(AppGenerator.crudCovers(templated, CrudWeb.CUSTOM_ROUTES)).isFalse();
       assertThat(AppGenerator.crudCovers(templated, "src/pages/WeekPage.tsx")).isFalse();
+      // Run 69: a planned test of a templated screen; the template's own test covers it.
+      Set<String> mobile =
+          Set.of(
+              "app/owners/[id].tsx",
+              "src/fields.ts",
+              CrudMobile.CUSTOM_SCREENS,
+              "src/pages/TaskListPage.tsx");
+      assertThat(AppGenerator.crudCovers(mobile, "test/app/owners/[id].test.tsx")).isTrue();
+      assertThat(AppGenerator.crudCovers(mobile, "app/owners/[id].test.tsx")).isTrue();
+      assertThat(AppGenerator.crudCovers(mobile, "test/src/fields.test.ts")).isTrue();
+      assertThat(AppGenerator.crudCovers(mobile, "src/__tests__/pages/TaskListPage.test.tsx"))
+          .isTrue();
+      assertThat(AppGenerator.crudCovers(mobile, "test/app/vaccinations-due.test.tsx")).isFalse();
+      assertThat(AppGenerator.crudCovers(mobile, "test/src/customScreens.test.ts")).isFalse();
+      assertThat(AppGenerator.testedPath("test/app/owners/[id].test.tsx"))
+          .isEqualTo("app/owners/[id]");
+      assertThat(AppGenerator.testedPath("app/owners/[id].tsx")).isNull();
       assertThat(AppGenerator.answerPreview("  I would\n  change   x  "))
           .isEqualTo("; answer (24 chars): I would change x");
       assertThat(AppGenerator.answerPreview("y".repeat(500))).hasSize(322);
@@ -1168,7 +1185,7 @@ import java.util.List;
           .contains("minimum = \"0.6\".toBigDecimal()");
       assertThat(g.starterFiles(spec(AppType.REACT, "")))
           .containsKeys("package.json", "src/main.tsx");
-      assertThat(g.starterFiles(spec(AppType.REACT_NATIVE, ""))).isEmpty();
+      assertThat(g.starterFiles(spec(AppType.REACT_NATIVE, ""))).containsKey("app.json");
       assertThat(
               g.scaffolded(
                   spec(AppType.BACKEND, ""), "src/main/java/com/example/shop/ShopApplication.java"))
@@ -1572,6 +1589,32 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("withoutLeadingProse: a Java answer's reasoning before its package line goes")
+    void leadingProse() {
+      // Run 67: a repair answer began with three paragraphs of reasoning, then the class.
+      List<String> answer =
+          List.of(
+              "The error is that `XDto` cannot be found.",
+              "",
+              "1. Add an import",
+              "package a.b;",
+              "",
+              "class A {}");
+      assertThat(AppGenerator.withoutLeadingProse(answer))
+          .containsExactly("package a.b;", "", "class A {}");
+      // A licence or comment header stays, and so does a file with no package line.
+      List<String> header =
+          List.of("/*", " * Licence", " */", "// note", "package a;", "class A {}");
+      assertThat(AppGenerator.withoutLeadingProse(header)).isEqualTo(header);
+      List<String> bare = List.of("Some words", "class A {}");
+      assertThat(AppGenerator.withoutLeadingProse(bare)).isEqualTo(bare);
+      assertThat(
+              AppGenerator.singleFile(
+                  "src/main/java/a/b/A.java", "I'll fix it.\n\npackage a.b;\n\nclass A {}\n"))
+          .isEqualTo("package a.b;\n\nclass A {}");
+    }
+
+    @Test
     @DisplayName("withoutTrailingProse: markdown notes after the code go; code after it stays")
     void trailingProse() {
       List<String> notes = List.of("class A {", "}", "", "- **Note**: x", "## Why", "1. y");
@@ -1731,7 +1774,7 @@ import java.util.List;
       assertThat(coderPrompts.get(0)).contains("Compiler errors for it").contains(":1: error: bad");
       assertThat(g.layerCheckCommand(AppType.REACT)).contains("tsc --noEmit");
       assertThat(g.layerCheckCommand(AppType.REACT_NATIVE))
-          .isEqualTo(props.getCreateApp().getMobileBuildCommand());
+          .isEqualTo(props.getCreateApp().getMobileLayerCheckCommand());
     }
 
     @Test

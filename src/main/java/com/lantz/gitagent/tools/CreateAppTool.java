@@ -65,8 +65,8 @@ public class CreateAppTool {
 
   /** A component type that can be scaffolded, with its repo suffix and tech-stack label. */
   enum AppType {
-    REACT("web", "React (Vite + TypeScript)"),
-    REACT_NATIVE("mobile", "React Native (Expo + TypeScript)"),
+    REACT("app", "React (Vite + TypeScript)"),
+    REACT_NATIVE("app", "React Native (Expo + TypeScript)"),
     BACKEND("api", "Spring Boot 3 (Java / Gradle)");
 
     final String suffix;
@@ -198,12 +198,10 @@ public class CreateAppTool {
       }
     }
 
-    // One domain model for every repo, so the web app and the API agree on the CRUD.
+    // One domain model for every repo, so the web app, the mobile app and the API agree on the
+    // CRUD. Every type has templates (CrudBackend, CrudWeb, CrudMobile).
     DomainModel model =
-        props.getCreateApp().isCrudTemplates()
-                && (types.contains(AppType.BACKEND) || types.contains(AppType.REACT))
-            ? generator.domainModel(description)
-            : null;
+        props.getCreateApp().isCrudTemplates() ? generator.domainModel(description) : null;
     boolean pair = types.contains(AppType.BACKEND) && multi;
     String contract =
         pair ? generator.contract(contractDescription(description, model), backendPort) : "";
@@ -245,7 +243,9 @@ public class CreateAppTool {
               backendPort,
               contract,
               AppGenerator.javaPackage(repoName),
-              type == AppType.REACT_NATIVE ? null : model));
+              // Run 68: the mobile app was given no model (left from before CrudMobile), so the
+              // coder wrote all of it, with its own copies of the core's types and services.
+              model));
     }
     List<ScaffoldResult> scaffolded = scaffoldAll(specs);
     for (int i = 0; i < specs.size(); i++) {
@@ -367,8 +367,9 @@ public class CreateAppTool {
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
-  private static String repoName(String name, AppType type, boolean multi) {
-    return multi ? name + "-" + type.suffix : name;
+  static String repoName(String name, AppType type, boolean multi) {
+    // A name that already ends in the suffix ("vet-clinic-app") isn't given it twice.
+    return !multi || name.endsWith("-" + type.suffix) ? name : name + "-" + type.suffix;
   }
 
   /** {@code name}, or {@code name-2}, {@code name-3}, … : the first whose repos are all free. */
@@ -395,31 +396,73 @@ public class CreateAppTool {
   private List<ScaffoldResult> scaffoldAll(List<AppGenerator.Spec> specs) {
     Map<String, AppType> repos = new LinkedHashMap<>();
     specs.forEach(spec -> repos.put(spec.repoName(), spec.type()));
-    java.util.function.Function<AppGenerator.Spec, ScaffoldResult> one =
-        spec -> scaffold(spec, AppDocs.sibling(spec.type(), repos));
-    if (specs.size() == 1 || !props.getCreateApp().isParallelTypes()) {
-      return specs.stream().map(one).toList();
-    }
-    try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-      List<java.util.concurrent.Future<ScaffoldResult>> futures =
-          specs.stream().map(spec -> pool.submit(() -> one.apply(spec))).toList();
-      List<ScaffoldResult> results = new ArrayList<>();
-      for (java.util.concurrent.Future<ScaffoldResult> future : futures) {
-        results.add(future.get());
+    // The web and mobile apps share one workspace repo (git-agent#5): they are scaffolded one after
+    // the other (they share its node_modules) and committed together. Repos run in parallel.
+    Map<String, List<AppGenerator.Spec>> groups = new LinkedHashMap<>();
+    specs.forEach(
+        spec -> groups.computeIfAbsent(spec.repoName(), k -> new ArrayList<>()).add(spec));
+    java.util.function.Function<List<AppGenerator.Spec>, List<ScaffoldResult>> repo =
+        group -> {
+          List<ScaffoldResult> results =
+              group.stream()
+                  .map(spec -> scaffold(spec, AppDocs.sibling(spec.type(), repos)))
+                  .toList();
+          commit(group.get(0), results);
+          return results;
+        };
+    List<List<ScaffoldResult>> done = new ArrayList<>();
+    if (groups.size() == 1 || !props.getCreateApp().isParallelTypes()) {
+      groups.values().forEach(group -> done.add(repo.apply(group)));
+    } else {
+      try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+        List<java.util.concurrent.Future<List<ScaffoldResult>>> futures =
+            groups.values().stream().map(group -> pool.submit(() -> repo.apply(group))).toList();
+        for (java.util.concurrent.Future<List<ScaffoldResult>> future : futures) {
+          done.add(future.get());
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("Interrupted while scaffolding", e);
+      } catch (java.util.concurrent.ExecutionException e) {
+        throw new IllegalStateException(e.getCause().getMessage(), e);
       }
-      return results;
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while scaffolding", e);
-    } catch (java.util.concurrent.ExecutionException e) {
-      throw new IllegalStateException(e.getCause().getMessage(), e);
     }
+    // Back in the order the apps were asked for.
+    Map<AppGenerator.Spec, ScaffoldResult> bySpec = new java.util.IdentityHashMap<>();
+    List<List<AppGenerator.Spec>> grouped = new ArrayList<>(groups.values());
+    for (int g = 0; g < grouped.size(); g++) {
+      for (int i = 0; i < grouped.get(g).size(); i++) {
+        bySpec.put(grouped.get(g).get(i), done.get(g).get(i));
+      }
+    }
+    return specs.stream().map(bySpec::get).toList();
+  }
+
+  // One commit per repo: every app in it scaffolded and built.
+  private void commit(AppGenerator.Spec first, List<ScaffoldResult> results) {
+    File root = repoDir(first.repoName());
+    boolean ok = results.stream().allMatch(r -> r.build().result().ok());
+    git.run(root, "init", "--quiet", "-b", "main");
+    git.run(root, "add", ".");
+    git.run(
+        root,
+        "commit",
+        "--quiet",
+        "-m",
+        "chore: initial scaffold — "
+            + first.description()
+            + " [git-agent]"
+            + (ok ? "" : " [does-not-compile]"));
   }
 
   private ScaffoldResult scaffold(AppGenerator.Spec spec, String sibling) {
     log.info("CreateAppTool: scaffolding {} → {}", spec.type().label, spec.repoName());
     String repoName = spec.repoName();
-    File repoDir = repoDir(repoName);
+    // A frontend is one app folder of the repo's npm workspace (git-agent#5); the API is its own
+    // repo. Everything below works in repoDir, the app's folder, as for a single app.
+    File root = repoDir(repoName);
+    File repoDir =
+        Workspace.isFrontend(spec.type()) ? new File(root, Workspace.appDir(spec.type())) : root;
     String contractBlock =
         spec.contract().isBlank()
             ? ""
@@ -447,6 +490,16 @@ public class CreateAppTool {
     if (!repoDir.mkdirs()) {
       throw new IllegalStateException("Cannot create " + repoDir);
     }
+    if (Workspace.isFrontend(spec.type()) && !new File(root, "package.json").exists()) {
+      AppGenerator.writeFiles(
+          Workspace.rootFiles(repoName, props.getCreateApp().getWebCoverageMinimum()), root);
+      Map<String, String> core = new LinkedHashMap<>();
+      generator.coreFiles(spec).forEach((p, t) -> core.put(Workspace.CORE_DIR + "/" + p, t));
+      if (core.isEmpty()) {
+        core.put(Workspace.CORE_DIR + "/src/index.ts", "export {};\n");
+      }
+      AppGenerator.writeFiles(core, root);
+    }
     AppGenerator.writeFiles(files, repoDir);
     generator.addProvidedFiles(repoDir, spec.type(), spec.contract());
     List<String> skipped = new ArrayList<>();
@@ -454,6 +507,8 @@ public class CreateAppTool {
     List<String> paths =
         AppGenerator.generationOrder(
             AppGenerator.parsePlanPaths(plan, repoName).stream()
+                .map(path -> Workspace.inApp(spec.type(), path))
+                .filter(java.util.Objects::nonNull)
                 .map(path -> generator.placed(spec, path))
                 .distinct()
                 .toList());
@@ -514,7 +569,7 @@ public class CreateAppTool {
     // The scaffold's files are always written; nothing beyond them means the coder produced
     // nothing.
     if (written <= scaffolded && spec.model() == null) {
-      GitWorkspace.deleteTree(repoDir.toPath());
+      GitWorkspace.deleteTree(root.toPath());
       throw new IllegalStateException(
           "The Coder produced no usable files for " + repoName + " — nothing was created");
     }
@@ -526,20 +581,8 @@ public class CreateAppTool {
     // Stage 5: README.md and CLAUDE.md, from the files as built (no model)
     AppGenerator.writeFiles(AppDocs.fresh(spec, files, sibling), repoDir);
 
-    // Stage 6: Git init + commit
-    git.run(repoDir, "init", "--quiet", "-b", "main");
-    git.run(repoDir, "add", ".");
-    git.run(
-        repoDir,
-        "commit",
-        "--quiet",
-        "-m",
-        "chore: initial scaffold — "
-            + spec.description()
-            + " [git-agent]"
-            + (build.result().ok() ? "" : " [does-not-compile]"));
-
-    return new ScaffoldResult(repoDir.getAbsolutePath(), written, skipped, layerNotes, build);
+    // The repo is committed once every app in it is done (scaffoldAll).
+    return new ScaffoldResult(root.getAbsolutePath(), written, skipped, layerNotes, build);
   }
 
   /**
@@ -611,8 +654,14 @@ public class CreateAppTool {
     result.append(
         switch (spec.type()) {
           case BACKEND -> "./gradlew bootRun   # http://localhost:" + spec.port() + "\n";
-          case REACT -> "npm install && npm run dev   # http://localhost:5173\n";
-          case REACT_NATIVE -> "npm install && npx expo start\n";
+          case REACT ->
+              "cd "
+                  + Workspace.appDir(spec.type())
+                  + "\nnpm install && npm run dev   # http://localhost:5173\n";
+          case REACT_NATIVE ->
+              "cd "
+                  + Workspace.appDir(spec.type())
+                  + "\nnpm install && npx expo start --ios   # the iOS Simulator\n";
         });
     result.append("```\n\nPush to a new remote:\n```bash\n");
     result.append("cd ").append(scaffolded.path()).append('\n');

@@ -91,10 +91,71 @@ class ScaffoldsTest {
   }
 
   @Test
-  void reactNative_none() {
-    assertThat(Scaffolds.files(AppType.REACT_NATIVE, VALUES)).isEmpty();
-    assertThat(Scaffolds.covers(AppType.REACT_NATIVE, VALUES, "package.json")).isFalse();
-    assertThat(Scaffolds.notes(AppType.REACT_NATIVE, VALUES)).isEmpty();
+  void reactNative_theExpoScaffold() {
+    java.util.Map<String, String> files = Scaffolds.files(AppType.REACT_NATIVE, VALUES);
+    assertThat(files)
+        .containsKeys(
+            "package.json",
+            "app.json",
+            "tsconfig.json",
+            "metro.config.js",
+            "app/_layout.tsx",
+            "src/apiBase.ts",
+            "test/apiBase.test.ts");
+    assertThat(files.get("package.json"))
+        .contains("\"expo\": \"58.0.26\"")
+        .contains("\"@app/core\": \"*\"")
+        .contains("\"@react-native/jest-preset\"")
+        // No gate at 0; the React mapping keeps Jest on this app's React.
+        .doesNotContain("coverageThreshold")
+        .contains("\"^react$\": \"<rootDir>/node_modules/react\"");
+    assertThat(files.get("app.json"))
+        .contains("\"bundleIdentifier\": \"com.example.shopapi\"")
+        .contains("http://localhost:8180/api")
+        .contains("\"tsconfigPaths\": false");
+    assertThat(files.get("metro.config.js")).contains("disableHierarchicalLookup = true");
+    assertThat(
+            Scaffolds.files(
+                    AppType.REACT_NATIVE,
+                    new Scaffolds.Values(
+                        "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.9, 0.9))
+                .get("package.json"))
+        .contains("\"coverageThreshold\": { \"global\": { \"lines\": 90 } }");
+    assertThat(Scaffolds.covers(AppType.REACT_NATIVE, VALUES, "package.json")).isTrue();
+    assertThat(Scaffolds.covers(AppType.REACT_NATIVE, VALUES, "app/_layout.tsx")).isTrue();
+    assertThat(Scaffolds.covers(AppType.REACT_NATIVE, VALUES, "babel.config.js")).isTrue();
+    assertThat(Scaffolds.covers(AppType.REACT_NATIVE, VALUES, "app/index.tsx")).isFalse();
+    assertThat(Scaffolds.notes(AppType.REACT_NATIVE, VALUES)).contains("Expo SDK 58");
+  }
+
+  @Test
+  void backendCoversTheOpenApiConfigAndItsTest() {
+    assertThat(
+            Scaffolds.covers(
+                AppType.BACKEND,
+                VALUES,
+                "src/main/java/com/example/shopapi/config/OpenApiConfig.java"))
+        .isTrue();
+    assertThat(
+            Scaffolds.covers(
+                AppType.BACKEND, VALUES, "src/test/java/com/example/shopapi/OpenApiDocsTest.java"))
+        .isTrue();
+    assertThat(
+            Scaffolds.covers(
+                AppType.BACKEND, VALUES, "src/test/java/com/example/shopapi/OtherTest.java"))
+        .isFalse();
+    assertThat(
+            Scaffolds.covers(
+                AppType.BACKEND, VALUES, "src/main/java/com/example/shopapi/config/Other.java"))
+        .isFalse();
+    assertThat(Scaffolds.files(AppType.BACKEND, VALUES))
+        .containsKey("src/main/java/com/example/shopapi/config/OpenApiConfig.java")
+        .containsKey("src/test/java/com/example/shopapi/OpenApiDocsTest.java");
+    assertThat(Scaffolds.files(AppType.BACKEND, VALUES).get("build.gradle.kts"))
+        .contains("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.9.1")
+        // Run 67: a file google-java-format can't parse is left to javac, which says what's wrong.
+        .contains("suppressLintsFor { step = \"google-java-format\" }");
+    assertThat(Scaffolds.notes(AppType.BACKEND, VALUES)).contains("/swagger-ui.html");
   }
 
   @Test

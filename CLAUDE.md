@@ -123,6 +123,8 @@ src/main/java/com/lantz/gitagent/
 │   ├── ToolSupport.java           Package-private helpers: chat/chatProse/chatCode, parallel
 │   │                              critics, read/write, accept/discard + diff report fragments
 │   ├── ReviewPipeline.java        Coder rewrite → git diff → restore original → Critic1 ∥ Critic2
+│   │                              (each critic answers in two parts: the current file, the
+│   │                              proposed change; ReviewReport keeps them apart, git-agent#2)
 │   │                              (critics skipped when the Coder changes nothing)
 │   ├── BuildVerifier.java         Links included sibling builds (../build-logic) next to the clone,
 │   │                              then runs git-agent.verify.command (sh -c) in it; PASSED /
@@ -213,8 +215,8 @@ the build output.
 
 | `type` value | Stack scaffolded | Repo suffix (multi-type) | Build check |
 |---|---|---|---|
-| `react` | Vite 5 + React 18 + TypeScript | `-web` | `npm install` + `tsc --noEmit` + `vite build` + `vitest run` |
-| `react-native` (`reactnative`, `mobile`) | Expo SDK + TypeScript + Expo Router | `-mobile` | `npm install` + `tsc --noEmit` |
+| `react` | Vite 5 + React 18 + TypeScript, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
+| `react-native` (`reactnative`, `mobile`) | Expo SDK 58 + TypeScript + Expo Router, in the workspace's `apps/mobile` | `-app` (shared with the web app) | root install + core check + `tsc --noEmit` + Jest (coverage gate) + `expo export --platform ios`, on Node 22 |
 | `backend` (`api`, `server`, `spring`) | Spring Boot 3.5.16 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
 
 **create_app's flow (since 2026-11-16).** Each step is its own small class, so it can be read and
@@ -272,6 +274,58 @@ tested on its own:
    between `<!-- git-agent:NAME start -->` and `<!-- git-agent:NAME end -->`: `enhance_app` rewrites
    only those after a change (or writes both files whole in an app that has none), so text written
    by hand outside them stays.
+
+8. **The frontends are one npm workspace** (git-agent#5, 2026-11-20; `Workspace`). The web app and
+   the mobile app go in one repo, `<name>-app` (or just `<name>` for a single type; a name already
+   ending in `-app` isn't given it twice), with the API still its own `-api` repo:
+   - `packages/core` (`@app/core`): the logic once, in plain TypeScript with no React and no DOM.
+     It holds the CRUD templates' `types.ts`, `labels.ts`, `format.ts`, `api/client.ts` and
+     `api/<plural>.ts`, and `test/samples.ts`, with their Vitest tests (`labels.test.ts` too) and the
+     same line-coverage gate. `Workspace.split` moves them out of `CrudWeb`'s output and rewrites the
+     web app's imports to `@app/core/…`. A coder's relative import of a real core module is
+     rewritten the same way (`AppGenerator.toCore`); a coder's own `src/api/x.ts` stays in the app.
+     The client takes `setApiBase` (default `/api`), so the mobile app can point it at a URL.
+   - `apps/web`: today's Vite app, unchanged except its imports. Its folder is built as before, so
+     the model-free repairs see `package.json`, `vite.config.ts` and `src/` where they expect them.
+   - `apps/mobile` (`CrudMobile`, scaffold `scaffolds/mobile/`): Expo SDK 58 (React 19.3, React
+     Native 0.88, Expo Router), screens per entity (list, new, `[id]`) over two generic components
+     (`EntityList`, `EntityForm`, with `src/form.ts` and a field list in `src/fields.ts`), Jest +
+     jest-expo + the React Native Testing Library 14 (`render` and `fireEvent` are async: always
+     awaited). The coder writes only extra screens, listed in `src/customScreens.ts`.
+   - **Installs run at the workspace root** (`Workspace.inWorkspace`): `npm install` inside an app
+     folder installs only that app. The root `package.json` pins React 18.3.1 and its types for the
+     web app, so whatever is installed first, the root keeps React 18 and the mobile app's React 19
+     sits in `apps/mobile/node_modules`. The mobile app resolves its own React everywhere: Jest maps
+     `react` to it, Metro has `disableHierarchicalLookup` with `apps/mobile/node_modules` first, and
+     tsconfig maps the types (`app.json` sets `experiments.tsconfigPaths: false`, or Metro would map
+     `react` to the types when bundling).
+   - **Builds:** in a workspace, an app's build installs at the root, then checks the core (`tsc`,
+     Vitest; `create-app.core-check`), then the app. The mobile build (`mobile-build-command`) runs
+     on Node 22 from nvm (Expo 58 needs 22.13+; the PATH's Node 20 builds the web app):
+     type-check, Jest with the coverage gate, and `expo export --platform ios`, which bundles the app
+     without a simulator.
+   - **One commit per repo:** apps sharing a repo are scaffolded one after the other and committed
+     together; repos still run in parallel (`scaffoldAll`).
+   - `enhance_app` expands a workspace repo into its app folders and changes each as a single app,
+     with git at the repo root (`EnhanceAppTool.appFolders`, `repoRoot`); `-web` and `-mobile` repos
+     made before the workspace still work.
+   - Checked on `CrudSampleTest`'s three samples (tasks, meals, kitchen: every field type, a
+     self-reference): core 100% lines, web 99%, mobile 98%, the iOS bundle exported.
+
+9. **The API documents itself** (git-agent#3, 2026-11-20). The backend scaffold adds springdoc
+   (`springdoc-openapi-starter-webmvc-ui` 2.9.1, built on Boot 3.5.16) and `config/OpenApiConfig`:
+   Swagger UI at `/swagger-ui.html`, the spec at `/v3/api-docs`, checked by the scaffold's
+   `OpenApiDocsTest`. `OpenApiAnnotations.annotate` gives a `@RestController` its `@Tag` and each
+   mapping method its `@Operation` (a summary from the method: "List meal plans", "Get a meal plan";
+   otherwise its name in words) and, on an `{id}` path, a 404 `@ApiResponse`. It runs on the
+   templated controllers (`CrudBackend`) and on every Java file the coder writes for a backend
+   (`AppGenerator.toCore`, so `enhance_app` too), and on a Java file `fix_issue`,
+   `generate_with_plan` or a PR revision writes in a repo whose build file names springdoc
+   (`ToolSupport.writeCode`, `OpenApiAnnotations.documented`; elsewhere the annotations wouldn't
+   compile); what is there stays, and it is idempotent. With
+   CRUD templates, `OpenApiPathsTest` checks every entity's paths are in the spec. The API's README
+   links its Swagger UI. The contract stays the planner's `openapi.yaml`; spec-first generation
+   (openapi-generator) was not adopted: the templates already write the CRUD from the domain model.
 
 Multiple types are separated by `+` or `,` (e.g. `react+backend`); each gets its own repo under
 `{workspace}/new/{repoName}/`, committed and ready to push. Arguments: `description` and `type`

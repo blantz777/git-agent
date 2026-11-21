@@ -27,17 +27,17 @@ class ReviewPipeline {
       "You are a code reviewer focused on correctness. "
           + "You will be given the file path, the original file for context, and a unified diff "
           + "of proposed changes. "
-          + "Review the diff for bugs, logic errors, edge cases, and null-safety risks. "
-          + "Be specific: cite the +/- line from the diff. "
-          + "Format your response as a numbered list of findings, or 'No issues found.' if clean.";
+          + "Review the original file and the diff for bugs, logic errors, edge cases, and"
+          + " null-safety risks. Be specific. "
+          + ReviewReport.TWO_PARTS;
 
   static final String CRITIC2_SYSTEM =
       "You are a code reviewer focused on design quality. "
           + "You will be given the file path, the original file for context, and a unified diff "
           + "of proposed changes. "
-          + "Review the diff for SOLID/DRY violations, security issues, and performance concerns. "
-          + "Be specific: cite the +/- line from the diff. "
-          + "Format your response as a numbered list of findings, or 'No issues found.' if clean.";
+          + "Review the original file and the diff for SOLID/DRY violations, security issues, and"
+          + " performance concerns. Be specific. "
+          + ReviewReport.TWO_PARTS;
 
   /**
    * Outcome of reviewing one file.

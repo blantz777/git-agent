@@ -3,5 +3,7 @@ settings.gradle.kts
 src/main/resources/application.properties
 src/main/java/__package__/Application.java
 src/main/java/__package__/config/CorsConfig.java
+src/main/java/__package__/config/OpenApiConfig.java
 src/test/java/__package__/ApplicationTests.java
+src/test/java/__package__/OpenApiDocsTest.java
 lombok.config

@@ -48,7 +48,7 @@ class DeepCodeReviewToolTest {
         .startsWith("# Deep Code Review @ `main`")
         .contains("**Files reviewed:** 2\n")
         .contains("### `" + BAR_PATH + "`\n\n_Review failed: prompt too long_")
-        .contains("### `" + FOO_PATH + "`\n\n#### Unified Diff")
+        .contains("### `" + FOO_PATH + "`\n\n#### Findings in the current file")
         .contains("+    return 2;")
         .contains("c1 finding")
         .contains("c2 finding")

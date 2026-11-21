@@ -256,6 +256,46 @@ class EnhanceAppToolTest {
   }
 
   @Test
+  @DisplayName("a workspace (git-agent#5): each app folder is enhanced, named after the repo")
+  void workspaceAppFolders() throws Exception {
+    app("shop-api", Map.of("A.java", "class A {}\n"), scaffold("A shop"));
+    File ws =
+        app(
+            "shop-app",
+            Map.of(
+                "package.json", "{\"workspaces\": [\"packages/*\", \"apps/*\"]}",
+                "packages/core/src/types.ts", "export interface Item { id: number }\n",
+                "apps/web/package.json", "{}",
+                "apps/web/src/a.ts", "export const a = 1;\n",
+                "apps/mobile/package.json", "{\"expo\": \"1\"}",
+                "apps/mobile/app/index.tsx", "export default 1;\n"),
+            scaffold("A shop"));
+    EnhanceAppTool t =
+        tool(
+            p ->
+                p.contains("Repo name: shop-app") && p.contains("--- src/a.ts")
+                    ? "1. src/a.ts — b"
+                    : "none",
+            p -> "export const a = 2;");
+
+    String report = t.enhanceApp("shop", "change a");
+
+    assertThat(Files.readString(ws.toPath().resolve("apps/web/src/a.ts")))
+        .isEqualTo("export const a = 2;\n");
+    assertThat(report.indexOf("## shop-api"))
+        .isLessThan(report.indexOf("## shop-app (React (Vite"));
+    assertThat(report).contains("## shop-app (React Native");
+    assertThat(git.run(ws, "status", "--porcelain")).isEmpty();
+    assertThat(EnhanceAppTool.appFolders(List.of(new File(ws, "apps/web"))))
+        .containsExactly(new File(ws, "apps/web"));
+    assertThat(EnhanceAppTool.repoName(new File(ws, "apps/mobile"))).isEqualTo("shop-app");
+    assertThat(EnhanceAppTool.repoName(ws)).isEqualTo("shop-app");
+    assertThat(EnhanceAppTool.type(new File(ws, "apps/mobile"), Map.of()))
+        .isEqualTo(AppType.REACT_NATIVE);
+    assertThat(EnhanceAppTool.type(new File(ws, "apps/web"), Map.of())).isEqualTo(AppType.REACT);
+  }
+
+  @Test
   @DisplayName("port from the contract, else the default")
   void portFromContractOrDefault() throws Exception {
     app(

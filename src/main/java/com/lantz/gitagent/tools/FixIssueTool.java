@@ -101,7 +101,7 @@ public class FixIssueTool {
     if (revised.isBlank()) {
       return "No changes — the Coder returned no content, so nothing was committed.";
     }
-    ToolSupport.write(file, revised, filepath);
+    ToolSupport.writeCode(treeDir, file, revised, filepath);
     if (git.run(treeDir, "diff", "--", filepath).isBlank()) {
       return "No changes — Coder produced identical content. The issue may already be fixed.";
     }
@@ -118,7 +118,7 @@ public class FixIssueTool {
               + revised;
       String retried = ToolSupport.chatCode(coderModel, retryPrompt);
       if (!retried.isBlank()) {
-        ToolSupport.write(file, retried, filepath);
+        ToolSupport.writeCode(treeDir, file, retried, filepath);
         build = verifier.verify(treeDir);
       }
     }

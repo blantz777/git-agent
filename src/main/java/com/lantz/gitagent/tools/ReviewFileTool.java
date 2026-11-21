@@ -71,13 +71,7 @@ public class ReviewFileTool {
       sb.append("The Coder proposed no changes to this file, so the Critics were not run.\n");
       return sb.toString();
     }
-    sb.append("---\n\n### Unified Diff (Coder improvements)\n\n")
-        .append(ToolSupport.diffBlock(review.diff(), maxDiffLines, "a local review of the file"))
-        .append("\n\n---\n\n### Critic 1 — Correctness & Bugs\n\n")
-        .append(review.critic1())
-        .append("\n\n---\n\n### Critic 2 — Design Quality & Security\n\n")
-        .append(review.critic2())
-        .append('\n');
-    return sb.toString();
+    sb.append(ReviewReport.body(review, maxDiffLines, "a local review of the file", "###"));
+    return sb.toString().strip() + "\n";
   }
 }

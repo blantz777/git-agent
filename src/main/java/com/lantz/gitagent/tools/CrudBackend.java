@@ -54,7 +54,7 @@ final class CrudBackend {
       files.put(main + "service/" + n + "Service.java", new EntityFiles(model, pkg, e).service());
       files.put(
           main + "controller/" + n + "Controller.java",
-          new EntityFiles(model, pkg, e).controller());
+          OpenApiAnnotations.annotate(new EntityFiles(model, pkg, e).controller()));
       files.put(
           test + "service/" + n + "ServiceTest.java", new EntityFiles(model, pkg, e).serviceTest());
       files.put(
@@ -64,7 +64,41 @@ final class CrudBackend {
     files.put(main + "exception/ApiExceptionHandler.java", exceptionHandler(pkg));
     files.put(test + "exception/ApiExceptionHandlerTest.java", exceptionHandlerTest(pkg));
     files.put(main + "config/DataSeeder.java", seeder(model, pkg));
+    files.put(test + "OpenApiPathsTest.java", openApiPathsTest(model, pkg));
     return files;
+  }
+
+  // Every entity's CRUD paths are in the OpenAPI spec springdoc serves (git-agent#3).
+  private static String openApiPathsTest(DomainModel model, String pkg) {
+    StringBuilder checks = new StringBuilder();
+    for (Entity e : model.entities()) {
+      String path = "/api/" + DomainModel.kebab(e.plural());
+      checks
+          .append("                .andExpect(jsonPath(\"$.paths['")
+          .append(path)
+          .append("'].get\").exists())\n                .andExpect(jsonPath(\"$.paths['")
+          .append(path)
+          .append("/{id}'].delete\").exists())\n");
+    }
+    return "package "
+        + pkg
+        + ";\n\n"
+        + "import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;\n"
+        + "import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;\n"
+        + "import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;\n\n"
+        + "import org.junit.jupiter.api.Test;\n"
+        + "import org.springframework.beans.factory.annotation.Autowired;\n"
+        + "import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;\n"
+        + "import org.springframework.boot.test.context.SpringBootTest;\n"
+        + "import org.springframework.test.web.servlet.MockMvc;\n\n"
+        + "/** Every entity's CRUD is documented in the OpenAPI spec. */\n"
+        + "@SpringBootTest\n@AutoConfigureMockMvc\nclass OpenApiPathsTest {\n\n"
+        + "    @Autowired\n    private MockMvc mvc;\n\n"
+        + "    @Test\n    void everyEntityIsDocumented() throws Exception {\n"
+        + "        mvc.perform(get(\"/v3/api-docs\"))\n"
+        + "                .andExpect(status().isOk())\n"
+        + checks
+        + "                ;\n    }\n}\n";
   }
 
   /**

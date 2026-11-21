@@ -58,6 +58,19 @@ final class ToolSupport {
     }
   }
 
+  /**
+   * Writes a file the coder changed in a repo: in an API that uses springdoc, a controller keeps
+   * its OpenAPI annotations ({@link OpenApiAnnotations#documented}, git-agent#3).
+   *
+   * @param tree the repo's working tree
+   * @param file the file
+   * @param content the coder's content
+   * @param relPath its path in the repo
+   */
+  static void writeCode(File tree, File file, String content, String relPath) {
+    write(file, OpenApiAnnotations.documented(tree, relPath, content), relPath);
+  }
+
   static void write(File file, String content, String relPath) {
     try {
       Files.createDirectories(file.toPath().getParent());

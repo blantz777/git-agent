@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "{{repoName}}",
+    "slug": "{{repoName}}",
+    "scheme": "{{repoName}}",
+    "ios": { "bundleIdentifier": "{{javaPackage}}" },
+    "plugins": ["expo-router"],
+    "experiments": { "tsconfigPaths": false },
+    "extra": { "apiUrl": "http://localhost:{{port}}/api" }
+  }
+}

@@ -121,7 +121,7 @@ public class EnhanceAppTool {
     }
     List<File> repos = repos(base);
     for (File repo : repos) {
-      if (!new File(repo, ".git").exists()) {
+      if (!new File(repoRoot(repo), ".git").exists()) {
         throw new IllegalArgumentException(repo + " is not a git repository");
       }
       if (!git.run(repo, "status", "--porcelain").isBlank()) {
@@ -167,15 +167,17 @@ public class EnhanceAppTool {
     File newDir = new File(props.getWorkspace(), "new");
     File single = GitRef.resolveInside(newDir, name);
     if (single.isDirectory()) {
-      return List.of(single);
+      return appFolders(List.of(single));
     }
     List<File> found = new ArrayList<>();
-    for (AppType type : AppType.values()) {
-      File dir = GitRef.resolveInside(newDir, name + "-" + type.suffix);
+    // -api, the workspace's -app (git-agent#5), and the -web / -mobile repos made before it.
+    for (String suffix : List.of("api", "app", "web", "mobile")) {
+      File dir = GitRef.resolveInside(newDir, name + "-" + suffix);
       if (dir.isDirectory()) {
         found.add(dir);
       }
     }
+    found = appFolders(found);
     // The backend first: its changes are what the frontends call.
     found.sort(
         (a, b) -> Boolean.compare(!a.getName().endsWith("-api"), !b.getName().endsWith("-api")));
@@ -191,6 +193,25 @@ public class EnhanceAppTool {
                   : " — there are: " + String.join(", ", sorted(names))));
     }
     return found;
+  }
+
+  /**
+   * The repos with each frontend workspace (git-agent#5: {@code apps/*} next to {@code
+   * packages/core}) replaced by its app folders, which are changed and built as single apps.
+   */
+  static List<File> appFolders(List<File> repos) {
+    List<File> out = new ArrayList<>();
+    for (File repo : repos) {
+      File apps = new File(repo, "apps");
+      File[] dirs = apps.listFiles(d -> new File(d, "package.json").isFile());
+      if (new File(repo, Workspace.CORE_DIR).isDirectory() && dirs != null && dirs.length > 0) {
+        java.util.Arrays.sort(dirs);
+        out.addAll(List.of(dirs));
+      } else {
+        out.add(repo);
+      }
+    }
+    return out;
   }
 
   private static List<String> sorted(String... names) {
@@ -252,7 +273,7 @@ public class EnhanceAppTool {
     int port = port(files, contract);
     AppGenerator.Spec spec =
         new AppGenerator.Spec(
-            description, repo.getName(), type, port, contract, javaPackage(repo.getName(), files));
+            description, repoName(repo), type, port, contract, javaPackage(repo.getName(), files));
     String head = git.run(repo, "rev-parse", "--short", "HEAD").strip();
 
     String contractBlock =
@@ -265,15 +286,23 @@ public class EnhanceAppTool {
             String.format(
                 CHANGE_PLAN,
                 description,
-                repo.getName(),
+                repoName(repo),
                 generator.techNotes(type, port, spec.javaPackage()),
                 contractBlock,
                 change.strip(),
                 AppGenerator.filesContext(files, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
-    List<AppGenerator.Action> actions = AppGenerator.parseActions(plan, repo.getName());
+    List<AppGenerator.Action> actions =
+        AppGenerator.parseActions(plan, repoName(repo)).stream()
+            .map(
+                a -> {
+                  String path = Workspace.inApp(type, a.path());
+                  return path == null ? null : new AppGenerator.Action(path, a.delete());
+                })
+            .filter(java.util.Objects::nonNull)
+            .toList();
     log.info("EnhanceAppTool: {} — {} planned file(s)", repo.getName(), actions.size());
 
-    report.append("## ").append(repo.getName()).append(" (").append(type.label).append(")\n\n");
+    report.append("## ").append(repoName(repo)).append(" (").append(type.label).append(")\n\n");
     report.append("**Local path:** `").append(repo.getAbsolutePath()).append("`  \n");
     if (actions.isEmpty() && !contractChanged) {
       report.append("No changes planned for this repo.\n\n");
@@ -343,11 +372,31 @@ public class EnhanceAppTool {
     report.append("git reset --hard ").append(head).append("   # undo\n```\n\n");
   }
 
+  /** The repo a folder belongs to: itself, or for a workspace's app folder the repo around it. */
+  static File repoRoot(File repo) {
+    File parent = repo.getParentFile();
+    return parent != null && "apps".equals(parent.getName()) && parent.getParentFile() != null
+        ? parent.getParentFile()
+        : repo;
+  }
+
+  /** A repo's name; for a workspace's app folder ({@code <repo>/apps/web}), the repo's. */
+  static String repoName(File repo) {
+    return repoRoot(repo).getName();
+  }
+
   /** The repo's type: from its suffix, else from its build files. */
   static AppType type(File repo, Map<String, String> files) {
-    for (AppType t : AppType.values()) {
-      if (repo.getName().endsWith("-" + t.suffix)) {
-        return t;
+    // A workspace's app folder (git-agent#5): apps/web, apps/mobile.
+    if ("apps".equals(repo.getParentFile() == null ? "" : repo.getParentFile().getName())) {
+      return "mobile".equals(repo.getName()) ? AppType.REACT_NATIVE : AppType.REACT;
+    }
+    // The suffixes of repos made before the workspace (git-agent#5) and the API's.
+    for (Map.Entry<String, AppType> s :
+        Map.of("-api", AppType.BACKEND, "-web", AppType.REACT, "-mobile", AppType.REACT_NATIVE)
+            .entrySet()) {
+      if (repo.getName().endsWith(s.getKey())) {
+        return s.getValue();
       }
     }
     if (files.containsKey("build.gradle.kts") || files.containsKey("build.gradle")) {

@@ -245,6 +245,17 @@ class AppDocsTest {
   }
 
   @Test
+  void aDocumentedApiLinksItsSwaggerUi() {
+    Map<String, String> files = apiFiles();
+    files.put("build.gradle.kts", BUILD + "\nimplementation(\"org.springdoc:springdoc-openapi\")");
+
+    assertThat(AppDocs.docs(api("", null), files, null).get("README.md"))
+        .contains("Swagger UI: http://localhost:8180/swagger-ui.html");
+    assertThat(AppDocs.docs(api("", null), apiFiles(), null).get("README.md"))
+        .doesNotContain("Swagger");
+  }
+
+  @Test
   void webReadme() {
     String readme = AppDocs.docs(web(TASKS), webFiles(), "tasks-api").get("README.md");
 

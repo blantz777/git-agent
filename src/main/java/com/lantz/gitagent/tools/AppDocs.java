@@ -412,7 +412,13 @@ final class AppDocs {
               + ", then the jar in build/libs\n```\n\n"
               + "Needs a JDK for Gradle; the wrapper downloads Gradle itself."
               + gateSentence(f, "./gradlew build", "JaCoCo")
-              + " The H2 database lives in memory: data is reset at each start.\n\n";
+              + " The H2 database lives in memory: data is reset at each start."
+              + (f.files().getOrDefault("build.gradle.kts", "").contains("springdoc")
+                  ? " Swagger UI: http://localhost:"
+                      + port
+                      + "/swagger-ui.html (the spec: /v3/api-docs)."
+                  : "")
+              + "\n\n";
       case REACT ->
           "```bash\n"
               + "npm install\n"

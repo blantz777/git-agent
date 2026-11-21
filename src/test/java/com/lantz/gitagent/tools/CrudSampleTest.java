@@ -9,8 +9,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
  * Writes whole sample apps (scaffold plus CRUD templates) for a real build, when {@code
- * CRUD_SAMPLE_DIR} is set: {@code <dir>/<model>-api} and {@code <dir>/<model>-web}. The build of
- * those apps is the templates' real test; the unit tests only check their shape.
+ * CRUD_SAMPLE_DIR} is set: {@code <dir>/<model>-api} and the workspace {@code <dir>/<model>-app}
+ * (packages/core, apps/web, apps/mobile). The build of those apps is the templates' real test; the
+ * unit tests only check their shape.
  */
 @EnabledIfEnvironmentVariable(named = "CRUD_SAMPLE_DIR", matches = ".+")
 class CrudSampleTest {
@@ -70,11 +71,21 @@ class CrudSampleTest {
               "src/main/resources/application.properties", CrudBackend.PROPERTIES, String::concat);
           api.putAll(CrudBackend.files(model, pkg));
           AppGenerator.writeFiles(api, new File(dir, name + "-api"));
+          // The frontends: one workspace (git-agent#5), the core shared by web and mobile.
+          File ws = new File(dir, name + "-app");
+          AppGenerator.writeFiles(Workspace.rootFiles(name + "-app", 0.6), ws);
+          Workspace.Split split = Workspace.split(CrudWeb.files(model, DomainModel.words(name)));
+          AppGenerator.writeFiles(split.core(), new File(ws, Workspace.CORE_DIR));
           Map<String, String> web =
               new LinkedHashMap<>(
-                  Scaffolds.files(AppType.REACT, values.withRepoName(name + "-web")));
-          web.putAll(CrudWeb.files(model, DomainModel.words(name)));
-          AppGenerator.writeFiles(web, new File(dir, name + "-web"));
+                  Scaffolds.files(AppType.REACT, values.withRepoName(name + "-app")));
+          web.putAll(split.app());
+          AppGenerator.writeFiles(web, new File(ws, Workspace.appDir(AppType.REACT)));
+          Map<String, String> mobile =
+              new LinkedHashMap<>(
+                  Scaffolds.files(AppType.REACT_NATIVE, values.withRepoName(name + "-app")));
+          mobile.putAll(CrudMobile.files(model, DomainModel.words(name)));
+          AppGenerator.writeFiles(mobile, new File(ws, Workspace.appDir(AppType.REACT_NATIVE)));
         });
   }
 }

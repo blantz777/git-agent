@@ -54,8 +54,11 @@ class ReviewFileToolTest {
         .contains("```diff")
         .contains("-    return 1;")
         .contains("+    return 42;")
-        .contains("### Critic 1 — Correctness & Bugs\n\n1. Correctness finding")
-        .contains("### Critic 2 — Design Quality & Security\n\nNo issues found.");
+        // Critics that don't answer in two parts are shown as reviewing the rewrite (git-agent#2).
+        .contains("### Review of the proposed rewrite")
+        .contains("**Correctness (critic 1):**\n\n1. Correctness finding")
+        .contains("**Design and security (critic 2):**\n\nNo issues found.")
+        .contains("### Proposed rewrite (not applied)");
     assertThat(criticPrompts).hasSize(1);
     assertThat(criticPrompts.get(0))
         .contains("=== Original file ===\n" + FOO)

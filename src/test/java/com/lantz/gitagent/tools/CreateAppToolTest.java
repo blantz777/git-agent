@@ -431,11 +431,35 @@ class CreateAppToolTest {
       t.createApp("A library", "lib", "react");
 
       // Run 52: a 10-line API module came back as 1,400 lines, cut off mid-function.
-      assertThat(newDir("lib").toPath().resolve("src/api/overdue.ts"))
+      assertThat(newDir("lib").toPath().resolve("apps/web/src/api/overdue.ts"))
           .content()
           .contains("listOverdue")
           .hasLineCount(3);
       assertThat(coderPrompts).anyMatch(p -> p.contains("Keep it short"));
+    }
+
+    @Test
+    @DisplayName("CRUD templates: a mobile app gets its screens from the templates too")
+    void crudTemplatesMobile() throws Exception {
+      props.getCreateApp().setCrudTemplates(true);
+      CreateAppTool t =
+          tool(
+              p ->
+                  p.contains("list the kinds of data")
+                      ? "{\"entities\": [{\"name\": \"Item\", \"fields\": [{\"name\":"
+                          + " \"name\", \"type\": \"string\", \"required\": true}]}]}"
+                      : "1. src/types/models.ts — the item type\n",
+              p -> "export interface Item { id: number }\n");
+
+      String report = t.createApp("Items on the phone", "items", "react-native");
+
+      // Run 68: the mobile app had no model, and the coder wrote every screen and service.
+      assertThat(report).contains("**CRUD templates:** written by git-agent for 1 entities (Item)");
+      File repo = newDir("items");
+      assertThat(new File(repo, "apps/mobile/src/fields.ts")).isFile();
+      assertThat(new File(repo, "apps/mobile/app/items/index.tsx")).isFile();
+      assertThat(new File(repo, "apps/mobile/app/items/[id].tsx")).isFile();
+      assertThat(new File(repo, "packages/core/src/types.ts")).isFile();
     }
 
     @Test
@@ -450,8 +474,8 @@ class CreateAppToolTest {
       String report = t.createApp("A todo app", "todo", "react");
 
       assertThat(report).contains("**CRUD templates:** not used");
-      assertThat(newDir("todo").toPath().resolve("src/App.tsx")).exists();
-      assertThat(newDir("todo").toPath().resolve("src/types.ts")).doesNotExist();
+      assertThat(newDir("todo").toPath().resolve("apps/web/src/App.tsx")).exists();
+      assertThat(newDir("todo").toPath().resolve("apps/web/src/types.ts")).doesNotExist();
     }
 
     @Test
@@ -471,8 +495,16 @@ class CreateAppToolTest {
 
       assertThat(report).contains("for 1 entities (Note)");
       assertThat(coderPrompts).isEmpty();
-      assertThat(newDir("notes").toPath().resolve("src/pages/NoteListPage.tsx")).exists();
-      assertThat(newDir("notes").toPath().resolve("src/App.tsx").toFile())
+      assertThat(newDir("notes").toPath().resolve("apps/web/src/pages/NoteListPage.tsx")).exists();
+      // The CRUD logic is the workspace's core (git-agent#5), and the app imports it.
+      assertThat(newDir("notes").toPath().resolve("packages/core/src/api/notes.ts")).exists();
+      assertThat(newDir("notes").toPath().resolve("apps/web/src/pages/NoteListPage.tsx"))
+          .content()
+          .contains("from '@app/core/api/notes'");
+      assertThat(newDir("notes").toPath().resolve("package.json"))
+          .content()
+          .contains("\"workspaces\"");
+      assertThat(newDir("notes").toPath().resolve("apps/web/src/App.tsx").toFile())
           .content()
           .contains("<span className=\"brand-name\">Notes</span>");
     }
@@ -536,7 +568,7 @@ class CreateAppToolTest {
                   "DIAG PROMPT END: "
                       + p.substring(Math.max(0, p.length() - 160)).replace('\n', ' ')));
       System.out.println("DIAG REPORT: " + report.replace('\n', ' '));
-      assertThat(Files.readString(repo.toPath().resolve("src/api/client.ts")))
+      assertThat(Files.readString(repo.toPath().resolve("apps/web/src/api/client.ts")))
           .isEqualTo("export const client = 1;\n");
       assertThat(report)
           .contains("**Layer checks**")
@@ -577,16 +609,20 @@ class CreateAppToolTest {
       String report = t.createApp("A todo app", " todo ", "react");
 
       File repo = newDir("todo");
-      // package.json is the scaffold's: the coder is never asked for it.
-      assertThat(Files.readString(repo.toPath().resolve("package.json")))
+      // package.json is the scaffold's: the coder is never asked for it. The web app is the
+      // workspace's apps/web (git-agent#5).
+      File web = new File(repo, "apps/web");
+      assertThat(Files.readString(web.toPath().resolve("package.json")))
           .contains("\"name\": \"todo\"")
+          .contains("\"@app/core\"")
           .contains("\"vite\"");
-      assertThat(Files.readString(repo.toPath().resolve("src/App.tsx")))
+      assertThat(Files.readString(web.toPath().resolve("src/App.tsx")))
           .isEqualTo("export const App = () => null;\n");
-      assertThat(new File(repo, "public/logo.png")).doesNotExist();
-      assertThat(new File(repo, "src/empty.ts")).doesNotExist();
-      assertThat(Files.readString(repo.toPath().resolve("src/late.ts")))
+      assertThat(new File(web, "public/logo.png")).doesNotExist();
+      assertThat(new File(web, "src/empty.ts")).doesNotExist();
+      assertThat(Files.readString(web.toPath().resolve("src/late.ts")))
           .isEqualTo("export const late = 1;\n");
+      assertThat(new File(repo, "packages/core/src/index.ts")).isFile();
       assertThat(lateAsks).hasValue(2);
       assertThat(git.run(repo, "log", "--format=%s"))
           .isEqualTo("chore: initial scaffold — A todo app [git-agent]\n");
@@ -599,10 +635,10 @@ class CreateAppToolTest {
       assertThat(coderPrompts).noneMatch(p -> p.contains("complete content of: package.json"));
       assertThat(coderPrompts).noneMatch(p -> p.contains("complete content of: README.md"));
       // README.md and CLAUDE.md come from the app's own files, without a model.
-      assertThat(Files.readString(repo.toPath().resolve("README.md")))
+      assertThat(Files.readString(web.toPath().resolve("README.md")))
           .startsWith("# todo\n\nA todo app")
           .contains("npm run dev");
-      assertThat(Files.readString(repo.toPath().resolve("CLAUDE.md")))
+      assertThat(Files.readString(web.toPath().resolve("CLAUDE.md")))
           .contains("export function App");
       assertThat(coderPrompts.get(0))
           .contains("Declarations of the other files")
@@ -663,7 +699,7 @@ class CreateAppToolTest {
       assertThat(Files.readString(repo.toPath().resolve("a"))).isEqualTo("file a\n");
       assertThat(Files.readString(repo.toPath().resolve("empty.txt"))).isEqualTo("\n");
       assertThat(tmp.resolve("ws/new/escape.txt")).doesNotExist();
-      assertThat(report).contains("**Files written:** 9").doesNotContain("Not generated");
+      assertThat(report).contains("**Files written:** 11").doesNotContain("Not generated");
       assertThat(Files.readString(repo.toPath().resolve("gradlew"))).isNotEqualTo("fake\n");
       assertThat(git.run(repo, "ls-files")).doesNotContain("escape").contains("build.gradle.kts");
     }
@@ -683,20 +719,51 @@ class CreateAppToolTest {
     void multipleTypes() {
       CreateAppTool t = tool("1. NOTES.md — readme", p -> "# readme");
       String report = t.createApp("x", "shop", "react+backend");
-      assertThat(newDir("shop-web")).isDirectory();
+      assertThat(newDir("shop-app")).isDirectory();
       assertThat(newDir("shop-api")).isDirectory();
       assertThat(newDir("shop")).doesNotExist();
       assertThat(report)
-          .contains("## shop-web (React")
+          .contains("## shop-app (React")
           .contains("## shop-api (Spring Boot")
           .contains("ssh://git.example.test/shop-api.git");
       // Each half of the pair names the other in its README.
-      assertThat(newDir("shop-web").toPath().resolve("README.md"))
+      assertThat(newDir("shop-app").toPath().resolve("apps/web/README.md"))
           .content()
           .contains("Start shop-api first");
       assertThat(newDir("shop-api").toPath().resolve("README.md"))
           .content()
           .contains("./gradlew bootRun");
+    }
+
+    @Test
+    @DisplayName("a base name that already ends in the suffix isn't given it twice")
+    void noDoubleSuffix() {
+      assertThat(CreateAppTool.repoName("vet-app", AppType.REACT, true)).isEqualTo("vet-app");
+      assertThat(CreateAppTool.repoName("vet-app", AppType.BACKEND, true)).isEqualTo("vet-app-api");
+      assertThat(CreateAppTool.repoName("vet", AppType.REACT, true)).isEqualTo("vet-app");
+      assertThat(CreateAppTool.repoName("vet", AppType.REACT, false)).isEqualTo("vet");
+    }
+
+    @Test
+    @DisplayName("web + mobile + API: one workspace repo for both frontends, committed once")
+    void webAndMobileShareAWorkspace() {
+      CreateAppTool t = tool("1. NOTES.md — readme", p -> "# readme");
+
+      String report = t.createApp("x", "shop", "react+react-native+backend");
+
+      File ws = newDir("shop-app");
+      assertThat(new File(ws, "apps/web/package.json")).isFile();
+      assertThat(new File(ws, "apps/mobile/app.json")).isFile();
+      assertThat(new File(ws, "packages/core")).isDirectory();
+      assertThat(newDir("shop-mobile")).doesNotExist();
+      assertThat(git.run(ws, "log", "--format=%s"))
+          .isEqualTo("chore: initial scaffold — x [git-agent]\n");
+      assertThat(git.run(ws, "status", "--porcelain")).isEmpty();
+      assertThat(report)
+          .contains("## shop-app (React (Vite")
+          .contains("## shop-app (React Native")
+          .contains("npx expo start --ios");
+      assertThat(report.indexOf("(React (Vite")).isLessThan(report.indexOf("(React Native"));
     }
 
     @Test
@@ -722,7 +789,7 @@ class CreateAppToolTest {
               });
       String report = t.createApp("x", "shop", "react+backend");
       assertThat(overlapped).isTrue();
-      assertThat(report.indexOf("## shop-web")).isLessThan(report.indexOf("## shop-api"));
+      assertThat(report.indexOf("## shop-app")).isLessThan(report.indexOf("## shop-api"));
       props.getCreateApp().setParallelTypes(false);
       assertThat(props.getCreateApp().isParallelTypes()).isFalse();
     }
@@ -747,7 +814,7 @@ class CreateAppToolTest {
       assertThatThrownBy(() -> t.createApp("x", "shop", "react+backend"))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessageContaining("Directory already exists");
-      assertThat(newDir("shop-web")).doesNotExist();
+      assertThat(newDir("shop-app")).doesNotExist();
       assertThat(coderPrompts).isEmpty();
     }
 
@@ -786,7 +853,7 @@ class CreateAppToolTest {
               p -> "# readme");
       String report = t.createApp("Sell pets", " ", "backend+react", 0);
       assertThat(newDir("pet-store-2-api")).isDirectory();
-      assertThat(newDir("pet-store-2-web")).isDirectory();
+      assertThat(newDir("pet-store-2-app")).isDirectory();
       assertThat(report)
           .startsWith("# App scaffolded: pet-store-2")
           .contains("**Name:** chosen from the description")
@@ -809,13 +876,13 @@ class CreateAppToolTest {
               },
               p -> "# readme");
       String report = t.createApp("Items", "items", "react+backend", 9090);
-      for (String repo : new String[] {"items-web", "items-api"}) {
-        assertThat(Files.readString(newDir(repo).toPath().resolve("openapi.yaml")))
+      for (String path : new String[] {"items-app/apps/web", "items-api"}) {
+        assertThat(Files.readString(newDir(path).toPath().resolve("openapi.yaml")))
             .isEqualTo(contract);
       }
       assertThat(new File(newDir("items-api"), "gradlew").canExecute()).isTrue();
       assertThat(new File(newDir("items-api"), "gradle/wrapper/gradle-wrapper.jar")).isFile();
-      assertThat(new File(newDir("items-web"), "gradlew")).doesNotExist();
+      assertThat(new File(newDir("items-app"), "gradlew")).doesNotExist();
       assertThat(coderPrompts).hasSize(2).allSatisfy(p -> assertThat(p).contains("API contract"));
       assertThat(coderPrompts.get(1)).contains("server.port=9090");
       assertThat(report)
@@ -830,6 +897,8 @@ class CreateAppToolTest {
       props.getCreateApp().setBuildEnabled(true);
       props.getCreateApp().setRepairRounds(0);
       props.getCreateApp().setMobileBuildCommand("echo broken >&2; exit 1");
+      // The mobile app is a workspace folder (git-agent#5); this test's fake build has no core.
+      props.getCreateApp().setCoreCheck(false);
       CreateAppTool t = tool("1. App.tsx — app", p -> "export default 1;");
       String report = t.createApp("x", "m", "mobile");
       assertThat(git.run(newDir("m"), "log", "--format=%s"))

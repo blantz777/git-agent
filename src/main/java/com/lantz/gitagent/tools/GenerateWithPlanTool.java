@@ -229,7 +229,7 @@ public class GenerateWithPlanTool {
           ToolSupport.chatCode(
               coderModel,
               buildCoderPrompt(filepath, finalPlan, description, existingContext, feedback));
-      ToolSupport.write(targetFile, lastGenerated, filepath);
+      ToolSupport.writeCode(treeDir, targetFile, lastGenerated, filepath);
 
       lastBuild = verifier.verify(treeDir);
       git.run(treeDir, "add", "--", filepath);

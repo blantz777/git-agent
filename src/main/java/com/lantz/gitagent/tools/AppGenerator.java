@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -422,8 +423,12 @@ public class AppGenerator {
         + "\n\n"
         + switch (spec.type()) {
           case BACKEND -> CrudBackend.notes(spec.model(), spec.javaPackage());
-          case REACT -> CrudWeb.notes(spec.model());
-          case REACT_NATIVE -> "";
+          case REACT ->
+              CrudWeb.notes(spec.model()) + "\n\n" + Workspace.notes(coreFiles(spec), spec.type());
+          case REACT_NATIVE ->
+              CrudMobile.notes(spec.model())
+                  + "\n\n"
+                  + Workspace.notes(coreFiles(spec), spec.type());
         };
   }
 
@@ -467,13 +472,16 @@ public class AppGenerator {
               + port
               + ".";
       case REACT_NATIVE ->
-          "Expo SDK (latest stable) + TypeScript (strict). Functional components and React hooks."
-              + " Expo Router for navigation; target iOS and Android. Every package you import is"
-              + " in package.json, and every local module you import is a file in the plan."
-              + " devDependencies hold only what the build and the tests need: no linters or"
-              + " formatters. The backend API is at http://localhost:"
+          "Expo SDK 58 + React Native + TypeScript (strict). Functional components and React"
+              + " hooks; React Native components only (View, Text, FlatList, Pressable,"
+              + " TextInput, StyleSheet), no HTML elements and no CSS files. Expo Router: a file"
+              + " app/<name>.tsx is the screen at /<name>. Use default exports for screens, named"
+              + " exports otherwise. Every package you import is in package.json, and every local"
+              + " module you import is a file in the plan. Tests are Jest + the React Native"
+              + " Testing Library in test/, with `await render(...)`. The backend API is at"
+              + " http://localhost:"
               + port
-              + "/api.";
+              + "/api, which src/apiBase.ts already sets for @app/core.";
       case BACKEND ->
           "Spring Boot "
               + cfg.getSpringBootVersion()
@@ -578,9 +586,23 @@ public class AppGenerator {
         }
         yield files;
       }
-      case REACT -> CrudWeb.files(spec.model(), appTitle(spec.repoName()));
-      case REACT_NATIVE -> Map.of();
+      case REACT -> Workspace.split(CrudWeb.files(spec.model(), appTitle(spec.repoName()))).app();
+      case REACT_NATIVE -> CrudMobile.files(spec.model(), appTitle(spec.repoName()));
     };
+  }
+
+  /**
+   * The workspace core's templated files for a frontend (git-agent#5): the CRUD templates' types,
+   * labels, formatting, API modules and test samples, paths relative to {@link Workspace#CORE_DIR}.
+   *
+   * @param spec the app
+   * @return path → content; empty without a domain model or for the API
+   */
+  Map<String, String> coreFiles(Spec spec) {
+    if (spec.model() == null || !Workspace.isFrontend(spec.type())) {
+      return Map.of();
+    }
+    return Workspace.split(CrudWeb.files(spec.model(), appTitle(spec.repoName()))).core();
   }
 
   // "team-task-tracker-web" → "Team task tracker".
@@ -597,7 +619,10 @@ public class AppGenerator {
    * @return whether it is the coder's to fill in
    */
   boolean rewritable(Spec spec, String path) {
-    return spec.model() != null && (CrudBackend.rewritable(path) || CrudWeb.rewritable(path));
+    return spec.model() != null
+        && (CrudBackend.rewritable(path)
+            || CrudWeb.rewritable(path)
+            || CrudMobile.rewritable(path));
   }
 
   /**
@@ -611,7 +636,14 @@ public class AppGenerator {
   boolean scaffolded(Spec spec, String path) {
     return Scaffolds.covers(
             spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()), path)
-        || crudCovers(crudFiles(spec).keySet(), path);
+        || crudCovers(templatedPaths(spec), path);
+  }
+
+  // The templated files a planned path may stand for: the app's and the core's.
+  private Set<String> templatedPaths(Spec spec) {
+    Set<String> paths = new HashSet<>(crudFiles(spec).keySet());
+    paths.addAll(coreFiles(spec).keySet());
+    return paths;
   }
 
   /**
@@ -624,13 +656,50 @@ public class AppGenerator {
    * @return whether to skip it
    */
   static boolean crudCovers(Set<String> templated, String path) {
-    if (CrudBackend.rewritable(path) || CrudWeb.rewritable(path)) {
+    if (CrudBackend.rewritable(path) || CrudWeb.rewritable(path) || CrudMobile.rewritable(path)) {
       return false;
+    }
+    String subject = testedPath(path);
+    if (subject != null
+        && Stream.of(subject, "src/" + subject)
+            .flatMap(s -> Stream.of(s + ".tsx", s + ".ts"))
+            .anyMatch(
+                s ->
+                    templated.contains(s) && !CrudMobile.rewritable(s) && !CrudWeb.rewritable(s))) {
+      // A test of a templated file: the template's own tests cover it.
+      return true;
     }
     String name = path.substring(path.lastIndexOf('/') + 1).replace("Impl.", ".");
     return templated.stream()
-        .filter(t -> !CrudBackend.rewritable(t) && !CrudWeb.rewritable(t))
+        .filter(
+            t -> !CrudBackend.rewritable(t) && !CrudWeb.rewritable(t) && !CrudMobile.rewritable(t))
         .anyMatch(t -> t.substring(t.lastIndexOf('/') + 1).equals(name));
+  }
+
+  private static final Pattern TS_TEST = Pattern.compile("(.*)\\.test\\.tsx?");
+
+  /**
+   * The file a planned TypeScript test tests, without its extension: {@code
+   * test/app/owners/[id].test.tsx}, {@code src/__tests__/app/owners/[id].test.tsx} and {@code
+   * app/owners/[id].test.tsx} all test {@code app/owners/[id]} ({@code src/} is tried too, for
+   * {@code src/__tests__/pages/X.test.tsx}). Run 69 planned the first beside the template's own
+   * {@code test/owners.test.tsx}, and it never passed.
+   *
+   * @param path the planned path
+   * @return the subject's path without its extension, or null if {@code path} isn't a TS test
+   */
+  static String testedPath(String path) {
+    Matcher m = TS_TEST.matcher(path);
+    if (!m.matches()) {
+      return null;
+    }
+    String subject = m.group(1);
+    for (String dir : List.of("src/__tests__/", "__tests__/", "test/")) {
+      if (subject.startsWith(dir)) {
+        return subject.substring(dir.length());
+      }
+    }
+    return subject;
   }
 
   /**
@@ -786,7 +855,21 @@ public class AppGenerator {
       String current,
       OllamaChatModel coder) {
     String prompt = filePrompt(spec, plan, files, path, task, current, WHOLE_FILE);
-    return clean(path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coder, prompt))));
+    return toCore(
+        spec,
+        path,
+        clean(path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coder, prompt)))));
+  }
+
+  // What every coder answer gets, without a model: a frontend file's relative imports of the
+  // core's modules go to @app/core (git-agent#5); a backend controller gets its OpenAPI annotations
+  // (git-agent#3).
+  private String toCore(Spec spec, String path, String content) {
+    if (spec.type() == AppType.BACKEND) {
+      return path.endsWith(".java") ? OpenApiAnnotations.annotate(content) : content;
+    }
+    Map<String, String> core = coreFiles(spec);
+    return core.isEmpty() ? content : Workspace.coreImports(path, content, core.keySet());
   }
 
   private String filePrompt(
@@ -856,7 +939,7 @@ public class AppGenerator {
    */
   String fixFile(Spec spec, String plan, Map<String, String> files, String path, String task) {
     try {
-      return fixFileWithRepairCoder(spec, plan, files, path, task);
+      return toCore(spec, path, fixFileWithRepairCoder(spec, plan, files, path, task));
     } catch (RuntimeException e) {
       // A thinking repair can run into the timeout (run 26); the plain coder answers faster.
       log.warn(
@@ -1168,6 +1251,9 @@ public class AppGenerator {
     if (script) {
       kept = withoutTrailingClosers(kept);
     }
+    if (java) {
+      kept = withoutLeadingProse(kept);
+    }
     if (java || script) {
       kept = withoutTrailingProse(kept, java);
     }
@@ -1206,6 +1292,38 @@ public class AppGenerator {
   // A markdown line: a bullet, a heading, a numbered item, bold text or a quote.
   private static final Pattern MARKDOWN_LINE =
       Pattern.compile("\\s*(?:[-*+]\\s|#{1,6}\\s|\\d+\\.\\s|\\*\\*|>\\s).*");
+
+  /**
+   * Java lines without the reasoning a coder writes before the code: everything before the {@code
+   * package} line when any of it is neither blank nor a comment. Run 67: a repair answer began with
+   * three paragraphs about the fix, google-java-format couldn't parse the file, and two rounds
+   * stalled on "L1 … class expected".
+   *
+   * @param lines the file's lines
+   * @return the lines from the package line on, or all of them when there is nothing to drop
+   */
+  static List<String> withoutLeadingProse(List<String> lines) {
+    int pkg = -1;
+    for (int i = 0; i < lines.size(); i++) {
+      if (lines.get(i).strip().startsWith("package ")) {
+        pkg = i;
+        break;
+      }
+    }
+    if (pkg <= 0) {
+      return lines;
+    }
+    boolean prose =
+        lines.subList(0, pkg).stream()
+            .map(String::strip)
+            .anyMatch(
+                l ->
+                    !l.isEmpty()
+                        && !l.startsWith("//")
+                        && !l.startsWith("/*")
+                        && !l.startsWith("*"));
+    return prose ? lines.subList(pkg, lines.size()) : lines;
+  }
 
   /**
    * Source lines without the notes a coder writes after the code: lines after the last top-level
@@ -2050,6 +2168,10 @@ public class AppGenerator {
           List.of());
     }
     String command = buildCommand(spec.type());
+    if (inWorkspace(spec, repoDir)) {
+      // In a workspace (git-agent#5): install at its root, check the shared core, then the app.
+      command = Workspace.inWorkspace(command, props.getCreateApp().isCoreCheck());
+    }
     BuildVerifier.Result result = appBuild(spec, repoDir, command, files);
     BuildScore score = BuildScore.of(result, files);
     List<String> notes = new ArrayList<>();
@@ -2301,7 +2423,10 @@ public class AppGenerator {
     if (!cfg.isLayerChecks() || !cfg.isBuildEnabled() || layer.isEmpty()) {
       return new LayerCheck.Outcome(0, 0, List.of());
     }
-    String command = layerCheckCommand(spec.type());
+    String command =
+        inWorkspace(spec, repoDir)
+            ? Workspace.inWorkspace(layerCheckCommand(spec.type()), false)
+            : layerCheckCommand(spec.type());
     LayerCheck.Steps steps =
         new LayerCheck.Steps() {
           @Override
@@ -2343,11 +2468,17 @@ public class AppGenerator {
    * @param type the app type
    * @return the command
    */
+  // Whether the app is one folder of a frontend workspace (git-agent#5).
+  static boolean inWorkspace(Spec spec, File repoDir) {
+    return Workspace.isFrontend(spec.type())
+        && new File(repoDir, "../../" + Workspace.CORE_DIR).isDirectory();
+  }
+
   String layerCheckCommand(AppType type) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     return switch (type) {
       case REACT -> cfg.getWebLayerCheckCommand();
-      case REACT_NATIVE -> cfg.getMobileBuildCommand();
+      case REACT_NATIVE -> cfg.getMobileLayerCheckCommand();
       case BACKEND -> cfg.getBackendLayerCheckCommand();
     };
   }

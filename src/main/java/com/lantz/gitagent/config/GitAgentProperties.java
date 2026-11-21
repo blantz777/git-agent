@@ -734,6 +734,10 @@ public class GitAgentProperties {
     private String backendBuildCommand = "./gradlew build --console=plain -q";
     private String webBuildCommand =
         "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p . && npx --no-install vite build --logLevel error && npx --no-install vitest run --passWithNoTests";
+    private boolean coreCheck = true;
+    private String mobileLayerCheckCommand =
+        "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error"
+            + " && npx --no-install tsc --noEmit -p .";
     private String mobileBuildCommand =
         "npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error && npx --no-install tsc --noEmit -p .";
     private Duration buildTimeout = Duration.ofMinutes(20);
@@ -883,6 +887,43 @@ public class GitAgentProperties {
      */
     public void setWebBuildCommand(String webBuildCommand) {
       this.webBuildCommand = webBuildCommand;
+    }
+
+    /**
+     * Returns whether a frontend in a workspace (git-agent#5) has the shared core checked (its
+     * types and tests) before its own build.
+     *
+     * @return whether it does (default true)
+     */
+    public boolean isCoreCheck() {
+      return coreCheck;
+    }
+
+    /**
+     * Sets whether the core is checked first.
+     *
+     * @param coreCheck whether it is
+     */
+    public void setCoreCheck(boolean coreCheck) {
+      this.coreCheck = coreCheck;
+    }
+
+    /**
+     * Returns the mobile app's compile between layers (a type check).
+     *
+     * @return the command
+     */
+    public String getMobileLayerCheckCommand() {
+      return mobileLayerCheckCommand;
+    }
+
+    /**
+     * Sets the mobile app's layer check.
+     *
+     * @param mobileLayerCheckCommand the command
+     */
+    public void setMobileLayerCheckCommand(String mobileLayerCheckCommand) {
+      this.mobileLayerCheckCommand = mobileLayerCheckCommand;
     }
 
     /**

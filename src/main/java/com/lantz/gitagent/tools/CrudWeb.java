@@ -40,6 +40,7 @@ final class CrudWeb {
     Map<String, String> files = new LinkedHashMap<>();
     files.put("src/types.ts", types(model));
     files.put("src/labels.ts", labels(model));
+    files.put("src/labels.test.ts", labelsTest(model));
     files.put("src/format.ts", FORMAT);
     files.put("src/format.test.ts", FORMAT_TEST);
     files.put("src/api/client.ts", CLIENT);
@@ -1332,6 +1333,75 @@ final class CrudWeb {
 
   // ── Shared files ──────────────────────────────────────────────────────────
 
+  // Each label rule (a name field, a required one, an optional one falling back to #id) and each
+  // enum's values: in the workspace core these have no page tests around them (git-agent#5).
+  private static String labelsTest(DomainModel model) {
+    java.util.Set<String> labelImports = new java.util.TreeSet<>();
+    java.util.Set<String> sampleImports = new java.util.TreeSet<>();
+    StringBuilder checks = new StringBuilder();
+    for (Entity e : model.entities()) {
+      String var = DomainModel.camel(e.name());
+      String fn = var + "Label";
+      labelImports.add(fn);
+      sampleImports.add("sample" + e.name());
+      String row = "sample" + e.name() + "(1)";
+      String label = e.label();
+      if (label == null) {
+        checks.append("    expect(").append(fn).append("(").append(row).append(")).toBe('#1');\n");
+      } else {
+        checks
+            .append("    expect(")
+            .append(fn)
+            .append("(")
+            .append(row)
+            .append(")).toBe(")
+            .append(row)
+            .append(".")
+            .append(label)
+            .append(");\n");
+        if (!e.field(label).required()) {
+          checks
+              .append("    expect(")
+              .append(fn)
+              .append("({ ...sample")
+              .append(e.name())
+              .append("(2), ")
+              .append(label)
+              .append(": null })).toBe('#2');\n");
+        }
+      }
+    }
+    StringBuilder enums = new StringBuilder();
+    java.util.Set<String> valueImports = new java.util.TreeSet<>();
+    for (DomainModel.EnumType en : model.enums()) {
+      valueImports.add(enumConst(en.name()));
+      enums
+          .append("    expect(")
+          .append(enumConst(en.name()))
+          .append(").toEqual([")
+          .append(en.values().stream().map(v -> "'" + v + "'").collect(Collectors.joining(", ")))
+          .append("]);\n");
+    }
+    StringBuilder sb =
+        new StringBuilder("import { describe, expect, it } from 'vitest';\n")
+            .append("import { ")
+            .append(String.join(", ", labelImports))
+            .append(" } from './labels';\n")
+            .append("import { ")
+            .append(String.join(", ", sampleImports))
+            .append(" } from './test/samples';\n");
+    if (!valueImports.isEmpty()) {
+      sb.append("import { ").append(String.join(", ", valueImports)).append(" } from './types';\n");
+    }
+    sb.append("\ndescribe('labels', () => {\n  it('names each row', () => {\n")
+        .append(checks)
+        .append("  });\n");
+    if (!valueImports.isEmpty()) {
+      sb.append("\n  it(\"lists each enum's values\", () => {\n").append(enums).append("  });\n");
+    }
+    return sb.append("});\n").toString();
+  }
+
   private static String types(DomainModel model) {
     StringBuilder sb =
         new StringBuilder("/** The API's data, as JSON. Dates are ISO strings. */\n");
@@ -2040,9 +2110,16 @@ final class CrudWeb {
         }
       }
 
-      /** Calls the API at /api + path; throws ApiError with the server's message on failure. */
+      let apiBase = '/api';
+
+      /** Where the API is: '/api' behind the web dev server's proxy, a full URL on a phone. */
+      export function setApiBase(base: string): void {
+        apiBase = base.replace(/\\/+$/, '');
+      }
+
+      /** Calls the API at its base + path; throws ApiError with the server's message on failure. */
       export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-        const response = await fetch(`/api${path}`, {
+        const response = await fetch(`${apiBase}${path}`, {
           ...init,
           headers: { 'Content-Type': 'application/json', ...init.headers },
         });
@@ -2080,7 +2157,7 @@ final class CrudWeb {
   private static final String CLIENT_TEST =
       """
       import { afterEach, describe, expect, it, vi } from 'vitest';
-      import { ApiError, query, request } from './client';
+      import { ApiError, query, request, setApiBase } from './client';
 
       describe('client', () => {
         afterEach(() => {
@@ -2103,6 +2180,16 @@ final class CrudWeb {
         it('throws the status when the body is not JSON', async () => {
           vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('oops', { status: 500 }))));
           await expect(request('/x')).rejects.toThrow('Request failed (500)');
+        });
+
+        it('calls the base set for a phone, then /api again', async () => {
+          const fetch = vi.fn((_url: string) => Promise.resolve(new Response('{}', { status: 200 })));
+          vi.stubGlobal('fetch', fetch);
+          setApiBase('http://localhost:8180/api/');
+          await request('/x');
+          setApiBase('/api');
+          await request('/y');
+          expect(fetch.mock.calls.map((c) => c[0])).toEqual(['http://localhost:8180/api/x', '/api/y']);
         });
 
         it('builds a query string from the set values', () => {

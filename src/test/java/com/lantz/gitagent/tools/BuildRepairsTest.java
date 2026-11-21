@@ -830,11 +830,16 @@ class BuildRepairsTest {
     files.put("src/A.tsx", "export default A;\n");
     files.put("README.md", "}\n- x\n");
     files.put("src/Null.ts", null);
+    files.put("src/main/java/p/B.java", "The fix is to add X.\n\npackage p;\n\nclass B {\n}\n");
     ImportFixer.Fixes fixes = BuildRepairs.trailingProse(files);
-    assertThat(fixes.changed()).containsOnlyKeys("src/test/java/p/ATest.java");
+    assertThat(fixes.changed())
+        .containsOnlyKeys("src/test/java/p/ATest.java", "src/main/java/p/B.java");
     assertThat(files.get("src/test/java/p/ATest.java")).isEqualTo("class ATest {\n}\n");
+    assertThat(files.get("src/main/java/p/B.java")).isEqualTo("package p;\n\nclass B {\n}\n");
     assertThat(fixes.notes())
-        .containsExactly("src/test/java/p/ATest.java: dropped the notes after its code");
+        .containsExactly(
+            "src/test/java/p/ATest.java: dropped the notes around its code",
+            "src/main/java/p/B.java: dropped the notes around its code");
   }
 
   @Test

@@ -113,13 +113,10 @@ public class DeepCodeReviewTool {
     }
     return "### `"
         + relPath
-        + "`\n\n#### Unified Diff (Coder improvements)\n\n"
-        + ToolSupport.diffBlock(
-            review.diff(), props.getReportMaxDiffLines(), "review_file on this file")
-        + "\n\n#### Critic 1 — Correctness & Bugs\n\n"
-        + review.critic1()
-        + "\n\n#### Critic 2 — Design Quality & Security\n\n"
-        + review.critic2()
+        + "`\n\n"
+        + ReviewReport.body(
+                review, props.getReportMaxDiffLines(), "review_file on this file", "####")
+            .strip()
         + "\n";
   }
 }

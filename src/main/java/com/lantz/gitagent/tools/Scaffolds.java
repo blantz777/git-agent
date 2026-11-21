@@ -103,7 +103,7 @@ final class Scaffolds {
     return switch (type) {
       case BACKEND -> backendCovers(values.javaPackage().replace('.', '/'), path);
       case REACT -> REACT_COVERED.matcher(path).matches();
-      case REACT_NATIVE -> false;
+      case REACT_NATIVE -> MOBILE_COVERED.matcher(path).matches();
     };
   }
 
@@ -120,8 +120,7 @@ final class Scaffolds {
     double minimum =
         switch (type) {
           case BACKEND -> values.coverageMinimum();
-          case REACT -> values.webCoverageMinimum();
-          case REACT_NATIVE -> 0;
+          case REACT, REACT_NATIVE -> values.webCoverageMinimum();
         };
     return minimum > 0 ? note + " " + coverageNote(type, minimum) : note;
   }
@@ -133,7 +132,9 @@ final class Scaffolds {
         + "% of lines: plan a test file for every "
         + (type == AppType.BACKEND
             ? "service, controller and exception handler."
-            : "service or API module, hook, component and page.");
+            : type == AppType.REACT_NATIVE
+                ? "screen and component (tests in test/)."
+                : "service or API module, hook, component and page.");
   }
 
   private static String scaffoldNote(AppType type, Values values) {
@@ -147,9 +148,14 @@ final class Scaffolds {
               + values.javaPackage()
               + ".Application, "
               + values.javaPackage()
-              + ".config.CorsConfig (CORS for http://localhost:5173 on /api/**) and the test "
+              + ".config.CorsConfig (CORS for http://localhost:5173 on /api/**), "
               + values.javaPackage()
-              + ".ApplicationTests.";
+              + ".config.OpenApiConfig (springdoc: Swagger UI at /swagger-ui.html, the spec at"
+              + " /v3/api-docs) and the tests "
+              + values.javaPackage()
+              + ".ApplicationTests and OpenApiDocsTest. Each @RestController gets"
+              + " @Tag(name = ...) and each handler @Operation(summary = \"...\")"
+              + " (io.swagger.v3.oas.annotations), added for you if you leave them out.";
       case REACT ->
           "Already written for you (do not list or rewrite them): package.json (react, react-dom,"
               + " react-router-dom 6, vite, vitest, Testing Library with jest-dom, jsdom),"
@@ -160,7 +166,11 @@ final class Scaffolds {
               + " src/main.tsx, which renders <App /> from"
               + " './App': so src/App.tsx must `export function App` and wrap its routes in"
               + " BrowserRouter.";
-      case REACT_NATIVE -> "";
+      case REACT_NATIVE ->
+          "Already written for you (do not list or rewrite them): package.json (Expo SDK 58, Expo"
+              + " Router, React 19, React Native 0.88, Jest with jest-expo and the React Native"
+              + " Testing Library), app.json, tsconfig.json, app/_layout.tsx (the root Stack; it"
+              + " sets the API's address from src/apiBase.ts) and src/apiBase.ts.";
     };
   }
 
@@ -172,6 +182,11 @@ final class Scaffolds {
               + "|src/main\\.[jt]sx?|src/vite-env\\.d\\.ts|src/setupTests\\.[jt]sx?"
               + "|src/test/setup\\.[jt]sx?");
 
+  private static final Pattern MOBILE_COVERED =
+      Pattern.compile(
+          "package\\.json|tsconfig[\\w.-]*\\.json|app\\.json|app\\.config\\.[cm]?[jt]s"
+              + "|(babel|metro|jest)\\.config\\.[cm]?[jt]s|app/_layout\\.tsx|src/apiBase\\.ts");
+
   private static boolean backendCovers(String packagePath, String path) {
     String name = path.substring(path.lastIndexOf('/') + 1);
     String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
@@ -181,14 +196,15 @@ final class Scaffolds {
         || ("src/test/java/" + packagePath).equals(dir)
             && name.matches("\\w*ApplicationTests?\\.java")
         || ("src/main/java/" + packagePath + "/config").equals(dir)
-            && "CorsConfig.java".equals(name);
+            && ("CorsConfig.java".equals(name) || "OpenApiConfig.java".equals(name))
+        || ("src/test/java/" + packagePath).equals(dir) && "OpenApiDocsTest.java".equals(name);
   }
 
   private static String stack(AppType type) {
     return switch (type) {
       case BACKEND -> "backend";
       case REACT -> "react";
-      case REACT_NATIVE -> null;
+      case REACT_NATIVE -> "mobile";
     };
   }
 
@@ -205,7 +221,14 @@ final class Scaffolds {
         .replace("{{coverageGate}}", gated ? coverageGate(v.coverageMinimum()) : "")
         .replace(
             "{{webCoverage}}",
-            v.webCoverageMinimum() > 0 ? webCoverage(v.webCoverageMinimum()) : "");
+            v.webCoverageMinimum() > 0 ? webCoverage(v.webCoverageMinimum()) : "")
+        .replace(
+            "{{mobileCoverage}}",
+            v.webCoverageMinimum() > 0
+                ? ",\n    \"coverageThreshold\": { \"global\": { \"lines\": "
+                    + percent(v.webCoverageMinimum())
+                    + " } }"
+                : "");
   }
 
   private static String coverageGate(double minimum) {
