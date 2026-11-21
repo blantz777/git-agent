@@ -614,17 +614,24 @@ below is `${cluster.<key>:<fallback>}`, the fallback being used only for a stand
 
 | Property | Cluster key | Notes |
 |---|---|---|
-| `ollama.base-url` | `cluster.ollama.ultra64.url` | Planner, Coder, and Acceptance models (plan/code node) |
+| `ollama.base-url` | `cluster.ollama.ultra64.gateway-url`, else `.url` | Planner, Coder, and Acceptance models (plan/code node) |
 | `ollama.planner-model` | `cluster.model.plan` | Plan, Sanity-check, Acceptance judge |
 | `ollama.planner-num-ctx` | `cluster.num-ctx.plan` | Planner context window (tokens) |
 | `ollama.coder-model` | `cluster.model.code` | Code gen, doc, tests, fix |
 | `ollama.coder-num-ctx` | `cluster.num-ctx.code` | Coder context window (tokens) |
 | `ollama.coder-repair-model` / `-think` / `-num-predict` | — (blank = coder model / `true` / `12000`) | create_app's repair coder (`repairCoderChatModel`): thinks before fixing; thinking counts against `num_predict`. No retries; a failed call falls back to the plain coder |
-| `ollama.escalation-base-url` / `-model` / `-num-ctx` | `cluster.ollama.ultra128.url` / `cluster.model.brainiac` / `cluster.num-ctx.brainiac` | create_app's escalation model (`escalationChatModel`): diagnoses a round after one that made the build worse |
-| `ollama.critic-base-url` | `cluster.ollama.m2max.url` | Critic endpoint (critic node); blank = same as base-url |
+| `ollama.escalation-base-url` / `-model` / `-num-ctx` | `cluster.ollama.ultra128.gateway-url` (else `.url`) / `cluster.model.brainiac` / `cluster.num-ctx.brainiac` | create_app's escalation model (`escalationChatModel`): diagnoses a round after one that made the build worse |
+| `ollama.critic-base-url` | `cluster.ollama.m2max.gateway-url`, else `.url` | Critic endpoint (critic node); blank = same as base-url |
 | `ollama.critic-model` | `cluster.model.critic` | Both critics use the same model |
 | `ollama.critic-num-ctx` | `cluster.num-ctx.critic` | Critic context window — the prompt carries the whole file plus the diff |
 | `ollama.timeout` | — (`PT10M`) | ISO-8601 duration; applies to every model bean |
+
+**Through the router's node gates** (Ai-router#2 step 5, 2026-11-21): the base URLs are each node's
+pass-through on the router (`cluster.ollama.<node>.gateway-url`, `/ollama/<node>`), and every model
+bean sends `X-Cluster-Priority: background` (`OllamaConfig.PRIORITY`), so git-agent's calls wait in
+the node's line behind chats (the router's `cluster.node.<id>.max-wait`, 10 minutes on the 64 GB
+Ultra and the M2 Max, counts toward `ollama.timeout`). Without a gateway URL a call goes straight
+to the node.
 
 Placement mirrors Ai-router's `ultra-plan` / `ultra-code` / `macstudio-critic*` backends in
 `Ai-router/src/main/resources/backends.properties`.

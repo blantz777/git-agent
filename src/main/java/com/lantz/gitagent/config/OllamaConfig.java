@@ -28,6 +28,13 @@ public class OllamaConfig {
    * Base URL for Planner, Coder, Sanity-Check, and Acceptance models (all on one node; defaults to
    * {@code cluster.ollama.ultra64.url}).
    */
+  /**
+   * The router's node gates (Ai-router#2) put a request in line by this header; git-agent's calls
+   * are background work, behind chats. A node reached directly ignores it.
+   */
+  static final java.util.Map<String, String> PRIORITY =
+      java.util.Map.of("X-Cluster-Priority", "background");
+
   @Value("${ollama.base-url}")
   private String baseUrl;
 
@@ -96,6 +103,7 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel plannerChatModel() {
     return OllamaChatModel.builder()
+        .customHeaders(PRIORITY)
         .baseUrl(baseUrl)
         .modelName(plannerModel)
         .numCtx(plannerNumCtx)
@@ -115,6 +123,7 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel coderChatModel() {
     return OllamaChatModel.builder()
+        .customHeaders(PRIORITY)
         .baseUrl(baseUrl)
         .modelName(coderModel)
         .numCtx(coderNumCtx)
@@ -141,6 +150,7 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel repairCoderChatModel() {
     return OllamaChatModel.builder()
+        .customHeaders(PRIORITY)
         .baseUrl(baseUrl)
         .modelName(
             coderRepairModel == null || coderRepairModel.isBlank() ? coderModel : coderRepairModel)
@@ -163,6 +173,7 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel escalationChatModel() {
     return OllamaChatModel.builder()
+        .customHeaders(PRIORITY)
         .baseUrl(escalationBaseUrl)
         .modelName(escalationModel)
         .numCtx(escalationNumCtx)
@@ -180,6 +191,7 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel critic1ChatModel() {
     return OllamaChatModel.builder()
+        .customHeaders(PRIORITY)
         .baseUrl(effectiveCriticBaseUrl())
         .modelName(criticModel)
         .numCtx(criticNumCtx)
@@ -197,6 +209,7 @@ public class OllamaConfig {
   @Bean
   public OllamaChatModel critic2ChatModel() {
     return OllamaChatModel.builder()
+        .customHeaders(PRIORITY)
         .baseUrl(effectiveCriticBaseUrl())
         .modelName(criticModel)
         .numCtx(criticNumCtx)

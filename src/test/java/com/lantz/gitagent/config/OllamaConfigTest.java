@@ -59,4 +59,45 @@ class OllamaConfigTest {
                 ReflectionTestUtils.invokeMethod(config("http://x:2"), "effectiveCriticBaseUrl"))
         .isEqualTo("http://x:2");
   }
+
+  @Test
+  void everyCallIsBackgroundWorkInTheRoutersNodeGates() throws Exception {
+    // Ai-router#2 step 5: the router's pass-through queues a request by this header.
+    java.util.List<String> priorities = new java.util.concurrent.CopyOnWriteArrayList<>();
+    com.sun.net.httpserver.HttpServer server =
+        com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          priorities.add(exchange.getRequestHeaders().getFirst("X-Cluster-Priority"));
+          exchange.getRequestBody().readAllBytes();
+          byte[] out =
+              ("{\"model\":\"p\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},"
+                      + "\"done\":true}")
+                  .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(200, out.length);
+          exchange.getResponseBody().write(out);
+          exchange.close();
+        });
+    server.start();
+    try {
+      String url = "http://127.0.0.1:" + server.getAddress().getPort();
+      OllamaConfig c = config(url);
+      ReflectionTestUtils.setField(c, "baseUrl", url);
+      ReflectionTestUtils.setField(c, "escalationBaseUrl", url);
+      for (dev.langchain4j.model.ollama.OllamaChatModel model :
+          java.util.List.of(
+              c.plannerChatModel(),
+              c.coderChatModel(),
+              c.repairCoderChatModel(),
+              c.escalationChatModel(),
+              c.critic1ChatModel(),
+              c.critic2ChatModel())) {
+        assertThat(model.chat("hi")).isEqualTo("ok");
+      }
+      assertThat(priorities).hasSize(6).containsOnly("background");
+    } finally {
+      server.stop(0);
+    }
+  }
 }
