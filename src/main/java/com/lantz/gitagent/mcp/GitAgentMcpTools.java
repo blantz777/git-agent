@@ -306,7 +306,9 @@ public class GitAgentMcpTools implements McpToolProvider {
         "review_file",
         "Performs a full Coder + dual-Critic review of a source file in a git repository. "
             + "The Coder produces a revised version of the file; both Critics review the diff. "
-            + "Returns a markdown report with the unified diff and all findings. "
+            + "Returns a markdown report with the unified diff and all findings; with the "
+            + "pull-request flow on, it also files them as a review issue in the repo, where "
+            + "ticking findings (or commenting /git-agent fix N) turns them into fix pull requests. "
             + "Use this when the user asks to review, critique, or improve a specific file in a repo.",
         List.of(
             new ToolParameter(
@@ -357,7 +359,9 @@ public class GitAgentMcpTools implements McpToolProvider {
         "Runs a full Coder + dual-Critic review on every .java source file identified by the ref "
             + "(single file, directory, or whole repo — excluding src/test/). "
             + "Reviews at most 25 files per call (the rest are listed — call again with a narrower "
-            + "path). Returns an aggregated markdown report. Read-only — no changes are committed. "
+            + "path). Returns an aggregated markdown report, also filed as a review issue in the repo"
+            + " when the pull-request flow is on (picked findings become fix pull requests)."
+            + " Read-only — no changes are committed. "
             + "Can take a long time. "
             + "Use this when the user asks to review a package, directory, or the whole project.",
         List.of(
