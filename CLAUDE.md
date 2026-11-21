@@ -448,7 +448,10 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
 - **The queue is the open issues labelled `git-agent`** in the repos of `git-agent.repos.*` (a
   repo's Forgejo name is its URL's last part). You can file one yourself and add the label when it's
   ready; a hand-written issue needs the Tool and Ref sections (its title and text describe the
-  work). Every `poll-interval` (1 min) git-agent works the first: one it had claimed before a
+  work). Every repo has an issue form for it, **git-agent job**
+  (`.forgejo/issue_template/git-agent.yaml`, edited in `cluster-build/ops/forgejo/issue_template/`
+  and copied to all 15; git-agent#7), which writes those sections and adds the label; a field left
+  empty (`_No response_`) counts as empty. Every `poll-interval` (1 min) git-agent works the first: one it had claimed before a
   restart, else the oldest. The run is on the status page like a tool call.
 - **Working one:** label `in-progress` and a comment, run the tool (`WriteBackRunner`), push the
   proposal branch to `git-agent/<repo>` (`GitWorkspace.pushProposalBranch`, `forkUrl`), open a PR

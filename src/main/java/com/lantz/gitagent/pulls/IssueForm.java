@@ -11,8 +11,9 @@ import java.util.regex.Pattern;
 /**
  * The job an issue asks git-agent to do, written as {@code ### Tool}, {@code ### Ref} and {@code
  * ### Description} sections: the form a write-back tool call files, and what Forgejo's issue forms
- * write. A hand-written issue needs at least the tool and the ref; its title and text describe the
- * work when there is no Description section.
+ * write (the form is {@code .forgejo/issue_template/git-agent.yaml} in each repo, git-agent#7). A
+ * hand-written issue needs at least the tool and the ref; its title and text describe the work when
+ * there is no Description section.
  */
 final class IssueForm {
 
@@ -28,6 +29,9 @@ final class IssueForm {
    * @param description what to do, or {@code ""}
    */
   record Job(String tool, String ref, String description) {}
+
+  /** What Forgejo's issue form writes for a field left empty. */
+  static final String NO_RESPONSE = "_No response_";
 
   private static final Pattern HEADING = Pattern.compile("(?m)^###\\s+(.+?)\\s*$");
 
@@ -112,6 +116,10 @@ final class IssueForm {
     ref = inRepo(ref, repo);
     String description =
         sections.containsKey("description") ? sections.get("description").strip() : "";
+    if (NO_RESPONSE.equals(description)) {
+      // An issue form's empty field (git-agent#7).
+      description = "";
+    }
     if (description.isEmpty()) {
       // A hand-written issue: its title, then what's left of its text, describe the work.
       String text = rest.toString().strip();

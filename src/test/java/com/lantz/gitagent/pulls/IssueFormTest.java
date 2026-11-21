@@ -31,6 +31,21 @@ class IssueFormTest {
   }
 
   @Test
+  void anIssueFromTheFormWithNoDescription() {
+    // git-agent#7: Forgejo writes an empty form field as "_No response_".
+    String body =
+        "### Tool\n\ndocument_file\n\n### Ref\n\nmaster:src/A.java\n\n### Description\n\n"
+            + IssueForm.NO_RESPONSE
+            + "\n";
+
+    IssueForm.Job job = IssueForm.parse(issue("git-agent: document A", body), "spock");
+
+    assertThat(job.tool()).isEqualTo("document_file");
+    assertThat(job.ref()).isEqualTo("spock:master:src/A.java");
+    assertThat(job.description()).isEqualTo("git-agent: document A");
+  }
+
+  @Test
   void aHandWrittenIssue() {
     // Forgejo's issue forms write "### Label" sections; headings are matched in any case, and
     // a ref without the repo is in the issue's repo.
