@@ -23,12 +23,15 @@ class DeepCodeReviewToolTest {
     fx = GitFixture.create(tmp);
   }
 
+  private com.lantz.gitagent.pulls.ReviewIssues issues;
+
   private DeepCodeReviewTool tool(OllamaChatModel coder) {
     return new DeepCodeReviewTool(
         fx.workspace,
         new ReviewPipeline(
             fx.git, coder, GitFixture.model("c1 finding"), GitFixture.model("c2 finding")),
-        fx.props);
+        fx.props,
+        issues);
   }
 
   /** Bar fails (e.g. context overflow), Foo gets a change; src/test is excluded. */
@@ -77,5 +80,42 @@ class DeepCodeReviewToolTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("No .java source files");
     assertThat(fx.leftoverClones("deep-code-review")).isZero();
+  }
+
+  @Test
+  void withReviewIssuesTheWholeReviewIsOneIssue() {
+    issues = org.mockito.Mockito.mock(com.lantz.gitagent.pulls.ReviewIssues.class);
+    org.mockito.Mockito.when(issues.enabled()).thenReturn(true);
+    org.mockito.Mockito.when(
+            issues.file(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+        .thenReturn("https://f/ai/demo/issues/6");
+
+    String report =
+        tool(GitFixture.model(p -> FOO.replace("return 1;", "return 2;")))
+            .deepCodeReview("demo:main");
+
+    assertThat(report)
+        .startsWith("**Review issue:** https://f/ai/demo/issues/6")
+        .contains("# Deep Code Review @ `main`");
+    @SuppressWarnings("unchecked")
+    org.mockito.ArgumentCaptor<java.util.List<com.lantz.gitagent.pulls.ReviewIssue.FileFindings>>
+        files = org.mockito.ArgumentCaptor.forClass(java.util.List.class);
+    org.mockito.Mockito.verify(issues)
+        .file(
+            org.mockito.ArgumentMatchers.eq("deep_code_review"),
+            org.mockito.ArgumentMatchers.eq("demo:main"),
+            org.mockito.ArgumentMatchers.eq("demo"),
+            org.mockito.ArgumentMatchers.eq("main"),
+            files.capture(),
+            org.mockito.ArgumentMatchers.startsWith("# Deep Code Review"));
+    assertThat(files.getValue())
+        .extracting(com.lantz.gitagent.pulls.ReviewIssue.FileFindings::path)
+        .contains(FOO_PATH);
   }
 }

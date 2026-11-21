@@ -212,6 +212,39 @@ public class ForgejoClient {
   }
 
   /**
+   * Whether an issue is open, and its labels.
+   *
+   * @param open whether it is open
+   * @param labels its label names
+   */
+  public record IssueState(boolean open, List<String> labels) {}
+
+  /**
+   * An issue's state and labels.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the issue
+   * @return its state
+   */
+  public IssueState issueState(String repo, int number) {
+    JsonNode node = call("GET", repoPath(repo) + "/issues/" + number, null);
+    List<String> labels = new ArrayList<>();
+    node.path("labels").forEach(label -> labels.add(label.path("name").asText()));
+    return new IssueState("open".equals(node.path("state").asText()), List.copyOf(labels));
+  }
+
+  /**
+   * Replaces an issue's text.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the issue
+   * @param body the new text
+   */
+  public void editIssueBody(String repo, int number, String body) {
+    call("PATCH", repoPath(repo) + "/issues/" + number, JSON.createObjectNode().put("body", body));
+  }
+
+  /**
    * Replaces an issue's labels.
    *
    * @param repo the repo's name in the organization

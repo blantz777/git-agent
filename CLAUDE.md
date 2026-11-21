@@ -462,6 +462,18 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
   (one retry), and pushes one new commit (never a force push). A repair reads the check's output
   from `git-agent.pulls.ci-logs` (`~/ai-env/ci/logs/<repo>-<commit>.log`, written by
   cluster-build's `ops/ci/ci-check.sh`); without it, git-agent says so and changes nothing.
+- **Review issues (git-agent#9).** With the flow on, `review_file` and `deep_code_review` also
+  file their report as an issue in the reviewed repo, labelled `git-agent-review`
+  (`git-agent.pulls.review-label`; `review-issues=false` turns it off), and the tool's answer starts
+  with its link. The issue lists the critics' findings in the current files as a numbered checklist
+  grouped by file (`ReviewReport.items` splits each critic's numbered or bulleted list; a finding
+  both critics tie to the same line is marked "both critics"), with the full report folded under
+  it (`ReviewIssue`). You tick findings or comment `/git-agent fix 1, 4` (ranges too); each worker
+  turn (`ReviewIssues.sync`, before the queue, no model) files one `fix_issue` job per file for
+  what's picked, answers each such comment once (`<!-- git-agent answered=comment:<id> -->`), and
+  writes each item's job and state into its line (`queued`, `being worked on`, `pull request open:
+  <link>`, `needs you`, `closed`; marker `<!-- finding=N file=PATH job=J -->`). Reviews stay
+  read-only: findings become small PRs, not the coder's whole rewrite.
 - **Markers instead of state.** Each reply carries a hidden `<!-- git-agent answered=ci:<sha> -->`,
   `…=review:<id>` or `…=comment:<id>`, and nothing is answered twice. After `max-rounds` (5)
   answers on a PR git-agent comments once (`<!-- git-agent cap -->`) and stops until a new
@@ -564,6 +576,7 @@ in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI pu
 | `git-agent.pulls.max-rounds` | `5` | Answers (repairs plus revisions) per PR before it stops until asked again |
 | `git-agent.pulls.trigger` | `/git-agent` | The comment prefix that asks for a revision |
 | `git-agent.pulls.ci-logs` | `${user.home}/ai-env/ci/logs` | Where CI saves each check's output; a repair reads the failed one |
+| `git-agent.pulls.review-issues` / `.review-label` | `true` / `git-agent-review` | Reviews filed as review issues whose findings can be picked for fixing (git-agent#9) |
 
 ### Skills
 

@@ -525,6 +525,45 @@ public class GitAgentProperties {
     private int maxRounds = 5;
     private String trigger = "/git-agent";
     private String ciLogs = "";
+    private boolean reviewIssues = true;
+    private String reviewLabel = "git-agent-review";
+
+    /**
+     * Returns whether {@code review_file} and {@code deep_code_review} file their report as a
+     * review issue whose findings can be picked for fixing (git-agent#9).
+     *
+     * @return whether they do
+     */
+    public boolean isReviewIssues() {
+      return reviewIssues;
+    }
+
+    /**
+     * Sets whether reviews are filed as review issues.
+     *
+     * @param reviewIssues whether they are
+     */
+    public void setReviewIssues(boolean reviewIssues) {
+      this.reviewIssues = reviewIssues;
+    }
+
+    /**
+     * Returns the label of review issues, which the worker reads for picked findings.
+     *
+     * @return the label
+     */
+    public String getReviewLabel() {
+      return reviewLabel;
+    }
+
+    /**
+     * Sets the label of review issues.
+     *
+     * @param reviewLabel the label
+     */
+    public void setReviewLabel(String reviewLabel) {
+      this.reviewLabel = reviewLabel;
+    }
 
     /**
      * Returns how many times git-agent answers on one pull request (CI repairs plus revisions)

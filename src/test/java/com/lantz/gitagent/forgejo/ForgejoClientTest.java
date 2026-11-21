@@ -98,6 +98,24 @@ class ForgejoClientTest {
   }
 
   @Test
+  void anIssuesStateAndEditingItsText() {
+    answer(
+        "GET /api/v1/repos/ai/spock/issues/12",
+        200,
+        "{\"number\": 12, \"state\": \"open\", \"labels\": [{\"name\": \"pr-open\"}]}");
+    answer("GET /api/v1/repos/ai/spock/issues/13", 200, "{\"number\": 13, \"state\": \"closed\"}");
+    answer("PATCH /api/v1/repos/ai/spock/issues/12", 201, "{}");
+
+    assertThat(client.issueState("spock", 12))
+        .isEqualTo(new ForgejoClient.IssueState(true, List.of("pr-open")));
+    assertThat(client.issueState("spock", 13).open()).isFalse();
+    client.editIssueBody("spock", 12, "new text");
+
+    assertThat(seen.get(2).method()).isEqualTo("PATCH");
+    assertThat(seen.get(2).body()).isEqualTo("{\"body\":\"new text\"}");
+  }
+
+  @Test
   void createIssueThenItsLabelsByName() {
     answer(
         "POST /api/v1/repos/ai/spock/issues",

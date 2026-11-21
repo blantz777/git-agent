@@ -3,8 +3,11 @@ package com.lantz.gitagent.tools;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.git.GitRef;
 import com.lantz.gitagent.git.GitWorkspace;
+import com.lantz.gitagent.pulls.ReviewIssue;
+import com.lantz.gitagent.pulls.ReviewIssues;
 import com.lantz.gitagent.util.FileWalker;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,7 +21,8 @@ import org.springframework.stereotype.Component;
  * report. At most {@code git-agent.deep-review-max-files} files are reviewed per call; the rest are
  * listed so the caller can narrow the path. A failure on one file (e.g. it is too large for the
  * model's context window) is reported in that file's section and the review carries on. Read-only —
- * no proposal branch is created.
+ * no proposal branch is created. With the pull-request flow on, the report is also filed as a
+ * review issue whose findings can be picked for fixing ({@link ReviewIssues}, git-agent#9).
  */
 @Component
 public class DeepCodeReviewTool {
@@ -28,6 +32,7 @@ public class DeepCodeReviewTool {
   private final GitWorkspace workspace;
   private final ReviewPipeline pipeline;
   private final GitAgentProperties props;
+  private final ReviewIssues reviewIssues;
 
   /**
    * Creates the tool.
@@ -35,12 +40,17 @@ public class DeepCodeReviewTool {
    * @param workspace manages the bare clone cache and per-run working trees
    * @param pipeline the shared Coder + dual-Critic review
    * @param props git-agent configuration (file cap, report size limits)
+   * @param reviewIssues files the review as an issue when the pull-request flow is on
    */
   public DeepCodeReviewTool(
-      GitWorkspace workspace, ReviewPipeline pipeline, GitAgentProperties props) {
+      GitWorkspace workspace,
+      ReviewPipeline pipeline,
+      GitAgentProperties props,
+      ReviewIssues reviewIssues) {
     this.workspace = workspace;
     this.pipeline = pipeline;
     this.props = props;
+    this.reviewIssues = reviewIssues;
   }
 
   /**
@@ -82,10 +92,11 @@ public class DeepCodeReviewTool {
     }
     report.append("\n\n---\n\n");
 
+    List<ReviewIssue.FileFindings> findings = new ArrayList<>();
     for (File file : reviewed) {
       String relPath = FileWalker.repoRelativePath(treeDir, file);
       log.info("DeepCodeReviewTool: reviewing {}", relPath);
-      report.append(reviewOneFile(treeDir, file, relPath)).append("\n\n---\n\n");
+      report.append(reviewOneFile(treeDir, file, relPath, findings)).append("\n\n---\n\n");
     }
 
     if (!notReviewed.isEmpty()) {
@@ -97,10 +108,13 @@ public class DeepCodeReviewTool {
         report.append("- `").append(FileWalker.repoRelativePath(treeDir, file)).append("`\n");
       }
     }
-    return report.toString().strip();
+    String text = report.toString().strip();
+    return ReviewFileTool.withIssue(
+        reviewIssues, "deep_code_review", r, findings, text, props.getPulls().getTrigger());
   }
 
-  private String reviewOneFile(File treeDir, File file, String relPath) {
+  private String reviewOneFile(
+      File treeDir, File file, String relPath, List<ReviewIssue.FileFindings> findings) {
     ReviewPipeline.FileReview review;
     try {
       review = pipeline.review(treeDir, file, relPath);
@@ -111,6 +125,8 @@ public class DeepCodeReviewTool {
     if (!review.changed()) {
       return "### `" + relPath + "`\n\nCoder produced no suggested changes.\n";
     }
+    ReviewReport.Findings found = ReviewReport.currentFindings(review);
+    findings.add(new ReviewIssue.FileFindings(relPath, found.correctness(), found.design()));
     return "### `"
         + relPath
         + "`\n\n"

@@ -58,4 +58,34 @@ class ReviewReportTest {
     assertThat(body.indexOf("Findings in the current file"))
         .isLessThan(body.indexOf("Proposed rewrite (not applied)"));
   }
+
+  @Test
+  void findingsSplitIntoItems() {
+    assertThat(ReviewReport.items("1. First problem,\n   on two lines.\n2) Second.\n   - a detail"))
+        .containsExactly("First problem, on two lines.", "Second. - a detail");
+    assertThat(ReviewReport.items("Intro.\n- One\n- Two\n  more"))
+        .containsExactly("One", "Two more");
+    assertThat(ReviewReport.items("Just one paragraph\nof text."))
+        .containsExactly("Just one paragraph of text.");
+    assertThat(ReviewReport.items("None.")).isEmpty();
+    assertThat(ReviewReport.items("_Nothing listed._")).isEmpty();
+    assertThat(ReviewReport.items("  ")).isEmpty();
+    assertThat(ReviewReport.items(null)).isEmpty();
+    assertThat(ReviewReport.items("1. A real one.\n2. None")).containsExactly("A real one.");
+    assertThat(ReviewReport.items("None found here,\nbut line 3 is odd.")).hasSize(1);
+    assertThat(ReviewReport.flat("x".repeat(500))).hasSize(ReviewReport.MAX_ITEM).endsWith("…");
+  }
+
+  @Test
+  void currentFindingsPerCritic() {
+    ReviewReport.Findings f =
+        ReviewReport.currentFindings(
+            new ReviewPipeline.FileReview(
+                "diff",
+                "## Current file\n1. Null on line 3.\n## Proposed change\n1. Rewrite issue.",
+                "## Current file\nNone.\n## Proposed change\nNone."));
+
+    assertThat(f.correctness()).containsExactly("Null on line 3.");
+    assertThat(f.design()).isEmpty();
+  }
 }

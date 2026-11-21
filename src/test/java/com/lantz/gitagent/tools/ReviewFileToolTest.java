@@ -38,9 +38,11 @@ class ReviewFileToolTest {
     critic2 = GitFixture.model("No issues found.");
   }
 
+  private com.lantz.gitagent.pulls.ReviewIssues issues;
+
   private ReviewFileTool tool(OllamaChatModel coder) {
     return new ReviewFileTool(
-        fx.workspace, new ReviewPipeline(fx.git, coder, critic1, critic2), fx.props);
+        fx.workspace, new ReviewPipeline(fx.git, coder, critic1, critic2), fx.props, issues);
   }
 
   @Test
@@ -96,5 +98,62 @@ class ReviewFileToolTest {
         ReviewFileTool.formatReport(
             "a.java", "main", new ReviewPipeline.FileReview("+1\n+2\n+3\n", "c1", "c2"), 1);
     assertThat(report).contains("+1\n… (2 more lines — see a local review of the file)");
+  }
+
+  @Test
+  void withReviewIssuesTheReportLinksTheIssue() {
+    issues = org.mockito.Mockito.mock(com.lantz.gitagent.pulls.ReviewIssues.class);
+    org.mockito.Mockito.when(issues.enabled()).thenReturn(true);
+    org.mockito.Mockito.when(issues.file(any(), any(), any(), any(), any(), any()))
+        .thenReturn("https://f/ai/demo/issues/5");
+    String revised = FOO.replace("return 1;", "return 42;");
+
+    String report =
+        tool(GitFixture.model("```java\n" + revised + "```")).reviewFile("demo:main:" + FOO_PATH);
+
+    assertThat(report)
+        .startsWith(
+            "**Review issue:** https://f/ai/demo/issues/5 (tick findings there, or comment"
+                + " `/git-agent fix 1, 4`")
+        .contains("## Review: `" + FOO_PATH + "`");
+    verify(issues)
+        .file(
+            org.mockito.ArgumentMatchers.eq("review_file"),
+            org.mockito.ArgumentMatchers.eq("demo:main:" + FOO_PATH),
+            org.mockito.ArgumentMatchers.eq("demo"),
+            org.mockito.ArgumentMatchers.eq("main"),
+            any(),
+            any());
+  }
+
+  @Test
+  void aReviewIssueThatCantBeFiledIsSaidAndTheReportStillComes() {
+    issues = org.mockito.Mockito.mock(com.lantz.gitagent.pulls.ReviewIssues.class);
+    org.mockito.Mockito.when(issues.enabled()).thenReturn(true);
+    org.mockito.Mockito.when(issues.file(any(), any(), any(), any(), any(), any()))
+        .thenThrow(new IllegalStateException("Forgejo is down"));
+    String revised = FOO.replace("return 1;", "return 42;");
+
+    String report =
+        tool(GitFixture.model("```java\n" + revised + "```")).reviewFile("demo:main:" + FOO_PATH);
+
+    assertThat(report)
+        .startsWith("_The review issue couldn't be filed: Forgejo is down_")
+        .contains("## Review: `" + FOO_PATH + "`");
+  }
+
+  @Test
+  void noIssueWhenTheyAreOffOrNothingChanged() {
+    issues = org.mockito.Mockito.mock(com.lantz.gitagent.pulls.ReviewIssues.class);
+
+    String report =
+        tool(GitFixture.model("```java\n" + FOO.replace("return 1;", "return 7;") + "```"))
+            .reviewFile("demo:main:" + FOO_PATH);
+    org.mockito.Mockito.when(issues.enabled()).thenReturn(true);
+    String unchanged = tool(GitFixture.model(FOO)).reviewFile("demo:main:" + FOO_PATH);
+
+    assertThat(report).startsWith("## Review:");
+    assertThat(unchanged).startsWith("## Review:");
+    verify(issues, never()).file(any(), any(), any(), any(), any(), any());
   }
 }

@@ -82,6 +82,84 @@ final class ReviewReport {
         + findings(one.proposed(), two.proposed());
   }
 
+  private static final Pattern NUMBERED = Pattern.compile("^ {0,3}\\d+[.)]\\s+(.*)$");
+  private static final Pattern BULLET = Pattern.compile("^ {0,3}[-*+]\\s+(.*)$");
+  private static final Pattern NONE =
+      Pattern.compile("(?i)^[_*\\s]*(none|nothing( listed)?|no (issues|problems|findings))\\b.*");
+
+  /**
+   * A critic's part as separate findings (git-agent#9): the items of its numbered list, else of its
+   * top-level bulleted list, else the whole text as one. Lines under an item belong to it.
+   *
+   * @param part one part of a critic's answer
+   * @return the findings, each one line; none for an empty part or "None."
+   */
+  static java.util.List<String> items(String part) {
+    String text = part == null ? "" : part.strip();
+    if (text.isEmpty() || NONE.matcher(text).matches() && text.lines().count() == 1) {
+      return java.util.List.of();
+    }
+    java.util.List<String> lines = text.lines().toList();
+    Pattern start =
+        lines.stream().anyMatch(l -> NUMBERED.matcher(l).matches())
+            ? NUMBERED
+            : lines.stream().anyMatch(l -> BULLET.matcher(l).matches()) ? BULLET : null;
+    if (start == null) {
+      return java.util.List.of(flat(text));
+    }
+    java.util.List<String> items = new java.util.ArrayList<>();
+    StringBuilder current = null;
+    for (String line : lines) {
+      Matcher m = start.matcher(line);
+      if (m.matches()) {
+        if (current != null) {
+          items.add(flat(current.toString()));
+        }
+        current = new StringBuilder(m.group(1));
+      } else if (current != null) {
+        current.append(' ').append(line);
+      }
+    }
+    if (current != null) {
+      items.add(flat(current.toString()));
+    }
+    items.removeIf(i -> i.isBlank() || NONE.matcher(i).matches());
+    return items;
+  }
+
+  /** The longest a finding's one line is, in characters. */
+  static final int MAX_ITEM = 400;
+
+  /**
+   * A finding on one line: whitespace collapsed, cut at {@link #MAX_ITEM} characters.
+   *
+   * @param text the finding
+   * @return one line
+   */
+  static String flat(String text) {
+    String one = text.replaceAll("\\s+", " ").strip();
+    return one.length() > MAX_ITEM ? one.substring(0, MAX_ITEM - 1) + "…" : one;
+  }
+
+  /**
+   * A file's findings in the current file, split into items, with which critic found each.
+   *
+   * @param review the file's review
+   * @return correctness findings, then design findings
+   */
+  static Findings currentFindings(ReviewPipeline.FileReview review) {
+    return new Findings(
+        items(split(review.critic1()).current()), items(split(review.critic2()).current()));
+  }
+
+  /**
+   * A file's findings in the current file.
+   *
+   * @param correctness critic 1's
+   * @param design critic 2's
+   */
+  record Findings(java.util.List<String> correctness, java.util.List<String> design) {}
+
   private static String findings(String correctness, String design) {
     return "**Correctness (critic 1):**\n\n"
         + orNothing(correctness)
