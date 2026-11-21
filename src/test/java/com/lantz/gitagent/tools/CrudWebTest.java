@@ -97,6 +97,62 @@ class CrudWebTest {
   }
 
   @Test
+  void aRowWithNoShortTextIsNamedByItsTextOrDate() {
+    // git-agent#10: run 70's visits (a reason typed as long text, a date, a cost, a pet) showed
+    // as "#1".
+    DomainModel clinic =
+        DomainModel.parse(
+            """
+            {"entities": [
+              {"name": "Pet", "fields": [{"name": "name", "type": "string", "required": true}]},
+              {"name": "Visit", "fields": [
+                {"name": "pet", "type": "ref", "ref": "Pet", "required": true},
+                {"name": "visitDate", "type": "date", "required": true},
+                {"name": "reason", "type": "text", "required": true}
+              ]},
+              {"name": "Note", "fields": [{"name": "body", "type": "text"}]},
+              {"name": "Dose", "fields": [
+                {"name": "givenOn", "type": "date", "required": true},
+                {"name": "amount", "type": "decimal"}
+              ]},
+              {"name": "Slot", "fields": [{"name": "startsAt", "type": "datetime"}]}
+            ]}
+            """);
+    Map<String, String> web = CrudWeb.files(clinic, "Clinic");
+    String labels = web.get("src/labels.ts");
+
+    assertThat(labels)
+        .contains("function cut(text: string): string {")
+        .contains("return cut(row.reason);")
+        .contains("return row.body ? cut(row.body) : `#${row.id}`;")
+        .contains("return row.givenOn;")
+        .contains(
+            "return row.startsAt ? row.startsAt.slice(0, 16).replace('T', ' ') : `#${row.id}`;");
+    assertThat(CrudWeb.labelText(clinic, clinic.entity("Visit"), 2)).isEqualTo("Reason text 2");
+    assertThat(CrudWeb.labelText(clinic, clinic.entity("Dose"), 2)).isEqualTo("2030-01-02");
+    assertThat(CrudWeb.labelText(clinic, clinic.entity("Slot"), 3)).isEqualTo("2030-01-03 09:00");
+    assertThat(clinic.entity("Pet").fallbackLabel()).isNull();
+    // The list: the cut reason names the row under its own heading; a date is its own column.
+    assertThat(web.get("src/pages/VisitListPage.tsx"))
+        .contains("<th>Reason</th>")
+        .contains("{visitLabel(row)}")
+        .doesNotContain("<th>#</th>");
+    assertThat(web.get("src/pages/DoseListPage.tsx"))
+        .contains("<th>Given on</th>")
+        .contains("{doseLabel(row)}")
+        .doesNotContain("<th>#</th>");
+    // The core's label test checks the same rule, the cut and the fallback to the id.
+    assertThat(web.get("src/labels.test.ts"))
+        .contains("expect(visitLabel(sampleVisit(1))).toBe('Reason text 1');")
+        .contains("expect(visitLabel({ ...sampleVisit(3), reason: 'x'.repeat(80) })).toBe(")
+        .contains("expect(noteLabel({ ...sampleNote(2), body: null })).toBe('#2');")
+        .contains("expect(doseLabel(sampleDose(1))).toBe('2030-01-01');")
+        .contains("expect(slotLabel(sampleSlot(1))).toBe('2030-01-01 09:00');");
+    // An entity with only short text has no cut helper.
+    assertThat(CrudWeb.files(model, "Tasks").get("src/labels.ts")).doesNotContain("function cut");
+  }
+
+  @Test
   void notesNameThePagesAndTheRoutesHook() {
     assertThat(CrudWeb.notes(model))
         .contains("for each of Member, Project, Task")

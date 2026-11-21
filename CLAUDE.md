@@ -59,7 +59,9 @@ curl -s localhost:8082/actuator/health
 Status page at `http://defiant.blantz.net:8082/` (`static/index.html`): Ollama role cards
 (planner/coder/critic → model, endpoint, context, live up/down), queued runs (each lane's line, first in line first, with time waited), in-flight tool runs with elapsed
 time, the last 50 finished runs (outcome, duration, report headline or exception, proposal
-branch), the effective config, and a log viewer (the end of `git-agent.log-file`, default
+branch), the pull-request flow's issue queue (in the order it's worked, each with its tool and ref) and git-agent's
+open pull requests (checks, labels, the task one waits for) as the worker last read them
+(`QueueView`, git-agent#6: no Forgejo call per page poll; each list says when it was read), the effective config, and a log viewer (the end of `git-agent.log-file`, default
 `logs/git-agent.log`, the launchd `StandardOutPath`; `run.sh` starts it fresh at each launchd start and
 keeps the one before as `logs/git-agent.previous.log`), via `GET /api/status/log?lines=N`; filter and
 warnings-only in the page). Clicking a run's Arguments opens them in full (`ToolRun.fullArgs`). It polls `GET /api/status` every 5 s and
@@ -285,6 +287,10 @@ tested on its own:
      web app's imports to `@app/core/…`. A coder's relative import of a real core module is
      rewritten the same way (`AppGenerator.toCore`); a coder's own `src/api/x.ts` stays in the app.
      The client takes `setApiBase` (default `/api`), so the mobile app can point it at a URL.
+     `labels.ts` names each row by its `name`, `title` or `label`, else its first short text; an
+     entity with none is named by its first long text, cut to 60 characters, else its first date
+     (`DomainModel.Entity.fallbackLabel`, git-agent#10; run 70's visits showed as "#1"), and only
+     then by its id. The web list makes that the link column.
    - `apps/web`: today's Vite app, unchanged except its imports. Its folder is built as before, so
      the model-free repairs see `package.json`, `vite.config.ts` and `src/` where they expect them.
    - `apps/mobile` (`CrudMobile`, scaffold `scaffolds/mobile/`): Expo SDK 58 (React 19.3, React

@@ -113,6 +113,29 @@ record DomainModel(List<Entity> entities) {
     }
 
     /**
+     * What names a row when no short text field does (git-agent#10): its first long text field,
+     * else its first date or date-time field. Lists, menus and pickers show it in place of the id.
+     *
+     * @return the field's name, or null when the entity has a {@link #label()} or neither kind
+     */
+    String fallbackLabel() {
+      if (label() != null) {
+        return null;
+      }
+      return fields.stream()
+          .filter(f -> f.type() == Type.TEXT)
+          .map(Field::name)
+          .findFirst()
+          .or(
+              () ->
+                  fields.stream()
+                      .filter(f -> f.type() == Type.DATE || f.type() == Type.DATETIME)
+                      .map(Field::name)
+                      .findFirst())
+          .orElse(null);
+    }
+
+    /**
      * The references among the fields.
      *
      * @return the reference fields

@@ -22,6 +22,24 @@ class CrudSampleTest {
           DomainModelTest.KITCHEN,
           "tasks",
           DomainModelTest.TASKS,
+          // git-agent#10: rows named by a long text, a date or a date-time, not their id.
+          "clinic",
+          """
+          {"entities": [
+            {"name": "Pet", "fields": [{"name": "name", "type": "string", "required": true}]},
+            {"name": "Visit", "fields": [
+              {"name": "pet", "type": "ref", "ref": "Pet", "required": true},
+              {"name": "visitDate", "type": "date", "required": true},
+              {"name": "reason", "type": "text", "required": true},
+              {"name": "cost", "type": "decimal", "positive": true}
+            ]},
+            {"name": "Dose", "fields": [
+              {"name": "pet", "type": "ref", "ref": "Pet"},
+              {"name": "givenOn", "type": "date", "required": true}
+            ]},
+            {"name": "Slot", "fields": [{"name": "startsAt", "type": "datetime"}]}
+          ]}
+          """,
           "meals",
           """
           {"entities": [

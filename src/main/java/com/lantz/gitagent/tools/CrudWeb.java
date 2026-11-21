@@ -399,8 +399,12 @@ final class CrudWeb {
       StringBuilder head = new StringBuilder();
       StringBuilder cells = new StringBuilder();
       String label = e.label();
-      if (label == null) {
-        head.append("              <th>#</th>\n");
+      String fallback = e.fallbackLabel();
+      if (label == null && (fallback == null || !columns.contains(e.field(fallback)))) {
+        // A long text isn't a column of its own, so its cut form names the row here.
+        head.append("              <th>")
+            .append(fallback == null ? "#" : DomainModel.words(fallback))
+            .append("</th>\n");
         cells
             .append("                <td>")
             .append(link(detail, "{" + var + "Label(row)}"))
@@ -411,6 +415,9 @@ final class CrudWeb {
         String value;
         if (f.name().equals(label)) {
           value = link(detail, "{row." + f.name() + "}");
+        } else if (f.name().equals(fallback)) {
+          // git-agent#10: the long text or date that names the row links to it.
+          value = link(detail, "{" + var + "Label(row)}");
         } else if (f.type() == Type.REF) {
           String rows = f.ref().equals(name) ? "rows ?? []" : DomainModel.plural(f.ref());
           value =
@@ -1346,8 +1353,40 @@ final class CrudWeb {
       sampleImports.add("sample" + e.name());
       String row = "sample" + e.name() + "(1)";
       String label = e.label();
-      if (label == null) {
+      String fallback = e.fallbackLabel();
+      if (label == null && fallback == null) {
         checks.append("    expect(").append(fn).append("(").append(row).append(")).toBe('#1');\n");
+      } else if (label == null) {
+        // git-agent#10: the long text (cut to fit) or the date names the row.
+        String sample = "sample" + e.name();
+        checks
+            .append("    expect(")
+            .append(fn)
+            .append("(")
+            .append(row)
+            .append(")).toBe('")
+            .append(labelText(model, e, 1))
+            .append("');\n");
+        if (e.field(fallback).type() == Type.TEXT) {
+          checks
+              .append("    expect(")
+              .append(fn)
+              .append("({ ...")
+              .append(sample)
+              .append("(3), ")
+              .append(fallback)
+              .append(": 'x'.repeat(80) })).toBe('x'.repeat(59) + '…');\n");
+        }
+        if (!e.field(fallback).required()) {
+          checks
+              .append("    expect(")
+              .append(fn)
+              .append("({ ...")
+              .append(sample)
+              .append("(2), ")
+              .append(fallback)
+              .append(": null })).toBe('#2');\n");
+        }
       } else {
         checks
             .append("    expect(")
@@ -1455,8 +1494,18 @@ final class CrudWeb {
     sb.append(
         model.entities().stream().map(Entity::name).sorted().collect(Collectors.joining(", ")));
     sb.append(" } from './types';\n");
+    boolean cuts =
+        model.entities().stream()
+            .anyMatch(
+                e -> e.fallbackLabel() != null && e.field(e.fallbackLabel()).type() == Type.TEXT);
+    if (cuts) {
+      sb.append(
+          "\n/** A long text cut to fit a list or a menu. */\nfunction cut(text: string): string {\n"
+              + "  return text.length > 60 ? text.slice(0, 59) + '…' : text;\n}\n");
+    }
     for (Entity e : model.entities()) {
       String label = e.label();
+      String fallback = e.fallbackLabel();
       sb.append("\n/** What names a ")
           .append(DomainModel.words(DomainModel.camel(e.name())).toLowerCase(Locale.ROOT))
           .append(" in lists and menus. */\nexport function ")
@@ -1466,7 +1515,7 @@ final class CrudWeb {
           .append("): string {\n  return ")
           .append(
               label == null
-                  ? "`#${row.id}`"
+                  ? fallbackLabel(e, fallback)
                   : e.field(label).required()
                       ? "row." + label
                       : "row." + label + " ?? `#${row.id}`")
@@ -1475,10 +1524,37 @@ final class CrudWeb {
     return sb.toString();
   }
 
+  // A row's name from its long text or date field (git-agent#10), else its id.
+  private static String fallbackLabel(Entity e, String fallback) {
+    if (fallback == null) {
+      return "`#${row.id}`";
+    }
+    Field f = e.field(fallback);
+    String value =
+        switch (f.type()) {
+          case TEXT -> "cut(row." + fallback + ")";
+          case DATETIME -> "row." + fallback + ".slice(0, 16).replace('T', ' ')";
+          default -> "row." + fallback;
+        };
+    return f.required() ? value : "row." + fallback + " ? " + value + " : `#${row.id}`";
+  }
+
   // What a sample row's label shows, as the tests look for it.
   static String labelText(DomainModel model, Entity e, int n) {
     String label = e.label();
-    return label == null ? "#" + n : sampleString(e, e.field(label), n);
+    if (label != null) {
+      return sampleString(e, e.field(label), n);
+    }
+    String fallback = e.fallbackLabel();
+    if (fallback == null) {
+      return "#" + n;
+    }
+    Field f = e.field(fallback);
+    return switch (f.type()) {
+      case TEXT -> sampleString(e, f, n);
+      case DATETIME -> "2030-01-0" + n + " 09:00";
+      default -> "2030-01-0" + n;
+    };
   }
 
   private static String sampleString(Entity e, Field f, int n) {
