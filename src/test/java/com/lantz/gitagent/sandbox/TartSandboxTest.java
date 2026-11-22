@@ -165,6 +165,14 @@ class TartSandboxTest {
   }
 
   @Test
+  void tartRunsWithItsOwnFolderFirstOnThePath() {
+    props.getSandbox().setTart("/opt/brew/bin/tart");
+    assertThat(sandbox.tartEnv().get("PATH")).startsWith("/opt/brew/bin" + File.pathSeparator);
+    props.getSandbox().setTart("/");
+    assertThat(sandbox.tartEnv().get("PATH")).doesNotStartWith(File.pathSeparator);
+  }
+
+  @Test
   void firewallAllowCommand() {
     SandboxSettings s = props.getSandbox();
     s.setAllowCidrs(null);

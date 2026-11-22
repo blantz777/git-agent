@@ -138,12 +138,13 @@ public class TartSandbox {
         tart(set, cfg.getCloneTimeout());
       }
       runLog = Files.createTempFile("git-agent-tart-run", ".log");
-      running =
+      ProcessBuilder runner =
           new ProcessBuilder(runCommand(vm, mounts))
               .redirectErrorStream(true)
               .redirectOutput(runLog.toFile())
-              .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")))
-              .start();
+              .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+      runner.environment().putAll(tartEnv());
+      running = runner.start();
       String bootError = awaitBoot(vm, running, runLog, cfg.getBootTimeout());
       if (bootError != null) {
         return failed(bootError);
@@ -411,7 +412,21 @@ public class TartSandbox {
     cmd.add(props.getSandbox().getTart());
     cmd.addAll(args);
     return ProcessRunner.run(
-        cmd, new File(System.getProperty("java.io.tmpdir")), Map.of(), timeout);
+        cmd, new File(System.getProperty("java.io.tmpdir")), tartEnv(), timeout);
+  }
+
+  /**
+   * The environment Tart runs with: {@code PATH} led by the Tart binary's own folder. {@code tart
+   * run --net-softnet} looks up {@code softnet} on the PATH, and the launchd daemon's PATH has no
+   * Homebrew folder (2026-11-22: "softnet not found in PATH" on the first start with the sandbox
+   * on); Homebrew installs both into the same {@code bin}.
+   *
+   * @return the variables to set
+   */
+  Map<String, String> tartEnv() {
+    File bin = new File(props.getSandbox().getTart()).getAbsoluteFile().getParentFile();
+    String path = System.getenv().getOrDefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    return Map.of("PATH", bin == null ? path : bin.getPath() + File.pathSeparator + path);
   }
 
   private static String text(ProcessRunner.Result r) {
