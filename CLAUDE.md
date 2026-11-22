@@ -1,6 +1,6 @@
 # git-agent — Autonomous AI Coding Agent
 
-Spring Boot 3.5.16 service (port **8082**) that exposes eight AI-powered tools, plus five
+Spring Boot 4.2.0 service (port **8082**) that exposes eight AI-powered tools, plus five
 model-free repo tools for Spock (`git_ls_tree`, `git_cat_file`, `git_apply_files`, `git_list_pulls`,
 `git_close_pull`) and `revise_pr` (asks for a revision of one of its pull requests), over the MCP
 protocol (HTTP JSON-RPC 2.0). Most tools accept a `repo:branch:path` ref, clone the branch into a per-run
@@ -814,8 +814,15 @@ reply). Such files need edit-based changes (`EditBlocks`), which these tools don
 
 ## Key dependency notes
 
-- **Spring Boot 3.5.16** — starter-web + starter-actuator. No Spring Data, no JPA.
-- **LangChain4j BOM `1.23.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
+- **Spring Boot 4.2.0** (Spring Framework 7.1, Tomcat 11) — starter-webmvc + starter-actuator. No
+  Spring Data, no JPA. Our code is Jackson 2 (`com.fasterxml.jackson.*`); Spring MVC uses Boot 4's
+  default Jackson 3 since it only serves Maps, records and Strings (`/api/status`), and mcpserver
+  writes `/mcp` to the servlet response itself, so no `spring-boot-jackson2` (build-logic README,
+  "Spring Boot 4 and Jackson"). Tests: `spring-boot-starter-webmvc-test` for `@AutoConfigureMockMvc`
+  (`org.springframework.boot.webmvc.test.autoconfigure`); JUnit 6. Health contributors are in
+  `org.springframework.boot.health.contributor`. The Boot version of the apps create_app generates
+  (`git-agent.create-app.spring-boot-version`, 3.5.16) is separate from git-agent's own.
+- **LangChain4j BOM `1.24.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `com.lantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
   All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
 - **`com.lantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (built on the official MCP Java SDK);
@@ -825,8 +832,8 @@ reply). Such files need edit-based changes (`EditBlocks`), which these tools don
   (`@ComponentScan({"com.lantz.gitagent", "com.lantz.mcp"})`) for this library's beans.
   `mcp.server.session-recovery=true` serves a client's stale `Mcp-Session-Id` on a fresh session
   after a restart instead of answering 404.
-- **Logback 1.5.34** — force-pinned via `resolutionStrategy` to prevent transitive downgrades
-  that cause `AbstractMethodError` with Spring Boot 3.5.x.
+- **Logback 1.6.6** (Boot 4.2.0's version) — force-pinned via `resolutionStrategy` to prevent
+  transitive downgrades that cause `AbstractMethodError`.
 - **Java 27**, Spotless, PMD and JaCoCo all come from the `lantz.app-conventions` plugin
   (`~/git/ai/build-logic`).
 - **No Lombok** — manual getters/setters in `GitAgentProperties`; no annotation processors.
@@ -839,7 +846,7 @@ reply). Such files need edit-based changes (`EditBlocks`), which these tools don
   auto-formatted on every build.
 - **PMD 7.29.0** (shared `lantz-pmd-ruleset.xml` from build-logic) — `pmdMain` runs after `test`;
   `pmdTest` is disabled.
-- **JUnit 5 tests** — unit tests per class; the git layer and tools are tested end-to-end against
+- **JUnit 6 tests** — unit tests per class; the git layer and tools are tested end-to-end against
   throwaway local repos (a bare "server" repo on disk used as the configured remote URL) with
   mocked `OllamaChatModel`s, so no network or Ollama is needed.
 - **JaCoCo** — `jacocoTestCoverageVerification` at LINE ≥ 0.95 and BRANCH ≥ 0.95, wired into
