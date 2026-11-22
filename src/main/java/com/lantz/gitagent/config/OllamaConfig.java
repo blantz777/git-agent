@@ -109,6 +109,7 @@ public class OllamaConfig {
         .numCtx(plannerNumCtx)
         .timeout(timeout)
         .truncate(false)
+        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
         .build();
   }
 
@@ -131,6 +132,7 @@ public class OllamaConfig {
         .timeout(timeout)
         .think(false)
         .truncate(false)
+        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
         .build();
   }
 
@@ -160,6 +162,7 @@ public class OllamaConfig {
         .think(coderRepairThink)
         .truncate(false)
         .maxRetries(0)
+        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
         .build();
   }
 
@@ -179,6 +182,7 @@ public class OllamaConfig {
         .numCtx(escalationNumCtx)
         .timeout(timeout)
         .truncate(false)
+        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
         .build();
   }
 
@@ -197,6 +201,7 @@ public class OllamaConfig {
         .numCtx(criticNumCtx)
         .timeout(timeout)
         .truncate(false)
+        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
         .build();
   }
 
@@ -215,6 +220,7 @@ public class OllamaConfig {
         .numCtx(criticNumCtx)
         .timeout(timeout)
         .truncate(false)
+        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
         .build();
   }
 

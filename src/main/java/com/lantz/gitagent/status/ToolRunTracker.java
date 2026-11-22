@@ -66,6 +66,19 @@ public class ToolRunTracker {
    */
   public record LaneStatus(String name, int slots, List<String> tools, int running, int waiting) {}
 
+  /** Where each run is recorded; none until Spring sets it (tests). */
+  private RunRecords records;
+
+  /**
+   * Records each run (git-agent#18).
+   *
+   * @param records the records
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setRunRecords(RunRecords records) {
+    this.records = records;
+  }
+
   /** Creates a tracker on the system clock, with no lanes. */
   public ToolRunTracker() {
     this(Clock.systemUTC());
@@ -155,7 +168,9 @@ public class ToolRunTracker {
               Duration.between(arrived, started).toMillis());
       inFlight.put(id, run);
       try {
-        String result = body.call();
+        // git-agent#18: the run's folder of prompts, answers, builds and totals.
+        String result =
+            records == null ? body.call() : records.record(id, tool, waiting.fullArgs(), body);
         finish(run, ToolRun.OK, headline(result), proposalBranch(result));
         return result;
       } catch (Exception e) {

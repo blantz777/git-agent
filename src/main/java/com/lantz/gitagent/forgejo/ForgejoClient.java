@@ -423,17 +423,35 @@ public class ForgejoClient {
    * @return the branch names
    */
   public List<String> closedPullBranches(String repo) {
-    List<String> branches = new ArrayList<>();
+    return closedPulls(repo).stream().map(ClosedPull::branch).toList();
+  }
+
+  /**
+   * A closed pull request of git-agent's.
+   *
+   * @param branch its fork branch
+   * @param merged whether it was merged (else closed unmerged)
+   */
+  public record ClosedPull(String branch, boolean merged) {}
+
+  /**
+   * git-agent's most recently closed pull requests in a repo, with whether each was merged.
+   *
+   * @param repo the repo's name
+   * @return their branches and outcomes, newest first
+   */
+  public List<ClosedPull> closedPulls(String repo) {
+    List<ClosedPull> pulls = new ArrayList<>();
     call("GET", repoPath(repo) + "/pulls?state=closed&limit=20", null)
         .forEach(
             p -> {
               String ref = p.path("head").path("ref").asText();
               if (forkOwner.equals(p.path("user").path("login").asText())
                   && !ref.startsWith("refs/")) {
-                branches.add(ref);
+                pulls.add(new ClosedPull(ref, p.path("merged").asBoolean(false)));
               }
             });
-    return branches;
+    return pulls;
   }
 
   /**

@@ -1,0 +1,153 @@
+package com.lantz.gitagent.status;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RunRecordsTest {
+
+  private static final ObjectMapper M = new ObjectMapper();
+  @TempDir Path root;
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+  private RunRecords records;
+
+  @BeforeEach
+  void setUp() {
+    Metrics.addRegistry(registry);
+    records =
+        new RunRecords(
+            root,
+            Duration.ofDays(14),
+            Clock.fixed(Instant.parse("2026-11-22T12:00:00Z"), ZoneOffset.UTC));
+  }
+
+  @AfterEach
+  void tearDown() {
+    Metrics.removeRegistry(registry);
+  }
+
+  private Path only() throws Exception {
+    try (var dirs = Files.list(root)) {
+      return dirs.filter(Files::isDirectory).findFirst().orElseThrow();
+    }
+  }
+
+  @Test
+  void aRunKeepsItsCallsBuildsReportAndTotals() throws Exception {
+    String report =
+        records.record(
+            7,
+            "fix_issue",
+            Map.of("ref", "demo:main:A.java"),
+            () -> {
+              RunRecords.call("qwen", "the prompt", "the answer", 100, 20, 1500, "STOP");
+              RunRecords.call(null, null, null, null, null, 5, null);
+              RunRecords.build("PASSED", true, "BUILD SUCCESSFUL");
+              assertThat(RunRecords.current()).isPresent();
+              // Work on another thread records into the same run.
+              CompletableFuture.supplyAsync(
+                      RunRecords.carry(
+                          () -> {
+                            RunRecords.call("critic", "p", "a", 1, 1, 1, "STOP");
+                            return 0;
+                          }))
+                  .get();
+              return "## Fixed it\n\nProposal branch: `git-agent/fix-issue/main/1`";
+            });
+    assertThat(report).startsWith("## Fixed it");
+    assertThat(RunRecords.current()).isEmpty();
+    Path dir = only();
+    assertThat(dir.getFileName().toString()).endsWith("-fix_issue-7");
+    JsonNode run = M.readTree(dir.resolve("run.json").toFile());
+    assertThat(run.path("outcome").asText()).isEqualTo("ok");
+    assertThat(run.path("branch").asText()).isEqualTo("git-agent/fix-issue/main/1");
+    assertThat(run.path("headline").asText()).isEqualTo("Fixed it");
+    assertThat(run.path("args").path("ref").asText()).isEqualTo("demo:main:A.java");
+    assertThat(run.path("totals").path("model_calls").asInt()).isEqualTo(3);
+    assertThat(run.path("totals").path("prompt_tokens").asInt()).isEqualTo(101);
+    assertThat(run.path("totals").path("builds").asInt()).isEqualTo(1);
+    assertThat(Files.readString(dir.resolve("001-qwen.prompt.txt"))).isEqualTo("the prompt");
+    assertThat(Files.readString(dir.resolve("002-unknown.answer.txt"))).isEmpty();
+    assertThat(Files.readString(dir.resolve("calls.jsonl")).lines()).hasSize(3);
+    assertThat(Files.readString(dir.resolve("build-001.txt")))
+        .startsWith("status: PASSED (check stage)");
+    assertThat(Files.readString(dir.resolve("report.md"))).startsWith("## Fixed it");
+    assertThat(registry.counter("gitagent.runs", "tool", "fix_issue", "outcome", "ok").count())
+        .isEqualTo(1);
+    assertThat(registry.counter("gitagent.tokens", "model", "qwen", "kind", "prompt").count())
+        .isEqualTo(100);
+
+    // The pull request it opened ends: written back once, counted.
+    assertThat(records.pullEnded("git-agent/fix-issue/main/1", "merged")).isTrue();
+    assertThat(records.pullEnded("git-agent/fix-issue/main/1", "merged")).isFalse();
+    assertThat(records.pullEnded("git-agent/other", "closed")).isFalse();
+    assertThat(M.readTree(dir.resolve("run.json").toFile()).path("pull").path("outcome").asText())
+        .isEqualTo("merged");
+    assertThat(registry.counter("gitagent.pulls", "tool", "fix_issue", "outcome", "merged").count())
+        .isEqualTo(1);
+  }
+
+  @Test
+  void aFailedRunAndNestedRunsAndCallsOutsideARun() throws Exception {
+    RunRecords.call("qwen", "p", "a", 3, 4, 1, "STOP"); // no run: only the metric
+    RunRecords.build("FAILED", false, "x");
+    assertThatThrownBy(
+            () ->
+                records.record(
+                    1,
+                    "outer",
+                    Map.of(),
+                    () ->
+                        records.record(
+                            2,
+                            "inner",
+                            Map.of(),
+                            () -> {
+                              throw new IllegalStateException("boom");
+                            })))
+        .hasMessage("boom");
+    try (var dirs = Files.list(root)) {
+      assertThat(dirs.count()).isEqualTo(2);
+    }
+    String ok = records.record(3, "nonstring", Map.of(), () -> null);
+    assertThat(ok).isNull();
+  }
+
+  @Test
+  void oldRunsArePrunedAndUnwritableFoldersOnlyLog() throws Exception {
+    Path old = Files.createDirectories(root.resolve("20261001-000000-x-1"));
+    Files.writeString(old.resolve("run.json"), "{}");
+    Files.writeString(old.resolve("calls.jsonl"), "");
+    Files.setLastModifiedTime(old, FileTime.from(Instant.parse("2026-10-01T00:00:00Z")));
+    Files.createDirectories(root.resolve("not-a-run"));
+    records.record(1, "t", Map.of(), () -> "ok");
+    assertThat(old).doesNotExist();
+    assertThat(root.resolve("not-a-run")).exists();
+
+    Path file = Files.writeString(root.resolve("blocked"), "x");
+    RunRecords broken = new RunRecords(file, Duration.ofDays(1), Clock.systemUTC());
+    assertThat(broken.record(2, "t", Map.of(), () -> "ok")).isEqualTo("ok");
+    assertThat(broken.pullEnded("b", "merged")).isFalse();
+    broken.prune();
+
+    Files.writeString(Files.createDirectories(root.resolve("zz-bad")).resolve("run.json"), "{bad");
+    assertThat(records.pullEnded("b", "merged")).isFalse();
+  }
+}

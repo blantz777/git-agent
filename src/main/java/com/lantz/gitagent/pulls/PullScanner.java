@@ -62,6 +62,19 @@ public class PullScanner {
     this.view = view;
   }
 
+  /** Where each run is recorded; none until Spring sets it (tests). */
+  private com.lantz.gitagent.status.RunRecords records;
+
+  /**
+   * Records how each pull request ended in the run that made it (git-agent#18).
+   *
+   * @param records the run records
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setRunRecords(com.lantz.gitagent.status.RunRecords records) {
+    this.records = records;
+  }
+
   /**
    * One pass: clean up and label every repo's pull requests, then do the first task found.
    *
@@ -75,10 +88,13 @@ public class PullScanner {
     List<QueueView.OpenPull> seen = new java.util.ArrayList<>();
     for (String repo : RepoNames.of(props.getRepos()).byForgejoName().keySet()) {
       try {
-        for (String branch : forgejo.closedPullBranches(repo)) {
+        for (ForgejoClient.ClosedPull closed : forgejo.closedPulls(repo)) {
+          String branch = closed.branch();
           if (forgejo.deleteForkBranch(repo, branch)) {
             log.info(
                 "PullScanner: deleted {}'s fork branch {} (pull request closed)", repo, branch);
+            // The run that made it learns how it ended (git-agent#18).
+            if (records != null) records.pullEnded(branch, closed.merged() ? "merged" : "closed");
           }
         }
         for (PullInfo pr : forgejo.openPulls(repo)) {

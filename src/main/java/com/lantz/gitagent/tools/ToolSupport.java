@@ -129,8 +129,12 @@ final class ToolSupport {
    */
   static String[] critics(
       OllamaChatModel critic1, String prompt1, OllamaChatModel critic2, String prompt2) {
-    CompletableFuture<String> c1 = CompletableFuture.supplyAsync(() -> chatProse(critic1, prompt1));
-    CompletableFuture<String> c2 = CompletableFuture.supplyAsync(() -> chatProse(critic2, prompt2));
+    CompletableFuture<String> c1 =
+        CompletableFuture.supplyAsync(
+            com.lantz.gitagent.status.RunRecords.carry(() -> chatProse(critic1, prompt1)));
+    CompletableFuture<String> c2 =
+        CompletableFuture.supplyAsync(
+            com.lantz.gitagent.status.RunRecords.carry(() -> chatProse(critic2, prompt2)));
     try {
       return new String[] {c1.get(), c2.get()};
     } catch (InterruptedException e) {

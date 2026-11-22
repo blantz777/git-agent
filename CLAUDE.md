@@ -479,6 +479,26 @@ declarations, rewrites the planned files from their current content, builds and 
 commits `feat: <change> [git-agent]` on the current branch. The report gives `git reset --hard
 <previous>` to undo. The app's description comes from create_app's first commit subject.
 
+## A record of each run (git-agent#18)
+
+Every tool run (MCP calls, queued issues, app requests, PR revisions: all go through
+`ToolRunTracker.track`) gets a folder in `git-agent.records.dir` (`~/ai-env/git-agent/records`,
+`<time>-<tool>-<id>`, kept `records.keep-days`, 14), written by `status/RunRecords`:
+- `run.json`: tool, arguments, start and end, outcome, the report's headline, the proposal branch,
+  totals (model calls, prompt and answer tokens, model milliseconds, builds) and, once its pull
+  request is closed, `pull: {outcome: merged | closed}` (the PR scanner writes it when it deletes
+  the fork branch: `ForgejoClient.closedPulls` says which);
+- `calls.jsonl` and `NNN-<model>.prompt.txt` / `.answer.txt`: each model call
+  (`RunRecordingListener` on every model bean; the critics' threads carry the run with
+  `RunRecords.carry`), with Ollama's token counts, time and finish reason;
+- `build-NNN.txt`: each `BuildVerifier.verify` output; `report.md`: the tool's report.
+
+`/actuator/prometheus` (scraped by mini3's Prometheus since 2026-11-22) has
+`gitagent_runs_total{tool,outcome}`, `gitagent_run_seconds{tool}`,
+`gitagent_tokens_total{model,kind}` and `gitagent_pulls_total{tool,outcome}`, so a success rate
+over time is `merged / (merged + closed)` per tool. Writing never fails a run: an I/O error is
+logged once and that run isn't recorded.
+
 ## Sandbox (git-agent#12)
 
 Every build git-agent runs is model-written code: a generated `build.gradle`, a test, a Vite

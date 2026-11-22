@@ -169,6 +169,14 @@ public class BuildVerifier {
    * @return the verification result
    */
   public Result verify(File treeDir) {
+    Result result = check(treeDir);
+    // The run's record keeps each build's output (git-agent#18).
+    com.lantz.gitagent.status.RunRecords.build(
+        result.status().name(), result.checkStage(), result.output());
+    return result;
+  }
+
+  private Result check(File treeDir) {
     GitAgentProperties.Verify cfg = props.getVerify();
     if (!cfg.isEnabled()) {
       return new Result(Status.SKIPPED, "disabled by git-agent.verify.enabled");

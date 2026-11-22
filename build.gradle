@@ -33,6 +33,7 @@ dependencies {
     // our own code stays on Jackson 2 (no spring-boot-jackson2 needed — build-logic README).
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'io.micrometer:micrometer-registry-prometheus'   // gitagent_* metrics (git-agent#18)
     implementation 'dev.langchain4j:langchain4j-ollama'
     implementation 'com.lantz:mcpserver:2.1.1-SNAPSHOT'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'

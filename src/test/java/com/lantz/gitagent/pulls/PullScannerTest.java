@@ -56,7 +56,7 @@ class PullScannerTest {
     props.setRepos(new LinkedHashMap<>(java.util.Map.of("spock", "ssh://h/ai/spock.git")));
     props.getPulls().setCiLogs(logs.toString());
     when(forgejo.openPulls("spock")).thenReturn(List.of(PR));
-    when(forgejo.closedPullBranches("spock")).thenReturn(List.of());
+    when(forgejo.closedPulls("spock")).thenReturn(List.of());
     when(forgejo.comments("spock", 8)).thenReturn(comments);
     when(forgejo.reviews("spock", 8)).thenReturn(List.of());
     when(forgejo.checks("spock", "abc1234")).thenReturn("success");
@@ -221,7 +221,8 @@ class PullScannerTest {
 
   @Test
   void closedPullRequestsLoseTheirForkBranch() {
-    when(forgejo.closedPullBranches("spock")).thenReturn(List.of("git-agent/old"));
+    when(forgejo.closedPulls("spock"))
+        .thenReturn(List.of(new ForgejoClient.ClosedPull("git-agent/old", true)));
     when(forgejo.deleteForkBranch("spock", "git-agent/old")).thenReturn(true);
 
     scanner.workNext();
@@ -246,7 +247,8 @@ class PullScannerTest {
 
   @Test
   void aForkBranchAlreadyGoneAndNoCiLogFolder() {
-    when(forgejo.closedPullBranches("spock")).thenReturn(List.of("git-agent/gone"));
+    when(forgejo.closedPulls("spock"))
+        .thenReturn(List.of(new ForgejoClient.ClosedPull("git-agent/gone", false)));
     when(forgejo.checks("spock", "abc1234")).thenReturn("failure");
     props.getPulls().setCiLogs("");
 
