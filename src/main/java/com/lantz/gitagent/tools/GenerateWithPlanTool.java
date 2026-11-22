@@ -290,13 +290,12 @@ public class GenerateWithPlanTool {
     boolean accepted = lastAcceptance.accepted();
     git.run(
         treeDir,
-        "commit",
-        "-m",
-        "Implement: "
-            + description
-            + " [git-agent]"
-            + (accepted ? "" : " [max-retries]")
-            + (lastBuild.ok() ? "" : " [does-not-compile]"));
+        ToolSupport.commitArgs(
+            "Implement: ",
+            description,
+            " [git-agent]"
+                + (accepted ? "" : " [max-retries]")
+                + (lastBuild.ok() ? "" : " [does-not-compile]")));
 
     String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
     workspace.pushProposalBranch(treeDir, proposalBranch);

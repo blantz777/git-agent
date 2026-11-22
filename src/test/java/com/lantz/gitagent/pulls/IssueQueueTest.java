@@ -270,6 +270,27 @@ class IssueQueueTest {
   }
 
   @Test
+  void anIssueStartedThreeTimesWithoutFinishingGoesBack() {
+    when(forgejo.openIssues("spock", "git-agent"))
+        .thenReturn(List.of(issue("spock", 7, FORM, "in-progress")));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+    String claim = IssueQueue.CLAIM + ": `fix_issue` on `spock:master:src/A.java`.";
+    when(forgejo.comments("spock", 7))
+        .thenReturn(
+            List.of(
+                new ForgejoClient.Comment(1, "git-agent", claim),
+                new ForgejoClient.Comment(2, "brian", "go on"),
+                new ForgejoClient.Comment(3, "git-agent", claim),
+                new ForgejoClient.Comment(4, "git-agent", claim)));
+
+    queue.workNext();
+
+    assertThat(ran).isEmpty();
+    verify(forgejo).comment(eq("spock"), eq(7), contains("started this 3 times"));
+    verify(forgejo).setLabels("spock", 7, List.of("needs-you"));
+  }
+
+  @Test
   void anEmptyQueueDoesNothing() {
     when(forgejo.openIssues(anyString(), eq("git-agent"))).thenReturn(List.of());
 

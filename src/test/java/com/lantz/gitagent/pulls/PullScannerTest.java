@@ -68,7 +68,7 @@ class PullScannerTest {
     assertThat(scanner.workNext()).isFalse();
 
     verify(forgejo).setLabels("spock", 8, List.of("git-agent", "needs-you"));
-    verify(reviser, never()).revise(any(), any(), any(), any());
+    verify(reviser, never()).revise(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -95,7 +95,7 @@ class PullScannerTest {
   @Test
   void aSlashCommentIsRevisedAndAnswered() {
     comments.add(new Comment(140, "brian", "/git-agent rename it to Foo"));
-    when(reviser.revise("spock", PR, "rename it to Foo", "comment 140"))
+    when(reviser.revise("spock", PR, "rename it to Foo", "comment 140", "comment:140"))
         .thenReturn(new PullReviser.Outcome(true, "**Changed:** `A.java`"));
 
     assertThat(scanner.workNext()).isTrue();
@@ -116,13 +116,14 @@ class PullScannerTest {
   void aFailedCheckIsRepairedFromItsLog() throws Exception {
     when(forgejo.checks("spock", "abc1234")).thenReturn("failure");
     Files.writeString(logs.resolve("spock-abc1234.log"), "BUILD\nFooTest > bar() FAILED\n");
-    when(reviser.revise(eq("spock"), eq(PR), anyString(), eq("the failed check on abc1234")))
+    when(reviser.revise(
+            eq("spock"), eq(PR), anyString(), eq("the failed check on abc1234"), anyString()))
         .thenReturn(new PullReviser.Outcome(true, "fixed"));
 
     scanner.workNext();
 
     org.mockito.ArgumentCaptor<String> request = org.mockito.ArgumentCaptor.forClass(String.class);
-    verify(reviser).revise(eq("spock"), eq(PR), request.capture(), anyString());
+    verify(reviser).revise(eq("spock"), eq(PR), request.capture(), anyString(), anyString());
     assertThat(request.getValue()).contains("check failed").contains("FooTest > bar() FAILED");
     verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.marker("ci:abc1234")));
   }
@@ -133,7 +134,7 @@ class PullScannerTest {
 
     scanner.workNext();
 
-    verify(reviser, never()).revise(any(), any(), any(), any());
+    verify(reviser, never()).revise(any(), any(), any(), any(), any());
     verify(forgejo).comment(eq("spock"), eq(8), contains("can't read"));
     verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.marker("ci:abc1234")));
   }
@@ -141,14 +142,15 @@ class PullScannerTest {
   @Test
   void aRevisionThatChangesNothingOrFailsIsStillAnswered() {
     comments.add(new Comment(140, "brian", "/git-agent x"));
-    when(reviser.revise(any(), any(), any(), any()))
+    when(reviser.revise(any(), any(), any(), any(), any()))
         .thenReturn(new PullReviser.Outcome(false, "conflicts with master"));
 
     scanner.workNext();
 
     verify(forgejo).comment(eq("spock"), eq(8), contains("changed nothing"));
 
-    when(reviser.revise(any(), any(), any(), any())).thenThrow(new IllegalStateException("boom"));
+    when(reviser.revise(any(), any(), any(), any(), any()))
+        .thenThrow(new IllegalStateException("boom"));
     comments.add(new Comment(141, "brian", "/git-agent y"));
     comments.add(0, new Comment(139, "git-agent", PullTriage.marker("comment:140")));
 
@@ -167,7 +169,7 @@ class PullScannerTest {
     scanner.workNext();
 
     verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.CAP_MARKER));
-    verify(reviser, never()).revise(any(), any(), any(), any());
+    verify(reviser, never()).revise(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -176,12 +178,12 @@ class PullScannerTest {
         .thenReturn(List.of(new Review(3, "REQUEST_CHANGES", "Shorter", "brian", false)));
     when(forgejo.reviewComments("spock", 8, 3))
         .thenReturn(List.of(new ForgejoClient.LineComment("A.java", 4, "here")));
-    when(reviser.revise(any(), any(), any(), any()))
+    when(reviser.revise(any(), any(), any(), any(), any()))
         .thenReturn(new PullReviser.Outcome(true, "ok"));
 
     scanner.workNext();
 
-    verify(reviser).revise("spock", PR, "Shorter\n\n- A.java line 4: here", "review 3");
+    verify(reviser).revise("spock", PR, "Shorter\n\n- A.java line 4: here", "review 3", "review:3");
   }
 
   @Test

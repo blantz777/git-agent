@@ -68,6 +68,26 @@ class ToolSupportTest {
   }
 
   @Test
+  void commitArgs_shortOneLine_subjectOnly() {
+    assertThat(ToolSupport.commitArgs("Fix: ", " fix it \n", " [git-agent]"))
+        .containsExactly("commit", "-m", "Fix: fix it [git-agent]");
+  }
+
+  @Test
+  void commitArgs_longOrManyLines_firstLineCutAndBody() {
+    String many = "Fix the null\n\nIt happens when the list is empty.";
+    assertThat(ToolSupport.commitArgs("Fix: ", many, " [git-agent]"))
+        .containsExactly("commit", "-m", "Fix: Fix the null [git-agent]", "-m", many);
+    String longLine = "word ".repeat(30).strip();
+    String[] args = ToolSupport.commitArgs("Implement: ", longLine, " [git-agent]");
+    assertThat(args[2])
+        .startsWith("Implement: word")
+        .endsWith("… [git-agent]")
+        .hasSize("Implement: ".length() + ToolSupport.SUBJECT_MAX + " [git-agent]".length());
+    assertThat(args[4]).isEqualTo(longLine);
+  }
+
+  @Test
   void critics_runBoth() {
     String[] r =
         ToolSupport.critics(

@@ -34,6 +34,9 @@ public class IssueQueue {
   static final String PR_OPEN = "pr-open";
   static final String NEEDS_YOU = "needs-you";
 
+  /** How the comment claiming an issue starts ({@link Attempts}). */
+  static final String CLAIM = "git-agent is working on this";
+
   private static final Logger log = LoggerFactory.getLogger(IssueQueue.class);
 
   private final GitAgentProperties props;
@@ -163,13 +166,18 @@ public class IssueQueue {
       giveBack(issue, "git-agent can't run this issue as written. " + e.getMessage());
       return;
     }
+    String exhausted = Attempts.exhausted(forgejo, issue, props.getForgejo().getForkOwner(), CLAIM);
+    if (exhausted != null) {
+      giveBack(issue, exhausted);
+      return;
+    }
     try {
       boolean again = issue.has(IN_PROGRESS);
       forgejo.setLabels(issue.repo(), issue.number(), plus(issue.labels(), IN_PROGRESS));
       forgejo.comment(
           issue.repo(),
           issue.number(),
-          "git-agent is working on this"
+          CLAIM
               + (again ? " again (it restarted while working on it)" : "")
               + ": `"
               + job.tool()

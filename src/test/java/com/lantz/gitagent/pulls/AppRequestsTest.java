@@ -217,6 +217,21 @@ class AppRequestsTest {
   }
 
   @Test
+  void aRequestStartedThreeTimesWithoutFinishingGoesBack() {
+    when(forgejo.openIssues("app-requests", "git-agent"))
+        .thenReturn(List.of(request(9, FORM, "in-progress")));
+    ForgejoClient.Comment claim =
+        new ForgejoClient.Comment(1, "git-agent", AppRequests.CLAIM + " (`react+backend`).");
+    when(forgejo.comments("app-requests", 9)).thenReturn(List.of(claim, claim, claim));
+
+    assertThat(apps.workNext()).isTrue();
+
+    assertThat(asked).isEmpty();
+    verify(forgejo).comment(eq("app-requests"), eq(9), contains("started this 3 times"));
+    verify(forgejo).setLabels("app-requests", 9, List.of("needs-you"));
+  }
+
+  @Test
   void aFailedRunOrAMissingTypeGoesBackToYou() {
     when(forgejo.openIssues("app-requests", "git-agent"))
         .thenReturn(List.of(request(4, FORM)))

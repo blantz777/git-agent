@@ -208,7 +208,7 @@ public class PullScanner {
           "revise_pr",
           JsonNodeFactory.instance.objectNode().put("pr", pr.url()).put("for", what),
           () -> {
-            outcome[0] = reviser.revise(key, pr, revision, what);
+            outcome[0] = reviser.revise(key, pr, revision, what, task.answers());
             return outcome[0].summary();
           });
       reply(

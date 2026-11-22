@@ -80,6 +80,9 @@ public class PullReviser {
    */
   public record Outcome(boolean pushed, String summary) {}
 
+  /** The commit-message line naming what a revision answered. */
+  static final String ANSWERED = "git-agent-answered: ";
+
   private final GitWorkspace workspace;
   private final GitRunner git;
   private final OllamaChatModel planner;
@@ -119,14 +122,37 @@ public class PullReviser {
    * @param pr the pull request
    * @param request what was asked, or a failed check's output with what to do about it
    * @param what a few words for the commit subject, such as "review 41"
+   * @param answers the marker key of what this answers, such as {@code comment:12}; each commit
+   *     carries it as a {@code git-agent-answered:} line, so a revision whose reply was never
+   *     posted is recognised instead of being made again (git-agent#17)
    * @return what happened
    */
-  public Outcome revise(String repo, PullInfo pr, String request, String what) {
+  public Outcome revise(String repo, PullInfo pr, String request, String what, String answers) {
     File tree = workspace.checkoutFork(repo, pr.branch(), "revise-pr/" + GitWorkspace.newRunId());
     try {
+      String trailer = ANSWERED + answers;
+      String earlier =
+          git.run(tree, "log", "-1", "--format=%h", "--grep=^" + trailer + "$", "HEAD").strip();
+      if (!earlier.isEmpty()) {
+        return new Outcome(
+            true,
+            "**Commit:** `"
+                + earlier
+                + "`, pushed earlier: the reply to it couldn't be posted then, so nothing was"
+                + " changed again.");
+      }
       git.run(tree, "fetch", "--quiet", "upstream", pr.base());
       String base = git.run(tree, "rev-parse", "FETCH_HEAD").strip();
-      if (!git.test(tree, "merge", "--quiet", "--no-edit", base)) {
+      if (!git.test(
+          tree,
+          "merge",
+          "--quiet",
+          "--no-edit",
+          "-m",
+          "Merge " + pr.base() + " into " + pr.branch() + " [git-agent]",
+          "-m",
+          trailer,
+          base)) {
         git.test(tree, "merge", "--abort");
         return new Outcome(
             false,
@@ -169,7 +195,9 @@ public class PullReviser {
             "commit",
             "--quiet",
             "-m",
-            "Revise: " + what + " [git-agent]" + (build.ok() ? "" : " [does-not-compile]"));
+            "Revise: " + what + " [git-agent]" + (build.ok() ? "" : " [does-not-compile]"),
+            "-m",
+            trailer);
       }
       String sha = git.run(tree, "rev-parse", "--short", "HEAD").strip();
       git.run(tree, "push", "--quiet", "origin", "HEAD:refs/heads/" + pr.branch());

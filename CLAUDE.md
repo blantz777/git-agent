@@ -460,6 +460,14 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
 - **Handed back** (`needs-you`, the `git-agent` label removed, and a comment saying why): an issue
   it can't read, a run that failed, or one with nothing to propose. Add the label again to retry.
 - Nothing is kept on git-agent's disk; the labels are the state.
+- **Attempt limit (git-agent#17).** An issue (or app request) still labelled `in-progress` when the
+  worker takes it was left by a restart or crash mid-run. `Attempts` counts git-agent's claim
+  comments ("git-agent is working on this…", "git-agent is creating this app…") after its last other
+  comment on it, the starts that never finished; at 3 (`Attempts.MAX`) it goes back with
+  `needs-you` and a comment instead of being tried again. Comments it can't read count as none.
+- **Commit messages.** `fix_issue` and `generate_with_plan` commit with `Fix: ` / `Implement: ` and
+  the description's first line, cut to 72 characters (`ToolSupport.commitArgs`), then the tags; the
+  whole description is the body when the subject doesn't already say all of it.
 - **The scanner (phase C).** When no issue waits, the worker (`Worker`, every `poll-interval`)
   gives git-agent's open PRs a turn (`PullScanner`): it deletes the fork branch of each PR closed or
   merged, sets each open PR's labels to match its state (`ci-failing` when its newest commit's check
@@ -494,7 +502,10 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
   Direct `create_app` calls still only write `new/` (the run kit uses them); `enhance_app` and the
   scanner don't cover the `apps` repos yet. Settings: `git-agent.apps.*`.
 - **Markers instead of state.** Each reply carries a hidden `<!-- git-agent answered=ci:<sha> -->`,
-  `…=review:<id>` or `…=comment:<id>`, and nothing is answered twice. After `max-rounds` (5)
+  `…=review:<id>` or `…=comment:<id>`, and nothing is answered twice. The revision's commits carry
+  the same key as a `git-agent-answered: <key>` line (the merge of the base too), and
+  `PullReviser` first looks for it on the branch: a revision pushed before its reply failed to post
+  is answered with that commit instead of being made again (git-agent#17). After `max-rounds` (5)
   answers on a PR git-agent comments once (`<!-- git-agent cap -->`) and stops until a new
   `/git-agent` comment starts the count again.
 

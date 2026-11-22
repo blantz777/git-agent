@@ -39,6 +39,9 @@ public class AppRequests {
   /** Git's empty tree, the first commit of every app's {@code main}. */
   static final String EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+  /** How the comment claiming a request starts ({@link Attempts}). */
+  static final String CLAIM = "git-agent is creating this app";
+
   /** The longest report a pull request carries, in characters. */
   static final int MAX_BODY = 50_000;
 
@@ -153,12 +156,18 @@ public class AppRequests {
       giveBack(issue, "git-agent can't create this app as written. " + e.getMessage());
       return;
     }
+    String exhausted = Attempts.exhausted(forgejo, issue, props.getForgejo().getForkOwner(), CLAIM);
+    if (exhausted != null) {
+      giveBack(issue, exhausted);
+      return;
+    }
     try {
       forgejo.setLabels(issue.repo(), issue.number(), plus(issue.labels(), IssueQueue.IN_PROGRESS));
       forgejo.comment(
           issue.repo(),
           issue.number(),
-          "git-agent is creating this app (`"
+          CLAIM
+              + " (`"
               + request.type()
               + "`). It takes a while: an hour or more for an API with a web or mobile app.");
       String report =

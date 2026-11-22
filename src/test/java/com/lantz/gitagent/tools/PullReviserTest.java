@@ -80,7 +80,7 @@ class PullReviserTest {
         reviser(
                 p -> "1. " + GitFixture.FOO_PATH + " — call it primero\n",
                 p -> GitFixture.FOO.replace("one()", "primero()"))
-            .revise("demo", pr(), "Call it primero, not uno.", "the review");
+            .revise("demo", pr(), "Call it primero, not uno.", "the review", "comment:1");
 
     assertThat(outcome.pushed()).isTrue();
     assertThat(outcome.summary())
@@ -102,15 +102,41 @@ class PullReviserTest {
   }
 
   @Test
+  void aRevisionPushedEarlierIsNotMadeAgain() {
+    PullReviser first =
+        reviser(
+            p -> "1. " + GitFixture.FOO_PATH, p -> GitFixture.FOO.replace("one()", "primero()"));
+    assertThat(first.revise("demo", pr(), "Call it primero.", "comment 12", "comment:12").pushed())
+        .isTrue();
+    assertThat(fx.git.run(fork, "log", "-1", "--format=%B", BRANCH))
+        .contains("\n\ngit-agent-answered: comment:12");
+    String tip = fx.git.run(fork, "rev-parse", "--short", BRANCH).strip();
+    plannerPrompts.clear();
+
+    // The reply was never posted, so the scanner asks again: nothing new is made.
+    PullReviser.Outcome again = first.revise("demo", pr(), "Call it primero.", "x", "comment:12");
+    assertThat(again.pushed()).isTrue();
+    assertThat(again.summary()).contains("`" + tip + "`").contains("pushed earlier");
+    assertThat(plannerPrompts).isEmpty();
+    assertThat(fx.git.run(fork, "rev-parse", "--short", BRANCH).strip()).isEqualTo(tip);
+
+    // Another key whose number starts the same is a new request.
+    reviser(p -> "I would rather not.", p -> "x").revise("demo", pr(), "x", "x", "comment:1");
+    assertThat(plannerPrompts).hasSize(1);
+  }
+
+  @Test
   void theBaseBranchIsMergedInFirst() {
     fx.pushCommit("main", "NEWS.md", "news\n", "news on main");
 
     PullReviser.Outcome outcome =
         reviser(p -> "1. " + GitFixture.BAR_PATH, p -> GitFixture.BAR.replace("bar", "barra"))
-            .revise("demo", pr(), "Rename bar.", "the review");
+            .revise("demo", pr(), "Rename bar.", "the review", "comment:1");
 
     assertThat(outcome.pushed()).isTrue();
     assertThat(forkFile("NEWS.md")).isEqualTo("news\n");
+    assertThat(fx.git.run(fork, "log", "--format=%B", BRANCH))
+        .contains("Merge main into " + BRANCH + " [git-agent]\n\ngit-agent-answered: comment:1");
     assertThat(forkFile(GitFixture.BAR_PATH)).contains("barra");
   }
 
@@ -119,7 +145,8 @@ class PullReviserTest {
     fx.pushCommit("main", GitFixture.FOO_PATH, GitFixture.FOO.replace("one()", "eins()"), "eins");
 
     PullReviser.Outcome outcome =
-        reviser(p -> "1. " + GitFixture.FOO_PATH, p -> "x").revise("demo", pr(), "x", "x");
+        reviser(p -> "1. " + GitFixture.FOO_PATH, p -> "x")
+            .revise("demo", pr(), "x", "x", "comment:1");
 
     assertThat(outcome.pushed()).isFalse();
     assertThat(outcome.summary()).contains("conflicts").contains("`main`");
@@ -129,7 +156,7 @@ class PullReviserTest {
   @Test
   void noFilesNamedOrNoChangeMakesNoCommit() {
     PullReviser.Outcome none =
-        reviser(p -> "I would rather not.", p -> "x").revise("demo", pr(), "x", "x");
+        reviser(p -> "I would rather not.", p -> "x").revise("demo", pr(), "x", "x", "comment:1");
     assertThat(none.pushed()).isFalse();
     assertThat(none.summary())
         .contains("couldn't tell which files")
@@ -139,7 +166,7 @@ class PullReviserTest {
         reviser(
                 p -> "1. " + GitFixture.FOO_PATH + "\n2. ../escape.txt\n3. " + GitFixture.FOO_PATH,
                 p -> GitFixture.FOO.replace("one()", "uno()"))
-            .revise("demo", pr(), "x", "x");
+            .revise("demo", pr(), "x", "x", "comment:1");
     assertThat(same.pushed()).isFalse();
     assertThat(same.summary()).contains("no change");
     assertThat(coderPrompts).hasSize(1);
@@ -158,7 +185,7 @@ class PullReviserTest {
                     p.contains("failed to compile")
                         ? "class New { /* checked */ }"
                         : "class New {}")
-            .revise("demo", pr(), "Add New.", "the comment");
+            .revise("demo", pr(), "Add New.", "the comment", "comment:1");
 
     assertThat(outcome.pushed()).isTrue();
     assertThat(forkFile(path)).contains("checked");

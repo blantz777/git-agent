@@ -130,9 +130,8 @@ public class FixIssueTool {
     }
     git.run(
         treeDir,
-        "commit",
-        "-m",
-        "Fix: " + description + " [git-agent]" + (build.ok() ? "" : " [does-not-compile]"));
+        ToolSupport.commitArgs(
+            "Fix: ", description, " [git-agent]" + (build.ok() ? "" : " [does-not-compile]")));
     String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
     workspace.pushProposalBranch(treeDir, proposalBranch);
 

@@ -106,6 +106,30 @@ final class ToolSupport {
     }
   }
 
+  /** Longest description part of a commit subject, in characters (git-agent#17). */
+  static final int SUBJECT_MAX = 72;
+
+  /**
+   * The {@code git commit} arguments for a job described in free text: the subject is the prefix
+   * and the description's first line, cut to {@link #SUBJECT_MAX} characters, then the tags; the
+   * whole description is the body when the subject doesn't already say all of it.
+   *
+   * @param prefix such as {@code "Fix: "}
+   * @param description the job's description
+   * @param tags such as {@code " [git-agent]"}
+   * @return the arguments, starting with {@code commit}
+   */
+  static String[] commitArgs(String prefix, String description, String tags) {
+    String text = description.strip();
+    String first = text.lines().findFirst().orElse("").strip();
+    String line =
+        first.length() > SUBJECT_MAX ? first.substring(0, SUBJECT_MAX - 1).strip() + "…" : first;
+    String subject = prefix + line + tags;
+    return line.equals(text)
+        ? new String[] {"commit", "-m", subject}
+        : new String[] {"commit", "-m", subject, "-m", text};
+  }
+
   /** Markdown instructions for merging or discarding a proposal branch. */
   static String acceptDiscard(String proposalBranch) {
     return "To accept:\n```\ngit fetch origin && git merge origin/"

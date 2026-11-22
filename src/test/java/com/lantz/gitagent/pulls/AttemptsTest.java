@@ -1,0 +1,70 @@
+package com.lantz.gitagent.pulls;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.lantz.gitagent.forgejo.ForgejoClient;
+import com.lantz.gitagent.forgejo.ForgejoClient.Comment;
+import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
+import com.lantz.gitagent.forgejo.ForgejoException;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class AttemptsTest {
+
+  private static final String CLAIM = "git-agent is working on this";
+
+  private final ForgejoClient forgejo = mock(ForgejoClient.class);
+
+  private static Issue issue(String... labels) {
+    return new Issue("spock", 7, "t", "", List.of(labels), "u", "brian");
+  }
+
+  private static Comment by(String author, String body) {
+    return new Comment(1, author, body);
+  }
+
+  @Test
+  void onlyClaimsAfterGitAgentsLastOtherCommentCount() {
+    List<Comment> comments =
+        List.of(
+            by("git-agent", CLAIM + ": a"),
+            by("git-agent", "git-agent's run failed: x"),
+            by("git-agent", CLAIM + ": b"),
+            by("brian", CLAIM + " (quoted)"),
+            by("git-agent", CLAIM + " again"));
+    assertThat(Attempts.unfinished(comments, "git-agent", CLAIM)).isEqualTo(2);
+    assertThat(Attempts.unfinished(List.of(), "git-agent", CLAIM)).isZero();
+  }
+
+  @Test
+  void anIssueNotInProgressIsNeverExhausted() {
+    assertThat(Attempts.exhausted(forgejo, issue("git-agent"), "git-agent", CLAIM)).isNull();
+    verify(forgejo, never()).comments("spock", 7);
+  }
+
+  @Test
+  void belowTheLimitItIsTriedAgain() {
+    when(forgejo.comments("spock", 7))
+        .thenReturn(List.of(by("git-agent", CLAIM), by("git-agent", CLAIM)));
+    assertThat(Attempts.exhausted(forgejo, issue("in-progress"), "git-agent", CLAIM)).isNull();
+  }
+
+  @Test
+  void atTheLimitItGoesBack() {
+    when(forgejo.comments("spock", 7))
+        .thenReturn(
+            List.of(by("git-agent", CLAIM), by("git-agent", CLAIM), by("git-agent", CLAIM)));
+    assertThat(Attempts.exhausted(forgejo, issue("in-progress"), "git-agent", CLAIM))
+        .contains("started this 3 times");
+  }
+
+  @Test
+  void unreadableCommentsCountAsNoAttempts() {
+    when(forgejo.comments("spock", 7)).thenThrow(new ForgejoException("down", 500, null));
+    assertThat(Attempts.exhausted(forgejo, issue("in-progress"), "git-agent", CLAIM)).isNull();
+  }
+}
