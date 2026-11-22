@@ -534,11 +534,16 @@ downloads are thrown away with the clone.
 - *Process:* the build runs as an unprivileged guest user in a VM that is deleted afterwards;
   nothing it writes outside the shared folder survives. Inside the shared folder it can write
   anything, which is why the next guard checks what a revision commits.
-- *Not covered:* the cluster repos' `com.lantz:*` snapshots come from the Forgejo Maven registry
-  on the NAS with credentials, which the VM has neither of. A build check of an `ai` repo in the
-  sandbox fails to resolve them unless you set `allow-cidrs=10.0.0.254/32` and
-  `gradle-properties-dir` to a folder holding only a `gradle.properties` with a **read-only
-  package** token (the build can read it). create_app's apps need neither.
+- *The ai repos' builds* (since 2026-11-22): their `com.lantz:*` snapshots come from the Forgejo
+  Maven registry on the NAS. `allow-cidrs=10.0.0.254/32:3000` opens only Forgejo's HTTP port on the
+  NAS (the guest firewall takes the `:port`; Softnet the address), and
+  `gradle-properties-dir=~/ai-env/git-agent/sandbox-gradle` holds a `gradle.properties` with a
+  **read:package** token (`forgejoMavenUser`, `forgejoMavenToken`; the build can read it, so the
+  token allows nothing else). Without the file the folder isn't shared and those builds fail to
+  resolve. Sibling builds (`../build-logic`) are shared read-only, but Gradle must write in an
+  included build and stops silently when it can't, so as root the guest copies each one to its
+  own disk and bind-mounts the copy over the shared path (`readOnlyCopiesCommand`); the host's
+  folder is never written. Checked: mcpsample built and passed its 39 tests in a VM (51 s).
 
 **Setup (once, on defiant, as the user git-agent runs as):**
 1. Install Tart. It moved from `cirruslabs/cli` to `openai/tools`, and Homebrew 7 needs a tap's

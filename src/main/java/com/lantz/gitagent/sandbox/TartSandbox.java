@@ -158,6 +158,13 @@ public class TartSandbox {
           return failed("Sandbox: could not open allow-cidrs in the guest firewall: " + text(fw));
         }
       }
+      List<String> copies = readOnlyCopiesCommand(vm, mounts);
+      if (!copies.isEmpty()) {
+        ProcessRunner.Result cp = tart(copies, cfg.getBootTimeout());
+        if (!cp.succeeded()) {
+          return failed("Sandbox: could not copy the read-only builds in the guest: " + text(cp));
+        }
+      }
       long booted = System.nanoTime();
       String cwd = guestPath(root, abs);
       ProcessRunner.Result r = tart(execCommand(vm, script(cwd, command, env)), timeout);
@@ -218,6 +225,50 @@ public class TartSandbox {
     }
     script.append("true");
     return List.of("exec", vm, "sudo", "-n", "sh", "-c", script.toString());
+  }
+
+  /**
+   * The {@code tart exec} command (as root) that gives the build a writable copy of each sibling
+   * build shared read-only ({@code ../build-logic}), or none. Gradle writes into an included
+   * build's folder ({@code .gradle/}, {@code build/}) and stops without a word when it can't
+   * (2026-11-22: every ai repo's build check in the sandbox ended after 3 s). The copy, owned by
+   * the build user, is bind-mounted over the shared path, so the host's folder stays read-only and
+   * untouched.
+   */
+  List<String> readOnlyCopiesCommand(String vm, Map<String, File> mounts) {
+    StringBuilder script = new StringBuilder("set -e; ");
+    boolean any = false;
+    for (String name : mounts.keySet()) {
+      if (WORK.equals(name) || GRADLE_PROPS.equals(name)) {
+        continue;
+      }
+      String shared = MOUNT + "/" + name;
+      String copy = "/var/lib/git-agent-builds/" + name;
+      script
+          .append("mkdir -p /var/lib/git-agent-builds; rm -rf ")
+          .append(quote(copy))
+          .append("; cp -a ")
+          .append(quote(shared))
+          .append(' ')
+          .append(quote(copy))
+          .append("; chown -R ")
+          .append(
+              props.getSandbox().getUser() == null || props.getSandbox().getUser().isBlank()
+                  ? "root"
+                  : props.getSandbox().getUser().strip())
+          .append(' ')
+          .append(quote(copy))
+          .append("; mount --bind ")
+          .append(quote(copy))
+          .append(' ')
+          .append(quote(shared))
+          .append("; ");
+      any = true;
+    }
+    if (!any) {
+      return List.of();
+    }
+    return List.of("exec", vm, "sudo", "-n", "sh", "-c", script.append("true").toString());
   }
 
   /**

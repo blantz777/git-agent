@@ -153,6 +153,43 @@ class TartSandboxTest {
             "exec "
                 + vm
                 + " sudo -n sh -c iptables -I GIT_AGENT_SANDBOX -d 10.0.0.254/32 -j ACCEPT; true");
+    assertThat(calls)
+        .anyMatch(
+            c ->
+                c.startsWith("exec " + vm + " sudo -n sh -c set -e; ")
+                    && c.contains(
+                        "cp -a '/mnt/shared/build-logic' '/var/lib/git-agent-builds/build-logic'")
+                    && c.contains("chown -R root ")
+                    && c.contains(
+                        "mount --bind '/var/lib/git-agent-builds/build-logic'"
+                            + " '/mnt/shared/build-logic'")
+                    && !c.contains("gradle-props'"));
+  }
+
+  @Test
+  void readOnlyCopiesForTheBuildUserAndNoneWithoutSiblings() throws Exception {
+    Map<String, File> mounts = new java.util.LinkedHashMap<>();
+    mounts.put("work", repo);
+    assertThat(sandbox.readOnlyCopiesCommand("vm", mounts)).isEmpty();
+    mounts.put("gradle-props", repo);
+    assertThat(sandbox.readOnlyCopiesCommand("vm", mounts)).isEmpty();
+    mounts.put("build-logic", repo);
+    props.getSandbox().setUser("build");
+    assertThat(sandbox.readOnlyCopiesCommand("vm", mounts).get(6))
+        .contains("chown -R build '/var/lib/git-agent-builds/build-logic'");
+    props.getSandbox().setUser(null);
+    assertThat(sandbox.readOnlyCopiesCommand("vm", mounts).get(6)).contains("chown -R root ");
+  }
+
+  @Test
+  void aFailedCopyFailsTheBuild() throws Exception {
+    tart.mark("failcopy", "");
+    Files.writeString(repo.toPath().resolve("settings.gradle"), "includeBuild '../build-logic'\n");
+    Files.createDirectories(repo.toPath().resolveSibling("build-logic"));
+    ProcessRunner.Result r = sandbox.run(repo, "x", Map.of(), Duration.ofMinutes(1));
+    assertThat(r.exitCode()).isEqualTo(-1);
+    assertThat(r.stderr()).contains("could not copy the read-only builds in the guest");
+    assertThat(tart.calls()).noneMatch(c -> c.contains(" -u build "));
   }
 
   @Test

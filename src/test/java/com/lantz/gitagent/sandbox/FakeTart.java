@@ -8,9 +8,9 @@ import java.util.List;
 /**
  * A fake {@code tart} command for tests: a shell script that logs each call and acts on marker
  * files in its folder ({@code failclone}, {@code failrun}, {@code noboot}, {@code faildelete},
- * {@code noversion}, {@code slow}, {@code exitcode}, {@code failfirewall}). {@code tart run} waits
- * until {@code tart stop} is called; {@code tart exec} of the build prints a path under the VM's
- * shared folder.
+ * {@code noversion}, {@code slow}, {@code exitcode}, {@code failfirewall}, {@code failcopy}).
+ * {@code tart run} waits until {@code tart stop} is called; {@code tart exec} of the build prints a
+ * path under the VM's shared folder.
  */
 public final class FakeTart {
 
@@ -52,7 +52,10 @@ public final class FakeTart {
             + "  delete) if [ -f \"$D/faildelete\" ]; then echo 'busy' >&2; exit 1; fi ;;\n"
             + "  exec) if [ \"$3\" = true ]; then if [ -f \"$D/noboot\" ]; then exit 1; fi;"
             + " exit 0; fi\n"
-            + "        if [ \"$3 $4 $5\" = 'sudo -n sh' ]; then if [ -f \"$D/failfirewall\" ]; then"
+            + "        if [ \"$3 $4 $5\" = 'sudo -n sh' ]; then\n"
+            + "          case \"$7\" in *'mount --bind'*) if [ -f \"$D/failcopy\" ]; then"
+            + " echo 'cp: no space' >&2; exit 1; fi; exit 0 ;; esac\n"
+            + "          if [ -f \"$D/failfirewall\" ]; then"
             + " echo 'iptables: no chain' >&2; exit 1; fi; exit 0; fi\n"
             + "        if [ -f \"$D/slow\" ]; then sleep 5; fi\n"
             + "        echo '/mnt/shared/work/src/A.java:3: error: boom'\n"
