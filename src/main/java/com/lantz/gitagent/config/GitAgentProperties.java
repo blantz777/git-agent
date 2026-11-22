@@ -264,6 +264,26 @@ public class GitAgentProperties {
         "./gradlew compileJava compileTestJava -PskipFrontend --console=plain -q";
     private Duration timeout = Duration.ofMinutes(15);
     private String includedBranch = "master";
+    private String checkCommand = "./gradlew check -PskipFrontend --console=plain -q";
+
+    /**
+     * Returns the command run after {@link #getCommand()} passes: the repo's tests, PMD and
+     * coverage gate, as CI runs them (git-agent#14). Blank: only the compile check runs.
+     *
+     * @return the command, or blank
+     */
+    public String getCheckCommand() {
+      return checkCommand;
+    }
+
+    /**
+     * Sets the command run after the compile check passes.
+     *
+     * @param checkCommand the command, or blank for none
+     */
+    public void setCheckCommand(String checkCommand) {
+      this.checkCommand = checkCommand;
+    }
 
     /**
      * Returns whether build verification runs at all.

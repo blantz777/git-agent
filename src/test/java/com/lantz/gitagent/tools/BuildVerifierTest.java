@@ -15,7 +15,12 @@ class BuildVerifierTest {
   @TempDir Path tmp;
 
   private BuildVerifier verifier(String command, Duration timeout, boolean enabled) {
+    return verifier(command, "", timeout, enabled);
+  }
+
+  private BuildVerifier verifier(String command, String check, Duration timeout, boolean enabled) {
     GitAgentProperties p = new GitAgentProperties();
+    p.getVerify().setCheckCommand(check);
     p.getVerify().setCommand(command);
     p.getVerify().setTimeout(timeout);
     p.getVerify().setEnabled(enabled);
@@ -59,6 +64,44 @@ class BuildVerifierTest {
     assertThat(r.ok()).isTrue();
     assertThat(r.summary()).isEqualTo("**Build check:** passed");
     assertThat(BuildVerifier.failureSection(r)).isEmpty();
+  }
+
+  @Test
+  void theCheckRunsAfterTheCompileAndItsFailureIsTaggedApart() {
+    BuildVerifier.Result r =
+        verifier("echo compiled", "echo test failed >&2; exit 1", Duration.ofSeconds(30), true)
+            .verify(tmp.toFile());
+    assertThat(r.status()).isEqualTo(BuildVerifier.Status.FAILED);
+    assertThat(r.checkStage()).isTrue();
+    assertThat(r.output()).isEqualTo("test failed");
+    assertThat(r.failureTag()).isEqualTo(" [check-fails]");
+    assertThat(r.summary()).contains("compiles, but the repo's check FAILED");
+    assertThat(BuildVerifier.coderFeedback(r))
+        .startsWith("The previous version compiles, but the repo's check failed")
+        .endsWith("Build output:\ntest failed");
+  }
+
+  @Test
+  void aCompileFailureSkipsTheCheck() {
+    BuildVerifier.Result r =
+        verifier("echo nope; exit 1", "echo checked > checked.txt", Duration.ofSeconds(30), true)
+            .verify(tmp.toFile());
+    assertThat(r.checkStage()).isFalse();
+    assertThat(r.failureTag()).isEqualTo(" [does-not-compile]");
+    assertThat(tmp.resolve("checked.txt")).doesNotExist();
+  }
+
+  @Test
+  void aPassingCheckPassesAndTagsNothing() {
+    BuildVerifier.Result r =
+        verifier("true", "echo all green", Duration.ofSeconds(30), true).verify(tmp.toFile());
+    assertThat(r.ok()).isTrue();
+    assertThat(r.output()).isEqualTo("all green");
+    assertThat(r.failureTag()).isEmpty();
+    GitAgentProperties p = new GitAgentProperties();
+    p.getVerify().setCheckCommand(null);
+    p.getVerify().setCommand("echo only compile");
+    assertThat(new BuildVerifier(p).verify(tmp.toFile()).output()).isEqualTo("only compile");
   }
 
   @Test

@@ -70,6 +70,7 @@ class BuildVerifierIncludedBuildTest {
     Files.writeString(tree.toPath().resolve("check.sh"), "cat ../build-logic/PLUGIN.txt\n");
     BuildVerifier verifier = new BuildVerifier(fx.props, fx.workspace);
     fx.props.getVerify().setCommand("sh check.sh");
+    fx.props.getVerify().setCheckCommand("");
     fx.props.getVerify().setTimeout(Duration.ofSeconds(30));
 
     BuildVerifier.Result result = verifier.verify(tree);

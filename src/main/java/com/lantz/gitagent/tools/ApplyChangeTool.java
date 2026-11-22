@@ -136,11 +136,7 @@ public class ApplyChangeTool {
       BuildVerifier.Result build = verifier.verify(treeDir);
       String subject =
           message == null || message.isBlank() ? "Apply reviewed change" : message.strip();
-      git.run(
-          treeDir,
-          "commit",
-          "-m",
-          subject + " [git-agent apply]" + (build.ok() ? "" : " [does-not-compile]"));
+      git.run(treeDir, "commit", "-m", subject + " [git-agent apply]" + build.failureTag());
       String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
       boolean viaPull = pulls != null && pulls.enabled();
       if (viaPull) {

@@ -63,6 +63,9 @@ cat > /home/build/.gradle/gradle.properties <<'GRADLE'
 org.gradle.java.installations.paths=/opt/jdk-21,/opt/jdk-27
 org.gradle.java.installations.auto-detect=false
 org.gradle.daemon=false
+# Wins over a project's own gradle.properties: Ai-router's names the host's SDKMAN JDK, which
+# doesn't exist here, and every build of it failed at once (2026-11-22).
+org.gradle.java.home=/opt/jdk-27
 GRADLE
 chown build:build /home/build/.gradle/gradle.properties
 # Git refuses a repo owned by another uid; the shared folder's owner is the host's.

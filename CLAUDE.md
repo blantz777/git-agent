@@ -738,6 +738,7 @@ app requests use) and `runs-dir/reports` are left alone.
 | `git-agent.report-max-diff-lines` | `300` | Diff / generated-code lines per report section; full change is on the branch |
 | `git-agent.verify.enabled` | `true` | Build check before write-back commits |
 | `git-agent.verify.command` | `./gradlew compileJava compileTestJava -PskipFrontend --console=plain -q` | Run via `sh -c` in the clone root; skipped if it starts with `./` and that file is absent |
+| `git-agent.verify.check-command` | `./gradlew check -PskipFrontend --console=plain -q` | Run after `command` passes: the repo's tests, PMD and coverage gate, as CI runs them (git-agent#14, 2026-11-22). Its failure goes back to the coder like a compile error, and a commit still failing it is tagged `[check-fails]` (`[does-not-compile]` stays for compile failures). Blank: compile only |
 | `git-agent.verify.timeout` | `PT15M` | Build is killed and counted as failed after this |
 | `git-agent.verify.included-branch` | `master` | Branch of a sibling build a repo includes (`includeBuild '../build-logic'`). Before the check, `BuildVerifier` links `work/<repo>/<tool>/<name>` to a shared clone `{workspace}/included/<name>` (`GitWorkspace.includedBuild`: from the server, reset at most every 60 s). Without it every app repo's check failed with "Included build … does not exist" (found 2026-11-11) |
 
@@ -976,9 +977,11 @@ object store every clone hard-links from, so a run costs one `git fetch` plus a 
     tool parses its ref with `GitRef`, resolves paths with `GitRef.resolveInside`, and never
     passes caller text to git where it could be read as an option.
 
-11. **Verify generated code before committing** — write-back tools compile with `BuildVerifier`
-    and feed compiler output back to the Coder once (`generate_with_plan`: as the rework feedback).
-    Code that still fails is committed anyway but tagged `[does-not-compile]`, matching the
+11. **Verify generated code before committing** — write-back tools compile with `BuildVerifier`,
+    then run the repo's `check` (tests, PMD, coverage; `verify.check-command`, git-agent#14), and
+    feed the failing output back to the Coder once (`generate_with_plan`: as the rework feedback).
+    Code that still fails is committed anyway but tagged `[does-not-compile]` (or `[check-fails]`
+    when it compiles), matching the
     `[max-retries]` approach: the human always gets the best attempt plus the reason.
 
 12. **Status from an in-memory tracker, not logs or a database** — `ToolRunTracker` wraps every

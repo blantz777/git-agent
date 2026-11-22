@@ -131,9 +131,7 @@ public class FixIssueTool {
       return "No changes — Coder produced identical content. The issue may already be fixed.";
     }
     git.run(
-        treeDir,
-        ToolSupport.commitArgs(
-            "Fix: ", description, " [git-agent]" + (build.ok() ? "" : " [does-not-compile]")));
+        treeDir, ToolSupport.commitArgs("Fix: ", description, " [git-agent]" + build.failureTag()));
     String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
     workspace.pushProposalBranch(treeDir, proposalBranch);
 

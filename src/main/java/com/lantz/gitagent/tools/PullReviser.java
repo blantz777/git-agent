@@ -222,7 +222,7 @@ public class PullReviser {
             "commit",
             "--quiet",
             "-m",
-            "Revise: " + what + " [git-agent]" + (build.ok() ? "" : " [does-not-compile]"),
+            "Revise: " + what + " [git-agent]" + build.failureTag(),
             "-m",
             trailer);
       }

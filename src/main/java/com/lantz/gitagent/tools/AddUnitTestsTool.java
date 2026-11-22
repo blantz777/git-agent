@@ -168,11 +168,7 @@ public class AddUnitTestsTool {
         testPaths.size() == 1
             ? "Add unit tests for " + testPaths.get(0)
             : "Add unit tests for " + testPaths.size() + " classes";
-    git.run(
-        treeDir,
-        "commit",
-        "-m",
-        subject + " [git-agent]" + (build.ok() ? "" : " [does-not-compile]"));
+    git.run(treeDir, "commit", "-m", subject + " [git-agent]" + build.failureTag());
     String sha = git.run(treeDir, "rev-parse", "HEAD").strip();
     workspace.pushProposalBranch(treeDir, proposalBranch);
 

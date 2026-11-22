@@ -110,7 +110,30 @@ public class BuildVerifier {
    * @param status outcome
    * @param output the last {@value #OUTPUT_TAIL_LINES} lines of build output, or the skip reason
    */
-  public record Result(Status status, String output) {
+  public record Result(Status status, String output, boolean checkStage) {
+
+    /**
+     * A result of the compile stage (or a skip).
+     *
+     * @param status outcome
+     * @param output the build output, or the skip reason
+     */
+    public Result(Status status, String output) {
+      this(status, output, false);
+    }
+
+    /**
+     * The commit-subject tag for this result: none when it passed, {@code [check-fails]} when it
+     * compiles but the tests, PMD or coverage failed, {@code [does-not-compile]} otherwise.
+     *
+     * @return the tag with a leading space, or empty
+     */
+    public String failureTag() {
+      if (ok()) {
+        return "";
+      }
+      return checkStage ? " [check-fails]" : " [does-not-compile]";
+    }
 
     /**
      * Returns {@code true} unless the build ran and failed.
@@ -129,7 +152,11 @@ public class BuildVerifier {
     public String summary() {
       return switch (status) {
         case PASSED -> "**Build check:** passed";
-        case FAILED -> "**Build check:** FAILED — see build output below";
+        case FAILED ->
+            checkStage
+                ? "**Build check:** compiles, but the repo's check FAILED (tests, PMD or coverage)"
+                    + " — see build output below"
+                : "**Build check:** FAILED — see build output below";
         case SKIPPED -> "**Build check:** skipped (" + output + ")";
       };
     }
@@ -154,7 +181,15 @@ public class BuildVerifier {
       }
     }
     linkIncludedBuilds(treeDir);
-    return run(treeDir, command, cfg.getTimeout(), Map.of());
+    Result compiled = run(treeDir, command, cfg.getTimeout(), Map.of());
+    String check = cfg.getCheckCommand() == null ? "" : cfg.getCheckCommand().strip();
+    if (!compiled.ok() || check.isEmpty()) {
+      return compiled;
+    }
+    // Then what CI runs: the tests, PMD and the coverage gate (git-agent#14). A change that only
+    // compiles used to be pushed, and CI found the failing test an hour later.
+    Result checked = run(treeDir, check, cfg.getTimeout(), Map.of());
+    return new Result(checked.status(), checked.output(), true);
   }
 
   /**
@@ -316,7 +351,12 @@ public class BuildVerifier {
    * @return feedback text to append to a coder prompt
    */
   static String coderFeedback(Result result) {
-    return "The previous version failed to compile. Build output:\n"
-        + LlmText.truncateLines(result.output(), OUTPUT_TAIL_LINES, "the build log");
+    String what =
+        result.checkStage()
+            ? "The previous version compiles, but the repo's check failed: its tests, PMD rules or"
+                + " coverage gate. Fix what the output names; change a test only when it tests"
+                + " behaviour the change was meant to alter. Build output:\n"
+            : "The previous version failed to compile. Build output:\n";
+    return what + LlmText.truncateLines(result.output(), OUTPUT_TAIL_LINES, "the build log");
   }
 }
