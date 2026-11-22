@@ -551,9 +551,6 @@ All properties in `src/main/resources/application.properties`.
 
 ### Disk prune (`git-agent.prune.*`, git-agent#19)
 
-Shipped with `git-agent.prune.enabled=false`: its first pass would remove about 5.8 GB of old app
-runs, so it is turned on once that has been looked at.
-
 `DiskPruner` runs `initial-delay` (`PT2M`) after startup and then every `interval` (`PT24H`). Under
 `runs-dir/apps/<run>/<app>/` (the run kit's copies, `runs/queue_runs.sh`) it keeps each app's
 newest `keep-runs` runs, by the run folder's number (`run41`, `queue54`) and then its time, removes
