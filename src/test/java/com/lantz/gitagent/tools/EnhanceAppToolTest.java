@@ -208,6 +208,65 @@ class EnhanceAppToolTest {
         .contains("http://localhost:9200");
   }
 
+  private static final String BOOT3_BUILD =
+      "plugins {\n    id(\"org.springframework.boot\") version \"3.5.16\"\n}\n"
+          + "dependencies {\n"
+          + "    implementation(\"org.springframework.boot:spring-boot-starter-web\")\n"
+          + "    testImplementation(\"org.springframework.boot:spring-boot-starter-test\")\n}\n";
+
+  private File boot3App() throws Exception {
+    return app(
+        "farm-api",
+        Map.of(
+            "build.gradle.kts",
+            BOOT3_BUILD,
+            "src/test/java/p/ATest.java",
+            "import org.springframework.boot.test.mock.mockito.MockBean;\n"
+                + "class ATest { @MockBean S s; }\n"),
+        scaffold("A farm"));
+  }
+
+  @Test
+  @DisplayName("a Boot 3 backend moves to Boot 4 in its own commit before the change")
+  void bootMigration() throws Exception {
+    props.getCreateApp().setBuildEnabled(true);
+    props.getCreateApp().setRepairRounds(0);
+    props.getCreateApp().setBackendBuildCommand("true");
+    File repo = boot3App();
+
+    String report =
+        tool(p -> "1. src/main/java/p/B.java — new", p -> "class B {}").enhanceApp("farm-api", "b");
+
+    assertThat(git.run(repo, "log", "--format=%s", "-2"))
+        .isEqualTo("feat: b [git-agent]\nbuild: Spring Boot 3.5.16 → 4.2.0 [git-agent]\n");
+    assertThat(Files.readString(repo.toPath().resolve("build.gradle.kts")))
+        .contains("version \"4.2.0\"")
+        .contains("spring-boot-starter-webmvc-test");
+    assertThat(Files.readString(repo.toPath().resolve("src/test/java/p/ATest.java")))
+        .contains("@MockitoBean");
+    assertThat(report).contains("**Spring Boot:** moved from 3.5.16 to 4.2.0 in `");
+    assertThat(plannerPrompts.get(0)).contains("Spring Boot 4.2.0").contains("not 3");
+  }
+
+  @Test
+  @DisplayName("a Boot 4 move that doesn't build is undone and the app enhanced on Boot 3")
+  void bootMigrationThatFails() throws Exception {
+    props.getCreateApp().setBuildEnabled(true);
+    props.getCreateApp().setRepairRounds(0);
+    props.getCreateApp().setBackendBuildCommand("echo broken; exit 1");
+    File repo = boot3App();
+
+    String report =
+        tool(p -> "1. src/main/java/p/B.java — new", p -> "class B {}").enhanceApp("farm-api", "b");
+
+    assertThat(git.run(repo, "log", "--format=%s"))
+        .doesNotContain("Spring Boot 3.5.16 →")
+        .startsWith("feat: b [git-agent] [does-not-compile]");
+    assertThat(Files.readString(repo.toPath().resolve("build.gradle.kts"))).isEqualTo(BOOT3_BUILD);
+    assertThat(report).contains("**Spring Boot:** stays on 3.5.16: the move to 4.2.0");
+    assertThat(plannerPrompts.get(0)).contains("Spring Boot 3.5.16").doesNotContain("not 3:");
+  }
+
   @Test
   @DisplayName("refusals: bad name, no description, unknown app, empty folder, dirty, not git")
   void refusals() throws Exception {

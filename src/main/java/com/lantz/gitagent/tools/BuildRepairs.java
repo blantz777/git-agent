@@ -554,15 +554,24 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
-  // javac: "A.java:14: error: package tools.jackson.databind does not exist" (Jackson 3).
+  // javac: "A.java:14: error: package tools.jackson.databind does not exist" (Jackson 3 on Boot 3).
   private static final Pattern JACKSON3_ERROR =
       Pattern.compile(
           "(\\S+\\.java):\\d+: error: package tools\\.jackson\\.[\\w.]+ does not exist");
 
+  // javac: "A.java:5: error: package com.fasterxml.jackson.databind does not exist" (Jackson 2 on
+  // Boot 4). Only databind and core moved: the annotations stay in
+  // com.fasterxml.jackson.annotation.
+  private static final Pattern JACKSON2_ERROR =
+      Pattern.compile(
+          "(\\S+\\.java):\\d+: error: package com\\.fasterxml\\.jackson\\.(?:databind|core)[\\w.]*"
+              + " does not exist");
+
   /**
-   * Turns Jackson 3 imports ({@code tools.jackson.…}) into Jackson 2's ({@code
-   * com.fasterxml.jackson.…}) in a file javac can't compile for them: Spring Boot 3 ships Jackson 2
-   * (run 24: a controller test imported {@code tools.jackson.databind.ObjectMapper}).
+   * Puts a file's Jackson imports on the Jackson the app's Spring Boot ships, in a file javac can't
+   * compile for them. Spring Boot 3 ships Jackson 2 (run 24: a controller test imported {@code
+   * tools.jackson.databind.ObjectMapper}); Boot 4 ships Jackson 3, where databind and core moved to
+   * {@code tools.jackson} and {@code JsonProcessingException} became {@code JacksonException}.
    *
    * @param buildOutput the failed build's output
    * @param files the project's files; changed files are updated here
@@ -571,24 +580,83 @@ final class BuildRepairs {
   static ImportFixer.Fixes jackson2Imports(String buildOutput, Map<String, String> files) {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
-    Matcher m = JACKSON3_ERROR.matcher(buildOutput == null ? "" : buildOutput);
+    boolean boot4 = boot4(files);
+    Matcher m =
+        (boot4 ? JACKSON2_ERROR : JACKSON3_ERROR).matcher(buildOutput == null ? "" : buildOutput);
     while (m.find()) {
       String path = projectPath(m.group(1), files);
       if (path == null || changed.containsKey(path)) {
         continue;
       }
+      String content = files.get(path);
       String fixed =
-          files
-              .get(path)
-              .replaceAll(
+          boot4
+              ? content
+                  .replace(
+                      "com.fasterxml.jackson.core.JsonProcessingException",
+                      "tools.jackson.core.JacksonException")
+                  .replaceAll("\\bJsonProcessingException\\b", "JacksonException")
+                  .replaceAll(
+                      "(?m)^import (static )?com\\.fasterxml\\.jackson\\.(databind|core)\\.",
+                      "import $1tools.jackson.$2.")
+              : content.replaceAll(
                   "(?m)^import (static )?tools\\.jackson\\.", "import $1com.fasterxml.jackson.");
-      if (!fixed.equals(files.get(path))) {
+      if (!fixed.equals(content)) {
         changed.put(path, fixed);
-        notes.add(path + ": Jackson 2 imports (Spring Boot 3), not tools.jackson");
+        notes.add(
+            path
+                + (boot4
+                    ? ": Jackson 3 imports (Spring Boot 4), not com.fasterxml.jackson"
+                    : ": Jackson 2 imports (Spring Boot 3), not tools.jackson"));
       }
     }
     files.putAll(changed);
     return new ImportFixer.Fixes(changed, notes);
+  }
+
+  /**
+   * Turns {@code @MockBean} and {@code @SpyBean} into {@code @MockitoBean} and
+   * {@code @MockitoSpyBean} in an app on Spring Boot 4, which removed the old ones (models trained
+   * on Boot 3 still write them).
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes mockitoBeans(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (!boot4(files)) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java")
+          || content == null
+          || !(content.contains("@MockBean") || content.contains("@SpyBean"))) {
+        continue;
+      }
+      String fixed =
+          content
+              .replace(
+                  "org.springframework.boot.test.mock.mockito.MockBean",
+                  "org.springframework.test.context.bean.override.mockito.MockitoBean")
+              .replace(
+                  "org.springframework.boot.test.mock.mockito.SpyBean",
+                  "org.springframework.test.context.bean.override.mockito.MockitoSpyBean")
+              .replaceAll("@MockBean\\b", "@MockitoBean")
+              .replaceAll("@SpyBean\\b", "@MockitoSpyBean");
+      if (!fixed.equals(content)) {
+        changed.put(e.getKey(), fixed);
+        notes.add(e.getKey() + ": @MockBean → @MockitoBean (Spring Boot 4)");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // Whether the project's build file puts it on Spring Boot 4 or later.
+  private static boolean boot4(Map<String, String> files) {
+    return AppGenerator.isBoot4(AppGenerator.bootVersion(files, null));
   }
 
   private static final Pattern NAMED_APP =
@@ -1805,6 +1873,11 @@ final class BuildRepairs {
   static ImportFixer.Fixes javaTimeJson(String buildOutput, Map<String, String> files) {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
+    if (boot4(files)) {
+      // Jackson 3 (Boot 4) reads and writes java.time as ISO strings already, and the mapper
+      // below is Jackson 2's.
+      return new ImportFixer.Fixes(changed, notes);
+    }
     Set<String> failing = new LinkedHashSet<>();
     Matcher m = JAVA_TIME_FAILURE.matcher(buildOutput == null ? "" : buildOutput);
     while (m.find()) {
@@ -2885,6 +2958,10 @@ final class BuildRepairs {
   static ImportFixer.Fixes autoConfiguredMockMvc(Map<String, String> files) {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
+    String autoConfigureMockMvc =
+        boot4(files)
+            ? "org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc"
+            : "org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc";
     for (Map.Entry<String, String> e : files.entrySet()) {
       String content = e.getValue();
       if (!e.getKey().endsWith(".java")
@@ -2900,7 +2977,9 @@ final class BuildRepairs {
             e.getKey(),
             content.substring(0, m.start())
                 + m.group(1)
-                + "@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc\n"
+                + "@"
+                + autoConfigureMockMvc
+                + "\n"
                 + content.substring(m.start()));
         notes.add(e.getKey() + ": @AutoConfigureMockMvc (the test autowires MockMvc)");
       }

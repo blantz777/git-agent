@@ -314,7 +314,19 @@ class AppDocsTest {
         .contains("Spring's `ObjectMapper`")
         .contains("at least 90% of lines")
         .contains("change `openapi.yaml` and tasks-web together")
+        .doesNotContain("Spring Boot 4:")
         .doesNotContain("TaskServiceTest");
+  }
+
+  @Test
+  void backendClaudeMdOnBoot4() {
+    Map<String, String> files = apiFiles();
+    files.put("build.gradle.kts", BUILD.replace("3.5.16", "4.2.0"));
+    String claude = AppDocs.docs(api(CONTRACT, TASKS), files, "tasks-web").get("CLAUDE.md");
+
+    assertThat(claude)
+        .contains("Spring Boot 4: `@WebMvcTest`")
+        .contains("`tools.jackson.databind.ObjectMapper`");
   }
 
   @Test

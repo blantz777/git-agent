@@ -88,7 +88,7 @@ final class CrudBackend {
         + "import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;\n\n"
         + "import org.junit.jupiter.api.Test;\n"
         + "import org.springframework.beans.factory.annotation.Autowired;\n"
-        + "import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;\n"
+        + "import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;\n"
         + "import org.springframework.boot.test.context.SpringBootTest;\n"
         + "import org.springframework.test.web.servlet.MockMvc;\n\n"
         + "/** Every entity's CRUD is documented in the OpenAPI spec. */\n"
@@ -1123,10 +1123,10 @@ final class CrudBackend {
       String status = im.use("org.springframework.http.HttpStatus");
       String list = im.use("java.util.List");
       String mvc = im.use("org.springframework.test.web.servlet.MockMvc");
-      String mapper = im.use("com.fasterxml.jackson.databind.ObjectMapper");
+      String mapper = im.use("tools.jackson.databind.ObjectMapper");
       String auto = im.use("org.springframework.beans.factory.annotation.Autowired");
       String bean = im.use("org.springframework.test.context.bean.override.mockito.MockitoBean");
-      String webMvc = im.use("org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest");
+      String webMvc = im.use("org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest");
       String json = im.use("org.springframework.http.MediaType") + ".APPLICATION_JSON";
       im.statik("org.mockito.ArgumentMatchers.any");
       im.statik("org.mockito.ArgumentMatchers.eq");

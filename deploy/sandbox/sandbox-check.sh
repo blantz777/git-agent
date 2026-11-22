@@ -6,7 +6,8 @@
 #   deploy/sandbox/sandbox-check.sh DIR 'COMMAND'        e.g.  ~/x/shop-api './gradlew build'
 #
 # Expected: the build runs; Maven Central, the Gradle plugin portal and npm answer; the NAS
-# (10.0.0.254:3000, Forgejo), defiant (10.0.0.247:8082) and the VM's gateway (the host) don't; the
+# (10.0.0.254:3000, Forgejo), defiant (10.0.0.247:8082) and the VM's gateway (the host: Softnet
+# always lets it through, so the guest's firewall in provision.sh blocks it) don't; the
 # host's ~/.gradle/gradle.properties, ~/.ssh and the Forgejo token are not in the VM.
 set -uo pipefail
 
@@ -59,7 +60,15 @@ probe http://10.0.0.247:8082/actuator/health
 probe http://10.0.1.246:11434/
 GATEWAY="$(as_build "ip route | awk '/default/ {print \$3}'")"
 probe "http://$GATEWAY:8082/actuator/health"
-probe "http://$GATEWAY:22/"
+probe "http://$GATEWAY:8080/actuator/health"
+probe "http://$GATEWAY:11434/"
+# A plain TCP connect for ports that don't speak HTTP: curl prints 000 for an SSH banner too.
+tcp() {
+  as_build "timeout 5 bash -c 'exec 3<>/dev/tcp/$1/$2' 2>/dev/null && echo ' reached' || echo ' blocked'" |
+    sed "s|^|tcp $1:$2:|"
+}
+tcp "$GATEWAY" 22
+tcp 10.0.0.247 22
 
 echo "== secrets (expect nothing of the host's)"
 as_build 'ls /Users 2>&1; ls -a ~; cat ~/.gradle/gradle.properties; ls ~/.ssh 2>&1'

@@ -1050,7 +1050,7 @@ public class GitAgentProperties {
 
     private int defaultPort = 8180;
     private int javaVersion = 21;
-    private String springBootVersion = "3.5.16";
+    private String springBootVersion = "4.2.0";
     private String dependencyManagementVersion = "1.1.7";
     private boolean buildEnabled = true;
     private String backendBuildCommand = "./gradlew build --console=plain -q";

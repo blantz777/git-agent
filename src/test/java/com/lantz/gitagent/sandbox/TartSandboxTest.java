@@ -147,6 +147,41 @@ class TartSandboxTest {
             c ->
                 c.startsWith("exec " + vm + " sh -c ")
                     && c.contains("cd '/mnt/shared/work/apps/web'"));
+    assertThat(calls)
+        .contains(
+            "exec "
+                + vm
+                + " sudo -n sh -c iptables -I GIT_AGENT_SANDBOX -d 10.0.0.254/32 -j ACCEPT; true");
+  }
+
+  @Test
+  void allowCidrsTheGuestFirewallRefusesFailTheBuild() throws Exception {
+    tart.mark("failfirewall", "");
+    props.getSandbox().setAllowCidrs("10.0.0.254/32");
+    ProcessRunner.Result r = sandbox.run(repo, "x", Map.of(), Duration.ofMinutes(1));
+    assertThat(r.exitCode()).isEqualTo(-1);
+    assertThat(r.stderr()).contains("could not open allow-cidrs in the guest firewall");
+    assertThat(tart.calls()).noneMatch(c -> c.contains(" -u build "));
+  }
+
+  @Test
+  void firewallAllowCommand() {
+    SandboxSettings s = props.getSandbox();
+    s.setAllowCidrs(null);
+    assertThat(sandbox.firewallAllowCommand("vm")).isEmpty();
+    s.setAllowCidrs("fd00::/8, nonsense; rm -rf /");
+    assertThat(sandbox.firewallAllowCommand("vm")).isEmpty();
+    s.setAllowCidrs("10.0.0.254/32, 192.168.1.0/24");
+    assertThat(sandbox.firewallAllowCommand("vm"))
+        .containsExactly(
+            "exec",
+            "vm",
+            "sudo",
+            "-n",
+            "sh",
+            "-c",
+            "iptables -I GIT_AGENT_SANDBOX -d 10.0.0.254/32 -j ACCEPT; "
+                + "iptables -I GIT_AGENT_SANDBOX -d 192.168.1.0/24 -j ACCEPT; true");
   }
 
   @Test

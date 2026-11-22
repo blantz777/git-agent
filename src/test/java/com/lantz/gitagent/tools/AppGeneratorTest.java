@@ -1176,7 +1176,7 @@ import java.util.List;
               "src/main/resources/application.properties",
               "src/main/java/com/example/shop/Application.java");
       assertThat(starters.get("build.gradle.kts"))
-          .contains("id(\"org.springframework.boot\") version \"3.5.16\"")
+          .contains("id(\"org.springframework.boot\") version \"4.2.0\"")
           .contains("JavaLanguageVersion.of(21)")
           .contains("com.h2database:h2")
           .doesNotContain("jacoco");
@@ -1202,11 +1202,15 @@ import java.util.List;
           .contains("src/main/java/com/example/shop/")
           .contains("Use Lombok wherever it fits")
           .contains("DTOs stay records")
-          .contains("Spring Boot 3.5.16")
+          .contains("Spring Boot 4.2.0")
+          .contains("This is Spring Boot 4, not 3")
           .contains("Java 21")
           .contains("io.spring.dependency-management 1.1.7")
           .contains("server.port=9001")
           .contains("Gradle " + AppGenerator.gradleVersion());
+      assertThat(g.techNotes(AppType.BACKEND, 9001, "com.example.shop", "3.5.16"))
+          .contains("Spring Boot 3.5.16")
+          .doesNotContain("This is Spring Boot 4");
       assertThat(g.techNotes(AppType.REACT, 9001, "p"))
           .contains("http://localhost:9001")
           .contains("Keep styles short")
@@ -2120,5 +2124,24 @@ import java.util.List;
                   .status())
           .isEqualTo(BuildVerifier.Status.FAILED);
     }
+  }
+
+  @Test
+  void bootVersionAndLine() {
+    assertThat(
+            AppGenerator.bootVersion(
+                Map.of("build.gradle.kts", "id(\"org.springframework.boot\") version \"4.2.0\""),
+                "x"))
+        .isEqualTo("4.2.0");
+    assertThat(
+            AppGenerator.bootVersion(
+                Map.of("build.gradle", "id 'org.springframework.boot' version '3.5.16'"), "x"))
+        .isEqualTo("3.5.16");
+    assertThat(AppGenerator.bootVersion(Map.of(), "x")).isEqualTo("x");
+    assertThat(AppGenerator.isBoot4("4.2.0")).isTrue();
+    assertThat(AppGenerator.isBoot4("5.0.0")).isTrue();
+    assertThat(AppGenerator.isBoot4("3.5.16")).isFalse();
+    assertThat(AppGenerator.isBoot4(null)).isFalse();
+    assertThat(AppGenerator.isBoot4("next")).isFalse();
   }
 }

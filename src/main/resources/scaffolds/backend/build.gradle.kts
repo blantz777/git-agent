@@ -19,17 +19,20 @@ repositories {
 }
 
 dependencies {
-    implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
-    // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 2.9.x is built on Boot 3.5.16.
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.9.1")
+    // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 3.x is the Boot 4 line.
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0")
     compileOnly("org.projectlombok:lombok")
     annotationProcessor("org.projectlombok:lombok")
     testCompileOnly("org.projectlombok:lombok")
     testAnnotationProcessor("org.projectlombok:lombok")
     runtimeOnly("com.h2database:h2")
-    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    // Boot 4 splits the test slices into modules: @WebMvcTest/@AutoConfigureMockMvc and
+    // @DataJpaTest each come with their own test starter (both include spring-boot-starter-test).
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

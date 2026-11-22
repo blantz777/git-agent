@@ -69,8 +69,9 @@ for i in "${!WARM[@]}"; do
       npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps --loglevel=error || true
     fi
     if [ -x gradlew ]; then
-      ./gradlew build -x test --console=plain -q || true
-      ./gradlew compileTestJava --console=plain -q || true
+      # The whole build, tests too: the test runtime (JUnit launcher, JaCoCo agent) is cached
+      # only by running them.
+      ./gradlew build --console=plain -q || true
     fi' || true
   guest 'rm -rf /tmp/warm'
 done
@@ -80,6 +81,7 @@ guest 'ls -la /home/build /home/build/.gradle; cat /home/build/.gradle/gradle.pr
 guest 'find / -xdev \( -name "id_rsa*" -o -name "id_ed25519*" -o -name forgejo-token \) 2>/dev/null | grep -v "^/etc/ssh/" || true'
 
 echo "== stop"
+guest sync
 "$TART" stop "$NEW"
 wait $RUN_PID 2>/dev/null || true
 trap - EXIT

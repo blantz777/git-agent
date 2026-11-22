@@ -19,7 +19,7 @@ NODE_URL="https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-arm
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q --no-install-recommends ca-certificates curl git unzip xz-utils sudo
+apt-get install -y -q --no-install-recommends ca-certificates curl git unzip xz-utils sudo iptables
 apt-get clean
 
 install_tarball() { # url dest
@@ -67,6 +67,50 @@ GRADLE
 chown build:build /home/build/.gradle/gradle.properties
 # Git refuses a repo owned by another uid; the shared folder's owner is the host's.
 git config --system --add safe.directory '*'
+
+# Softnet blocks the private ranges but always lets the VM reach its gateway, which is the host
+# (defiant): git-agent, the router and Ollama all answered there in sandbox-check.sh. The gateway's
+# subnet changes with every boot, so Softnet's own lists can't name it. Instead the guest's
+# firewall rejects every connection the build user opens to a private, link-local or loopback-free
+# local range, IPv4 and IPv6. DNS still works: the build asks systemd-resolved at 127.0.0.53, and
+# resolved (another user) forwards to the gateway. The build user has no sudo, so it can't undo it.
+cat > /usr/local/sbin/git-agent-sandbox-firewall <<'FIREWALL'
+#!/bin/sh
+set -e
+BUILD_UID="$(id -u build)"
+for t in iptables ip6tables; do
+  $t -N GIT_AGENT_SANDBOX 2>/dev/null || $t -F GIT_AGENT_SANDBOX
+  $t -D OUTPUT -m owner --uid-owner "$BUILD_UID" -j GIT_AGENT_SANDBOX 2>/dev/null || true
+  $t -A OUTPUT -m owner --uid-owner "$BUILD_UID" -j GIT_AGENT_SANDBOX
+done
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
+  iptables -A GIT_AGENT_SANDBOX -d "$net" -j REJECT
+done
+for net in fc00::/7 fe80::/10; do
+  ip6tables -A GIT_AGENT_SANDBOX -d "$net" -j REJECT
+done
+FIREWALL
+chmod 755 /usr/local/sbin/git-agent-sandbox-firewall
+cat > /etc/systemd/system/git-agent-sandbox-firewall.service <<'UNIT'
+[Unit]
+Description=git-agent sandbox: no private networks for the build user
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/git-agent-sandbox-firewall
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now git-agent-sandbox-firewall.service
+if sudo -n -l -U build 2>/dev/null | grep -q 'may run'; then
+  echo "the build user must not have sudo" >&2
+  exit 1
+fi
 
 mkdir -p /mnt/shared
 if ! grep -q 'com.apple.virtio-fs.automount' /etc/fstab; then

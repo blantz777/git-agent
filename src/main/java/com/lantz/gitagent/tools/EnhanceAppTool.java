@@ -275,6 +275,11 @@ public class EnhanceAppTool {
         new AppGenerator.Spec(
             description, repoName(repo), type, port, contract, javaPackage(repo.getName(), files));
     String head = git.run(repo, "rev-parse", "--short", "HEAD").strip();
+    report.append("## ").append(repoName(repo)).append(" (").append(type.label).append(")\n\n");
+    report.append("**Local path:** `").append(repo.getAbsolutePath()).append("`  \n");
+    if (type == AppType.BACKEND) {
+      files = migrateToBoot4(repo, spec, files, report);
+    }
 
     String contractBlock =
         contract.isBlank()
@@ -287,7 +292,11 @@ public class EnhanceAppTool {
                 CHANGE_PLAN,
                 description,
                 repoName(repo),
-                generator.techNotes(type, port, spec.javaPackage()),
+                generator.techNotes(
+                    type,
+                    port,
+                    spec.javaPackage(),
+                    AppGenerator.bootVersion(files, props.getCreateApp().getSpringBootVersion())),
                 contractBlock,
                 change.strip(),
                 AppGenerator.filesContext(files, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
@@ -302,8 +311,6 @@ public class EnhanceAppTool {
             .toList();
     log.info("EnhanceAppTool: {} — {} planned file(s)", repo.getName(), actions.size());
 
-    report.append("## ").append(repoName(repo)).append(" (").append(type.label).append(")\n\n");
-    report.append("**Local path:** `").append(repo.getAbsolutePath()).append("`  \n");
     if (actions.isEmpty() && !contractChanged) {
       report.append("No changes planned for this repo.\n\n");
       return;
@@ -370,6 +377,69 @@ public class EnhanceAppTool {
     report.append("\nSee or undo it:\n```bash\ncd ").append(repo.getAbsolutePath()).append('\n');
     report.append("git show --stat ").append(commit).append('\n');
     report.append("git reset --hard ").append(head).append("   # undo\n```\n\n");
+  }
+
+  /**
+   * Moves a backend generated on Spring Boot 3 to the Boot version create_app now uses (4.x),
+   * before the enhancement and in a commit of its own: {@link BootMigration} rewrites the build
+   * file and the Java files, and the app is built with only the model-free fixes. A passing build
+   * is committed; a failing one is undone, and the app is enhanced on Boot 3 as before.
+   *
+   * @param repo the app's repo
+   * @param spec the app
+   * @param files the app's files
+   * @param report the report, which gets a line on what happened
+   * @return the files to enhance: migrated, or as they were
+   */
+  Map<String, String> migrateToBoot4(
+      File repo, AppGenerator.Spec spec, Map<String, String> files, StringBuilder report) {
+    String target = props.getCreateApp().getSpringBootVersion();
+    String from = AppGenerator.bootVersion(files, null);
+    Map<String, String> migrated = BootMigration.migrate(files, target);
+    if (migrated.isEmpty()) {
+      return files;
+    }
+    Map<String, String> next = new LinkedHashMap<>(files);
+    next.putAll(migrated);
+    AppGenerator.writeFiles(migrated, repo);
+    AppGenerator.BuildOutcome build = generator.buildWithoutModel(spec, repo, next);
+    if (!build.result().ok()) {
+      git.run(repo, "reset", "--hard", "--quiet");
+      git.run(repo, "clean", "-fd", "--quiet");
+      log.info(
+          "EnhanceAppTool: {} stays on Spring Boot {}: {}", repo.getName(), from, build.notes());
+      report
+          .append("**Spring Boot:** stays on ")
+          .append(from)
+          .append(": the move to ")
+          .append(target)
+          .append(" didn't build without a model (")
+          .append(String.join("; ", build.notes()))
+          .append("), so it was undone.  \n");
+      return generator.readFiles(repo);
+    }
+    git.run(repo, "add", "-A");
+    git.run(
+        repo,
+        "commit",
+        "--quiet",
+        "-m",
+        "build: Spring Boot " + from + " → " + target + " [git-agent]");
+    String commit = git.run(repo, "rev-parse", "--short", "HEAD").strip();
+    report
+        .append("**Spring Boot:** moved from ")
+        .append(from)
+        .append(" to ")
+        .append(target)
+        .append(" in `")
+        .append(commit)
+        .append("` (")
+        .append(migrated.size())
+        .append(migrated.size() == 1 ? " file" : " files")
+        .append("; ")
+        .append(build.result().summary())
+        .append(").  \n");
+    return generator.readFiles(repo);
   }
 
   /** The repo a folder belongs to: itself, or for a workspace's app folder the repo around it. */

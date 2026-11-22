@@ -433,11 +433,72 @@ public class AppGenerator {
   }
 
   String techNotes(AppType type, int port, String javaPackage) {
-    String scaffold = Scaffolds.notes(type, scaffoldValues("", port, javaPackage));
-    return stackNotes(type, port, javaPackage) + (scaffold.isEmpty() ? "" : " " + scaffold);
+    return techNotes(type, port, javaPackage, props.getCreateApp().getSpringBootVersion());
   }
 
-  private String stackNotes(AppType type, int port, String javaPackage) {
+  /**
+   * The stack notes for an app on a given Spring Boot version: enhance_app passes the version in
+   * the app's own build file, so an app generated on Boot 3.5 isn't told it is on Boot 4.
+   *
+   * @param type the app type
+   * @param port the backend port
+   * @param javaPackage the base Java package
+   * @param bootVersion the app's Spring Boot version
+   * @return the notes
+   */
+  String techNotes(AppType type, int port, String javaPackage, String bootVersion) {
+    String scaffold = Scaffolds.notes(type, scaffoldValues("", port, javaPackage));
+    return stackNotes(type, port, javaPackage, bootVersion)
+        + (scaffold.isEmpty() ? "" : " " + scaffold);
+  }
+
+  private static final Pattern BOOT_PLUGIN_VERSION =
+      Pattern.compile("org\\.springframework\\.boot[\"']\\)?\\s*version\\s*[\"']([^\"']+)[\"']");
+
+  /**
+   * Returns the Spring Boot version a backend's build file names.
+   *
+   * @param files the app's files, by path
+   * @param fallback what to return when the build file names none
+   * @return the version, or {@code fallback}
+   */
+  static String bootVersion(Map<String, String> files, String fallback) {
+    for (String build : List.of("build.gradle.kts", "build.gradle")) {
+      Matcher m = BOOT_PLUGIN_VERSION.matcher(files.getOrDefault(build, ""));
+      if (m.find()) {
+        return m.group(1);
+      }
+    }
+    return fallback;
+  }
+
+  /**
+   * Whether a Spring Boot version is on the Boot 4 line (or later).
+   *
+   * @param bootVersion a version such as {@code 4.2.0}
+   * @return true from 4 on
+   */
+  static boolean isBoot4(String bootVersion) {
+    Matcher m = Pattern.compile("^(\\d+)\\.").matcher(bootVersion == null ? "" : bootVersion);
+    return m.find() && Integer.parseInt(m.group(1)) >= 4;
+  }
+
+  /**
+   * What changed in Spring Boot 4 that models trained on Boot 3 get wrong: the test slices moved to
+   * their own packages, {@code @MockBean} is gone and JSON is Jackson 3.
+   */
+  static final String BOOT4_NOTES =
+      " This is Spring Boot 4, not 3: @WebMvcTest and @AutoConfigureMockMvc are in"
+          + " org.springframework.boot.webmvc.test.autoconfigure, @DataJpaTest is in"
+          + " org.springframework.boot.data.jpa.test.autoconfigure; mock a bean with @MockitoBean"
+          + " (org.springframework.test.context.bean.override.mockito.MockitoBean), never"
+          + " @MockBean; test the API with MockMvc, not TestRestTemplate. JSON is Jackson 3:"
+          + " ObjectMapper is tools.jackson.databind.ObjectMapper and its exceptions are"
+          + " tools.jackson.core.JacksonException (unchecked; there is no JsonProcessingException),"
+          + " while the annotations (@JsonIgnore, @JsonFormat, ...) stay in"
+          + " com.fasterxml.jackson.annotation. java.time values are ISO strings by default.";
+
+  private String stackNotes(AppType type, int port, String javaPackage, String bootVersion) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     return switch (type) {
       case REACT ->
@@ -484,19 +545,22 @@ public class AppGenerator {
               + "/api, which src/apiBase.ts already sets for @app/core.";
       case BACKEND ->
           "Spring Boot "
-              + cfg.getSpringBootVersion()
+              + bootVersion
               + " with a Java "
               + cfg.getJavaVersion()
               + " toolchain. Gradle Kotlin DSL (build.gradle.kts, settings.gradle.kts) with the"
               + " plugins org.springframework.boot "
-              + cfg.getSpringBootVersion()
+              + bootVersion
               + " and io.spring.dependency-management "
               + cfg.getDependencyManagementVersion()
               + ". build.gradle.kts, settings.gradle.kts and the Gradle "
               + gradleVersion()
-              + " wrapper are added for you; the build has only spring-boot-starter-web,"
-              + " spring-boot-starter-validation, spring-boot-starter-data-jpa, H2 (runtime) and"
-              + " spring-boot-starter-test, plus Lombok (main and tests), so use no other library."
+              + " wrapper are added for you; the build has only spring-boot-starter-webmvc,"
+              + " spring-boot-starter-validation, spring-boot-starter-data-jpa, H2 (runtime),"
+              + " springdoc-openapi and the test starters spring-boot-starter-webmvc-test and"
+              + " spring-boot-starter-data-jpa-test, plus Lombok (main and tests), so use no other"
+              + " library."
+              + (isBoot4(bootVersion) ? BOOT4_NOTES : "")
               + " Use Lombok wherever it fits: @Data on entities, @RequiredArgsConstructor for"
               + " injected final fields, @Getter/@Setter, @Builder, @Slf4j; DTOs stay records."
               + " All Java code is"
@@ -2346,6 +2410,33 @@ public class AppGenerator {
   }
 
   /**
+   * Builds an app with only the fixes that need no model: enhance_app's check of its Spring Boot 4
+   * migration, which is kept only if this passes.
+   *
+   * @param spec the app
+   * @param repoDir the repo root
+   * @param files the project's files, updated with the fixes
+   * @return the build's result, the files the fixes touched and the notes
+   */
+  BuildOutcome buildWithoutModel(Spec spec, File repoDir, Map<String, String> files) {
+    if (!props.getCreateApp().isBuildEnabled()) {
+      return new BuildOutcome(
+          new BuildVerifier.Result(
+              BuildVerifier.Status.SKIPPED, "disabled by git-agent.create-app.build-enabled"),
+          0,
+          List.of(),
+          List.of());
+    }
+    String command = buildCommand(spec.type());
+    BuildVerifier.Result result = appBuild(spec, repoDir, command, files);
+    List<String> notes = new ArrayList<>();
+    notes.add("first build: " + BuildScore.of(result, files).describe());
+    List<String> touched = new ArrayList<>();
+    result = withoutModel(spec, repoDir, command, files, result, touched, notes, "build");
+    return new BuildOutcome(result, 0, touched, notes);
+  }
+
+  /**
    * Runs the fixes without a model, rebuilding after each pass, while the build fails and they find
    * something: in run 13 a missing npm package hid a tsconfig reference to a missing file, and each
    * took a round.
@@ -2548,6 +2639,7 @@ public class AppGenerator {
             BuildRepairs.namedAppExport(files),
             BuildRepairs.responseStatusGetStatus(buildOutput, files),
             BuildRepairs.jackson2Imports(buildOutput, files),
+            BuildRepairs.mockitoBeans(files),
             BuildRepairs.hamcrestWildcard(files),
             BuildRepairs.cssModuleImports(files),
             BuildRepairs.missingStylesheets(files),

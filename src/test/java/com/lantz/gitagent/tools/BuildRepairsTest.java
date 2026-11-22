@@ -995,6 +995,92 @@ class BuildRepairsTest {
     assertThat(BuildRepairs.jackson2Imports(null, files).changed()).isEmpty();
   }
 
+  private static final String BOOT4_BUILD =
+      "plugins {\n    id(\"org.springframework.boot\") version \"4.2.0\"\n}\n";
+
+  @Test
+  void jackson3ImportsOnBoot4() {
+    String test = "src/test/java/p/ATest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("build.gradle.kts", BOOT4_BUILD);
+    files.put(
+        test,
+        "import com.fasterxml.jackson.annotation.JsonIgnore;\n"
+            + "import com.fasterxml.jackson.core.JsonProcessingException;\n"
+            + "import com.fasterxml.jackson.databind.ObjectMapper;\n"
+            + "class ATest { void a() throws JsonProcessingException {} }\n");
+    files.put("src/test/java/p/Same.java", "import tools.jackson.databind.ObjectMapper;\n");
+    String out =
+        "/abs/"
+            + test
+            + ":3: error: package com.fasterxml.jackson.databind does not exist\n"
+            + "/abs/src/test/java/p/Same.java:1: error: package com.fasterxml.jackson.core does"
+            + " not exist\n"
+            + "/abs/"
+            + test
+            + ":1: error: package tools.jackson.databind does not exist\n";
+    ImportFixer.Fixes fixes = BuildRepairs.jackson2Imports(out, files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    assertThat(fixes.notes()).singleElement().asString().contains("Jackson 3");
+    assertThat(files.get(test))
+        .isEqualTo(
+            "import com.fasterxml.jackson.annotation.JsonIgnore;\n"
+                + "import tools.jackson.core.JacksonException;\n"
+                + "import tools.jackson.databind.ObjectMapper;\n"
+                + "class ATest { void a() throws JacksonException {} }\n");
+  }
+
+  @Test
+  void mockitoBeans() {
+    String test = "src/test/java/p/AControllerTest.java";
+    String body =
+        "import org.springframework.boot.test.mock.mockito.MockBean;\n"
+            + "import org.springframework.boot.test.mock.mockito.SpyBean;\n"
+            + "class AControllerTest {\n  @MockBean AService s;\n  @SpyBean B b;\n}\n";
+    Map<String, String> boot3 = new LinkedHashMap<>();
+    boot3.put("build.gradle.kts", BOOT4_BUILD.replace("4.2.0", "3.5.16"));
+    boot3.put(test, body);
+    assertThat(BuildRepairs.mockitoBeans(boot3).changed()).isEmpty();
+
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("build.gradle.kts", BOOT4_BUILD);
+    files.put(test, body);
+    files.put("src/test/java/p/Plain.java", "class Plain {}\n");
+    files.put("src/test/java/p/Null.java", null);
+    files.put("notes.md", "@MockBean");
+    ImportFixer.Fixes fixes = BuildRepairs.mockitoBeans(files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    assertThat(files.get(test))
+        .isEqualTo(
+            "import org.springframework.test.context.bean.override.mockito.MockitoBean;\n"
+                + "import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;\n"
+                + "class AControllerTest {\n  @MockitoBean AService s;\n"
+                + "  @MockitoSpyBean B b;\n}\n");
+    assertThat(BuildRepairs.mockitoBeans(files).changed()).isEmpty();
+  }
+
+  @Test
+  void autoConfiguredMockMvcOnBoot4() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("build.gradle", "plugins { id 'org.springframework.boot' version '4.2.0' }\n");
+    files.put(
+        "src/test/java/p/AppTests.java",
+        "package p;\n\n@SpringBootTest\nclass AppTests {\n  @Autowired MockMvc mvc;\n}\n");
+    BuildRepairs.autoConfiguredMockMvc(files);
+    assertThat(files.get("src/test/java/p/AppTests.java"))
+        .contains("\n@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc\n");
+  }
+
+  @Test
+  void javaTimeJsonLeavesBoot4Alone() {
+    String test = "src/test/java/p/AControllerTest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("build.gradle.kts", BOOT4_BUILD);
+    files.put(test, "import java.time.LocalDate;\nclass A { Object m = new ObjectMapper(); }\n");
+    String out = "FAILED " + test + " A.creates(): Java 8 date/time type `java.time.LocalDate`\n";
+    assertThat(BuildRepairs.javaTimeJson(out, files).changed()).isEmpty();
+  }
+
   @Test
   void jsonPathIsList() {
     Map<String, String> files =

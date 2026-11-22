@@ -11,8 +11,7 @@ import org.junit.jupiter.api.Test;
 class ScaffoldsTest {
 
   private static final Scaffolds.Values VALUES =
-      new Scaffolds.Values(
-          "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.0, 0.0);
+      new Scaffolds.Values("shop-api", 8180, "com.example.shopapi", "4.2.0", "1.1.7", 21, 0.0, 0.0);
 
   @Test
   void backend_buildFilesAppAndConfig() {
@@ -26,7 +25,7 @@ class ScaffoldsTest {
             "src/main/java/com/example/shopapi/config/CorsConfig.java",
             "src/test/java/com/example/shopapi/ApplicationTests.java");
     assertThat(files.get("build.gradle.kts"))
-        .contains("id(\"org.springframework.boot\") version \"3.5.16\"")
+        .contains("id(\"org.springframework.boot\") version \"4.2.0\"")
         .contains("id(\"io.spring.dependency-management\") version \"1.1.7\"")
         .contains("JavaLanguageVersion.of(21)")
         .doesNotContain("jacoco")
@@ -49,7 +48,7 @@ class ScaffoldsTest {
   void backend_coverageGateWhenAMinimumIsSet() {
     Scaffolds.Values gated =
         new Scaffolds.Values(
-            "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.8, 0.0);
+            "shop-api", 8180, "com.example.shopapi", "4.2.0", "1.1.7", 21, 0.8, 0.0);
     assertThat(Scaffolds.files(AppType.BACKEND, gated).get("build.gradle.kts"))
         .contains("jacoco")
         .contains("minimum = \"0.8\".toBigDecimal()")
@@ -120,7 +119,7 @@ class ScaffoldsTest {
             Scaffolds.files(
                     AppType.REACT_NATIVE,
                     new Scaffolds.Values(
-                        "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.9, 0.9))
+                        "shop-api", 8180, "com.example.shopapi", "4.2.0", "1.1.7", 21, 0.9, 0.9))
                 .get("package.json"))
         .contains("\"coverageThreshold\": { \"global\": { \"lines\": 90 } }");
     assertThat(Scaffolds.covers(AppType.REACT_NATIVE, VALUES, "package.json")).isTrue();
@@ -154,7 +153,7 @@ class ScaffoldsTest {
         .containsKey("src/main/java/com/example/shopapi/config/OpenApiConfig.java")
         .containsKey("src/test/java/com/example/shopapi/OpenApiDocsTest.java");
     assertThat(Scaffolds.files(AppType.BACKEND, VALUES).get("build.gradle.kts"))
-        .contains("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.9.1")
+        .contains("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0")
         // Run 67: a file google-java-format can't parse is left to javac, which says what's wrong.
         .contains("suppressLintsFor { step = \"google-java-format\" }");
     assertThat(Scaffolds.notes(AppType.BACKEND, VALUES)).contains("/swagger-ui.html");
@@ -229,7 +228,7 @@ class ScaffoldsTest {
         .contains("css: { modules: { classNameStrategy: 'non-scoped' } },");
     assertThat(plain.get("package.json")).contains("\"@vitest/coverage-v8\": \"2.1.8\"");
     Scaffolds.Values gated =
-        new Scaffolds.Values("shop-web", 8180, "", "3.5.16", "1.1.7", 21, 0.0, 0.6);
+        new Scaffolds.Values("shop-web", 8180, "", "4.2.0", "1.1.7", 21, 0.0, 0.6);
     assertThat(Scaffolds.files(AppType.REACT, gated).get("vite.config.ts"))
         .contains("coverage: {")
         .contains("enabled: true")
@@ -242,7 +241,7 @@ class ScaffoldsTest {
     assertThat(Scaffolds.notes(AppType.REACT, VALUES)).doesNotContain("% of lines");
     Scaffolds.Values backend =
         new Scaffolds.Values(
-            "shop-api", 8180, "com.example.shopapi", "3.5.16", "1.1.7", 21, 0.8, 0.0);
+            "shop-api", 8180, "com.example.shopapi", "4.2.0", "1.1.7", 21, 0.8, 0.0);
     assertThat(Scaffolds.notes(AppType.BACKEND, backend)).contains("at least 80% of lines");
   }
 }

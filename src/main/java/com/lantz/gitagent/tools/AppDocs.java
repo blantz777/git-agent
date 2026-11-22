@@ -672,6 +672,15 @@ final class AppDocs {
         "Tests: JUnit 5, Mockito and AssertJ. Controller tests are `@WebMvcTest` with"
             + " `@MockitoBean` services and Spring's `ObjectMapper` (autowired, so dates work),"
             + " never `new ObjectMapper()`; a stub throws what the service throws.");
+    if (AppGenerator.isBoot4(f.found("build.gradle.kts", BOOT_VERSION))) {
+      rules.add(
+          "Spring Boot 4: `@WebMvcTest`/`@AutoConfigureMockMvc` are in"
+              + " `org.springframework.boot.webmvc.test.autoconfigure`, `@DataJpaTest` in"
+              + " `org.springframework.boot.data.jpa.test.autoconfigure`; there is no `@MockBean`"
+              + " or `TestRestTemplate`. JSON is Jackson 3: `tools.jackson.databind.ObjectMapper`,"
+              + " `JacksonException` (unchecked); the annotations stay in"
+              + " `com.fasterxml.jackson.annotation`.");
+    }
     rules.add("Don't edit `gradlew` or `gradle/wrapper/`.");
     return rules;
   }

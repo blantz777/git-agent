@@ -51,6 +51,8 @@ public class TartSandbox {
   /** Sourced first in the VM: JAVA_HOME, PATH (Node, JDKs), the Gradle and npm caches. */
   static final String PROFILE = "/etc/profile.d/git-agent-sandbox.sh";
 
+  private static final Pattern IPV4_CIDR = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}");
+
   private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
   private final GitAgentProperties props;
@@ -146,6 +148,13 @@ public class TartSandbox {
       if (bootError != null) {
         return failed(bootError);
       }
+      List<String> open = firewallAllowCommand(vm);
+      if (!open.isEmpty()) {
+        ProcessRunner.Result fw = tart(open, Duration.ofSeconds(30));
+        if (!fw.succeeded()) {
+          return failed("Sandbox: could not open allow-cidrs in the guest firewall: " + text(fw));
+        }
+      }
       long booted = System.nanoTime();
       String cwd = guestPath(root, abs);
       ProcessRunner.Result r = tart(execCommand(vm, script(cwd, command, env)), timeout);
@@ -182,6 +191,28 @@ public class TartSandbox {
         (name, path) ->
             cmd.add("--dir=" + name + ":" + path.getPath() + (WORK.equals(name) ? "" : ":ro")));
     return cmd;
+  }
+
+  /**
+   * The {@code tart exec} command (as root) that opens {@code allow-cidrs} in the guest's firewall,
+   * or none. The image's firewall (deploy/sandbox/provision.sh) rejects every private range for the
+   * build user, Softnet's gateway (the host) included, so a range Softnet is told to allow must be
+   * opened there too. Only IPv4 CIDRs are passed on.
+   */
+  List<String> firewallAllowCommand(String vm) {
+    String allow = props.getSandbox().getAllowCidrs();
+    StringBuilder script = new StringBuilder();
+    for (String cidr : (allow == null ? "" : allow).split(",")) {
+      String c = cidr.strip();
+      if (IPV4_CIDR.matcher(c).matches()) {
+        script.append("iptables -I GIT_AGENT_SANDBOX -d ").append(c).append(" -j ACCEPT; ");
+      }
+    }
+    if (script.isEmpty()) {
+      return List.of();
+    }
+    script.append("true");
+    return List.of("exec", vm, "sudo", "-n", "sh", "-c", script.toString());
   }
 
   /** The {@code tart exec} command running {@code script} as the build user. */

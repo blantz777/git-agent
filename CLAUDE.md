@@ -231,7 +231,39 @@ the build output.
 |---|---|---|---|
 | `react` | Vite 5 + React 18 + TypeScript, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
 | `react-native` (`reactnative`, `mobile`) | Expo SDK 58 + TypeScript + Expo Router, in the workspace's `apps/mobile` | `-app` (shared with the web app) | root install + core check + `tsc --noEmit` + Jest (coverage gate) + `expo export --platform ios`, on Node 22 |
-| `backend` (`api`, `server`, `spring`) | Spring Boot 3.5.16 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
+| `backend` (`api`, `server`, `spring`) | Spring Boot 4.2.0 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
+
+**Generated apps on Spring Boot 4 (since 2026-11-22; before: 3.5.16).** The backend scaffold has
+`spring-boot-starter-webmvc`, `-validation`, `-data-jpa`, springdoc 3.2.0, and the test starters
+`spring-boot-starter-webmvc-test` and `spring-boot-starter-data-jpa-test` (Boot 4 split the test
+slices into modules). Models trained on Boot 3 get Boot 4 wrong in known ways, so:
+- the backend's stack notes add `AppGenerator.BOOT4_NOTES` (test-slice packages, `@MockitoBean`
+  not `@MockBean`, MockMvc not `TestRestTemplate`, Jackson 3: `tools.jackson.databind.ObjectMapper`,
+  `JacksonException`, annotations still `com.fasterxml.jackson.annotation`), and the app's
+  CLAUDE.md gets the same rule (`AppDocs.backendConventions`);
+- `CrudBackend`'s generated tests and the scaffold's `OpenApiDocsTest` use the Boot 4 packages;
+- the model-free repairs read the app's own Boot version from its build file
+  (`AppGenerator.bootVersion`/`isBoot4`): `jackson2Imports` moves `com.fasterxml.jackson.databind`
+  and `.core` imports to `tools.jackson` on Boot 4 (and `tools.jackson` back on Boot 3),
+  `mockitoBeans` turns `@MockBean`/`@SpyBean` into `@MockitoBean`/`@MockitoSpyBean` on Boot 4,
+  `autoConfiguredMockMvc` adds the right package's annotation, and `javaTimeJson` (a Jackson 2
+  mapper) leaves Boot 4 apps alone: Jackson 3 writes `java.time` as ISO strings already.
+  `ImportFixer` already finds a moved class (`WebMvcTest`, `DataJpaTest`) on the app's classpath.
+- **enhance_app moves a Boot 3 backend to Boot 4 first** (`EnhanceAppTool.migrateToBoot4`,
+  `BootMigration`): before planning, it rewrites the build file (plugin version, `-webmvc`,
+  springdoc 3.2.0, the two test starters) and the Java files (test-slice packages, `@MockitoBean`,
+  Jackson 3 imports, `JacksonException`, the Jackson 2 `JavaTimeModule`/`WRITE_DATES_AS_TIMESTAMPS`
+  setup dropped), then builds with only the model-free fixes (`AppGenerator.buildWithoutModel`).
+  A passing build is committed on its own (`build: Spring Boot 3.5.16 → 4.2.0 [git-agent]`), so
+  `git revert` undoes just the move; a failing one is reset and the app is enhanced on Boot 3 as
+  before, with a "**Spring Boot:** stays on …" line in the report. Either way the planner is told
+  the version in the app's build file.
+
+Checked: `CrudSampleTest`'s four sample APIs (clinic, kitchen, meals, tasks) build on 4.2.0 with
+283 tests passing and the coverage gate met. `BootMigrationSampleTest` (`BOOT_MIGRATION_DIR=<a copy
+of an app>`) migrated copies of herb-garden-api and vet-clinic-app-api (both 3.5.16), which built
+on 4.2.0 with all 60 and 122 tests passing and no fix needed. A full create_app or enhance_app run
+with the models on Boot 4 is still to do.
 
 **create_app's flow (since 2026-11-16).** Each step is its own small class, so it can be read and
 tested on its own:
@@ -331,7 +363,7 @@ tested on its own:
      self-reference): core 100% lines, web 99%, mobile 98%, the iOS bundle exported.
 
 9. **The API documents itself** (git-agent#3, 2026-11-20). The backend scaffold adds springdoc
-   (`springdoc-openapi-starter-webmvc-ui` 2.9.1, built on Boot 3.5.16) and `config/OpenApiConfig`:
+   (`springdoc-openapi-starter-webmvc-ui` 3.2.0, the Boot 4 line; 2.9.1 for Boot 3.5 apps) and `config/OpenApiConfig`:
    Swagger UI at `/swagger-ui.html`, the spec at `/v3/api-docs`, checked by the scaffold's
    `OpenApiDocsTest`. `OpenApiAnnotations.annotate` gives a `@RestController` its `@Tag` and each
    mapping method its `@Operation` (a summary from the method: "List meal plans", "Get a meal plan";
@@ -487,9 +519,16 @@ downloads are thrown away with the clone.
 - *Secrets:* the VM has no host home folder, no SSH key, no Forgejo token, no
   `~/.gradle/gradle.properties`; it sees only the shared folders. A per-run clone has no
   credentials in it (git-agent pushes over SSH from the host, outside the VM).
-- *Network:* Softnet blocks the private IPv4 ranges (10/8, 172.16/12, 192.168/16, which covers
-  the NAS, every cluster node and the host's own address on the VM network; Tart's docs, which
-  `sandbox-check.sh` verifies from inside the VM) and lets everything else out: Maven Central, the Gradle plugin portal and npm work, but so does any other internet
+- *Network:* Softnet blocks the private IPv4 ranges (10/8, 172.16/12, 192.168/16: the NAS and
+  every cluster node) but always lets the VM reach its gateway, which is the host: the first
+  `sandbox-check.sh` (2026-11-22) reached git-agent's `/actuator/health` there, and an explicit
+  `--net-softnet-block` doesn't stop it (the gateway's subnet changes every boot). So the image
+  also has a firewall (`provision.sh`, `git-agent-sandbox-firewall.service`, iptables owner
+  match): every connection the `build` user opens to 10/8, 172.16/12, 192.168/16, 169.254/16,
+  100.64/10, fc00::/7 or fe80::/10 is rejected, the gateway included; DNS goes through
+  systemd-resolved, another user. `build` has no sudo (provision.sh checks). `allow-cidrs` opens
+  its IPv4 ranges in both: Softnet's flag and, as root after boot, the guest firewall (a failure
+  to open them fails the build). Everything else is let out: Maven Central, the Gradle plugin portal and npm work, but so does any other internet
   host. An exact registry allowlist is **not** enforced (Softnet filters by address range, not by
   name; a proxy would be the next step). `allow-cidrs` opens private ranges on purpose.
 - *Process:* the build runs as an unprivileged guest user in a VM that is deleted afterwards;
@@ -502,17 +541,26 @@ downloads are thrown away with the clone.
   package** token (the build can read it). create_app's apps need neither.
 
 **Setup (once, on defiant, as the user git-agent runs as):**
-1. Install Tart. It moved from `cirruslabs/cli` to `openai/tools`:
-   `brew install openai/tools/tart` (Softnet comes with it). Softnet needs root: let Tart run it
+1. Install Tart. It moved from `cirruslabs/cli` to `openai/tools`, and Homebrew 7 needs a tap's
+   formulas trusted first: `brew trust --formula openai/tools/softnet`, `brew trust --formula
+   openai/tools/tart`, then `brew install openai/tools/tart` (Softnet comes with it; Tart 2.42.0
+   installed 2026-11-22). Homebrew refuses to build while `/Library/Developer/CommandLineTools`
+   is an old copy ("CLT: unknown" in `brew config`): replace it with the macOS 27 tools. Softnet needs root: let Tart run it
    with `sudo chown root "$(brew --prefix)/bin/softnet" && sudo chmod u+s
-   "$(brew --prefix)/bin/softnet"` (Tart's docs; otherwise Tart asks `sudo softnet`).
+   "$(brew --prefix)/bin/softnet"` (Tart's docs; otherwise Tart asks `sudo softnet`). On the
+   Cellar file, not the symlink, and again after every `brew upgrade softnet`.
 2. `deploy/sandbox/build-base-image.sh [--warm <a generated app>]…` builds the VM
    `git-agent-sandbox` in `~/.tart` from `ghcr.io/cirruslabs/ubuntu:latest` with
    `deploy/sandbox/provision.sh` (runs inside the guest). Rebuild it when the toolchains change.
-   `--warm` builds a project once inside so its Gradle and npm dependencies are in the image.
+   `--warm` builds a project once inside so its Gradle and npm dependencies are in the image
+   (2026-11-22: warmed with `CrudSampleTest`'s clinic-api on Boot 4.2.0 and run58's vet-clinic
+   web app). It runs `sync` in the guest before stopping it; without that the warmed Gradle cache
+   lost files and the first sandboxed build failed on a missing `descriptor.bin`.
 3. `deploy/sandbox/sandbox-check.sh <dir> '<command>'` runs one build the way git-agent does and
    then checks the network and secrets from inside (expect Maven/Gradle/npm reached; the NAS,
-   defiant and the VM's gateway blocked; no host files). It prints clone, boot and build times.
+   defiant and the VM's gateway blocked, ports 8080, 8082, 11434 and 22 on the gateway too; no
+   host files). It prints clone, boot and build times. 2026-11-22: clone 0.1 s, boot 6 s, a
+   generated Boot 4 API's `./gradlew build` 22 s.
 4. Set `git-agent.sandbox.enabled=true` and restart. git-agent runs as a launchd daemon with
    `UserName`; check once that `tart run` works from there (Virtualization.framework VMs from a
    daemon), e.g. a `fix_issue` on a small repo.
@@ -710,7 +758,7 @@ under "Sandbox" ("Not covered").
 | Property | Default | Notes |
 |---|---|---|
 | `default-port` | `8180` | Backend port when the request names none |
-| `java-version` / `spring-boot-version` / `dependency-management-version` | `21` / `3.5.16` / `1.1.7` | Stack given to the planner and coder for backends. The Java 21 toolchain is found by Gradle in SDKMAN |
+| `java-version` / `spring-boot-version` / `dependency-management-version` | `21` / `4.2.0` / `1.1.7` | Stack given to the planner and coder for backends. The Java 21 toolchain is found by Gradle in SDKMAN |
 | `build-enabled` | `true` | Build and repair before the commit |
 | `backend-build-command` | `./gradlew build --console=plain -q` | Compile and tests. Generated backends reformat their code first (Spotless, google-java-format, `compileJava` depends on `spotlessApply`; formatting never fails a build), and git-agent reads the reformatted Java back so repair rounds see the lines the errors count. They have Lombok for main and tests (entities are `@Data`, references excluded from toString/equals; the coder uses Lombok wherever it fits, DTOs stay records) and a `lombok.config` that keeps Lombok's methods out of JaCoCo |
 | `web-build-command` | `npm install … --ignore-scripts --legacy-peer-deps && npx --no-install tsc --noEmit -p . && npx --no-install vite build` | `--legacy-peer-deps`: a peer-version clash in a dev tool (run 3: stylelint 16 vs a config for 15) stopped the install |
@@ -821,7 +869,8 @@ reply). Such files need edit-based changes (`EditBlocks`), which these tools don
   "Spring Boot 4 and Jackson"). Tests: `spring-boot-starter-webmvc-test` for `@AutoConfigureMockMvc`
   (`org.springframework.boot.webmvc.test.autoconfigure`); JUnit 6. Health contributors are in
   `org.springframework.boot.health.contributor`. The Boot version of the apps create_app generates
-  (`git-agent.create-app.spring-boot-version`, 3.5.16) is separate from git-agent's own.
+  (`git-agent.create-app.spring-boot-version`, 4.2.0 since 2026-11-22) is set apart from git-agent's
+  own; see "Generated apps on Spring Boot 4".
 - **LangChain4j BOM `1.24.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `com.lantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
   All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.

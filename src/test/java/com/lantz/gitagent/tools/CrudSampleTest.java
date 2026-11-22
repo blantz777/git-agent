@@ -83,7 +83,7 @@ class CrudSampleTest {
           DomainModel model = DomainModel.parse(json);
           String pkg = "com.example." + name;
           Scaffolds.Values values =
-              new Scaffolds.Values(name + "-api", 8180, pkg, "3.5.16", "1.1.7", 21, 0.8, 0.6);
+              new Scaffolds.Values(name + "-api", 8180, pkg, "4.2.0", "1.1.7", 21, 0.8, 0.6);
           Map<String, String> api = new LinkedHashMap<>(Scaffolds.files(AppType.BACKEND, values));
           api.merge(
               "src/main/resources/application.properties", CrudBackend.PROPERTIES, String::concat);
