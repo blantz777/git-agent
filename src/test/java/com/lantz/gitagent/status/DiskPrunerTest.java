@@ -64,7 +64,7 @@ class DiskPrunerTest {
   }
 
   @Test
-  void theNewestRunsOfEachAppAreKept() throws IOException {
+  void theNewestRunsAreKept() throws IOException {
     for (String run : List.of("run1", "run9", "run32", "queue40", "run41", "queue54")) {
       app(run, "vet-api");
     }
@@ -78,10 +78,8 @@ class DiskPrunerTest {
     assertThat(pruner.pruneRuns()).isEqualTo(3);
 
     assertThat(runs.resolve("apps/run1")).doesNotExist();
-    assertThat(runs.resolve("apps/run9/vet-api")).doesNotExist();
-    assertThat(runs.resolve("apps/run9/budget-api")).exists();
-    assertThat(runs.resolve("apps/run32/vet-api")).doesNotExist();
-    assertThat(runs.resolve("apps/run32/budget-api")).exists();
+    assertThat(runs.resolve("apps/run9")).doesNotExist();
+    assertThat(runs.resolve("apps/run32")).doesNotExist();
     assertThat(runs.resolve("apps/queue40/vet-api")).exists();
     assertThat(runs.resolve("apps/run41/vet-api")).exists();
     assertThat(runs.resolve("apps/queue54/vet-api")).exists();
@@ -92,10 +90,10 @@ class DiskPrunerTest {
   @Test
   void runsWithoutANumberGoByTime() throws IOException {
     props.getPrune().setKeepRuns(1);
-    Path older = app("first", "vet-api");
+    app("first", "vet-api");
     Path newer = app("second", "vet-api");
-    Files.setLastModifiedTime(older, FileTime.from(NOW.minusSeconds(60)));
-    Files.setLastModifiedTime(newer, FileTime.from(NOW));
+    Files.setLastModifiedTime(runs.resolve("apps/first"), FileTime.from(NOW.minusSeconds(60)));
+    Files.setLastModifiedTime(runs.resolve("apps/second"), FileTime.from(NOW));
 
     assertThat(pruner.pruneRuns()).isEqualTo(1);
 

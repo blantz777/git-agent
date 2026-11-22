@@ -12,9 +12,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -28,9 +26,8 @@ import org.springframework.stereotype.Component;
  * Frees the disk git-agent's runs fill (git-agent#19), soon after startup and then daily:
  *
  * <ul>
- *   <li>The run kit's apps, {@code <runs-dir>/apps/<run>/<app>/}: of each app (by folder name) the
- *       newest {@code keep-runs} runs are kept, by the run's number ({@code run41}, {@code
- *       queue54}), then by time; older copies are removed, and a run folder left empty with them.
+ *   <li>The run kit's runs, {@code <runs-dir>/apps/<run>/}: the newest {@code keep-runs} are kept,
+ *       by the run's number ({@code run41}, {@code queue54}), then by time; older runs are removed.
  *   <li>Per-run clones a crash or restart left in the workspace, {@code work/<repo>/<tool>/<run>},
  *       older than {@code work-max-age} and older than the start of every run still in progress.
  * </ul>
@@ -82,13 +79,14 @@ public class DiskPruner {
     }
     int apps = pruneRuns();
     int clones = pruneWork();
-    log.info("DiskPruner: removed {} old app run(s) and {} leftover clone(s)", apps, clones);
+    log.info("DiskPruner: removed {} old run(s) and {} leftover clone(s)", apps, clones);
   }
 
   /**
-   * Removes all but the newest {@code keep-runs} copies of each app under the runs folder.
+   * Removes all but the newest {@code keep-runs} run folders under the runs folder. Each run makes
+   * apps of its own names, so keeping a number of copies per app kept nearly everything.
    *
-   * @return the app folders removed
+   * @return the run folders removed
    */
   int pruneRuns() {
     String dir = props.getPrune().getRunsDir();
@@ -96,20 +94,13 @@ public class DiskPruner {
       return 0;
     }
     Path apps = Path.of(dir).resolve("apps").toAbsolutePath().normalize();
-    Map<String, List<Path>> byApp = new LinkedHashMap<>();
-    for (Path run : directories(apps)) {
-      for (Path app : directories(run)) {
-        byApp.computeIfAbsent(app.getFileName().toString(), k -> new ArrayList<>()).add(app);
-      }
-    }
+    List<Path> runs = new ArrayList<>(directories(apps));
+    runs.sort(newestFirst());
     int keep = Math.max(1, props.getPrune().getKeepRuns());
     int removed = 0;
-    for (List<Path> copies : byApp.values()) {
-      copies.sort(newestFirst());
-      for (Path old : copies.subList(Math.min(keep, copies.size()), copies.size())) {
-        if (delete(old, apps)) {
-          removed++;
-        }
+    for (Path old : runs.subList(Math.min(keep, runs.size()), runs.size())) {
+      if (delete(old, apps)) {
+        removed++;
       }
     }
     for (Path run : directories(apps)) {
@@ -158,7 +149,7 @@ public class DiskPruner {
 
   // Newest first: the run's number, then the folder's time.
   private Comparator<Path> newestFirst() {
-    Comparator<Path> byNumber = Comparator.comparingLong(app -> runNumber(app.getParent()));
+    Comparator<Path> byNumber = Comparator.comparingLong(DiskPruner::runNumber);
     return byNumber.thenComparing(this::modified).reversed();
   }
 
