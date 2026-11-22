@@ -116,6 +116,8 @@ src/main/java/com/lantz/gitagent/
 │   ├── ToolRunTracker.java        In-memory in-flight map + last 50 finished runs; track() wraps a
 │   │                              call, passes result/exception through; parses the report's
 │   │                              headline and git-agent/… proposal branch
+│   ├── DiskPruner.java            Daily (and 2 min after start) prune: the run kit's old app runs
+│   │                              and leftover per-run clones in work/ (git-agent.prune.*)
 │   ├── ToolRun.java               Record shown on the page (id, tool, args summary, times,
 │   │                              outcome running/ok/error, detail, branch)
 │   └── StatusController.java      GET /api/status (service, config, tools, runs) and
@@ -546,6 +548,24 @@ All properties in `src/main/resources/application.properties`.
 | `git-agent.log-file` | `logs/git-agent.log` | git-agent's own log (relative to the working directory), shown on the status page |
 | `git-agent.repos.<name>` | — | Short-name → remote URL, e.g. `Ai-router=ssh://git@synology.blantz.net:2222/ai/Ai-router.git` |
 | `git-agent.new-repo-url-template` | `ssh://git@synology.blantz.net:2222/brian/{name}.git` | Remote shown in `create_app` push instructions |
+
+### Disk prune (`git-agent.prune.*`, git-agent#19)
+
+`DiskPruner` runs `initial-delay` (`PT2M`) after startup and then every `interval` (`PT24H`). Under
+`runs-dir/apps/<run>/<app>/` (the run kit's copies, `runs/queue_runs.sh`) it keeps each app's
+newest `keep-runs` runs, by the run folder's number (`run41`, `queue54`) and then its time, removes
+the older copies and any run folder left empty. In the workspace's `work/<repo>/<tool>/<run>` it
+removes clones (and the build links beside them) older than `work-max-age` and older than the start
+of every run in progress (`ToolRunTracker.inFlight`). It never deletes outside those two folders and
+removes symbolic links without following them. `new/` (create_app's output, which enhance_app and
+app requests use) and `runs-dir/reports` are left alone.
+
+| Property | Default | Notes |
+|---|---|---|
+| `enabled` | `true` | |
+| `runs-dir` | `${user.home}/ai-env/git-agent-runs` | The run kit's `RUNS_DIR`; blank leaves it alone |
+| `keep-runs` | `3` | Newest runs kept per app (at least 1) |
+| `work-max-age` | `P7D` | Age after which a leftover clone in `work/` goes |
 
 ### Reports and build check
 

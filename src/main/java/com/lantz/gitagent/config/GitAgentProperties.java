@@ -12,8 +12,9 @@ import org.springframework.stereotype.Component;
 /** Binds {@code git-agent.*} properties, including the {@code repos} name→URL map. */
 @Component
 @ConfigurationProperties(prefix = "git-agent")
-// One field per settings group or top-level setting; a settings class is meant to have many.
-@SuppressWarnings("PMD.TooManyFields")
+// One field per settings group or top-level setting, each with a getter and setter; a settings
+// class is meant to have many.
+@SuppressWarnings({"PMD.TooManyFields", "PMD.ExcessivePublicCount"})
 public class GitAgentProperties {
 
   /**
@@ -38,6 +39,7 @@ public class GitAgentProperties {
   private Forgejo forgejo = new Forgejo();
   private Pulls pulls = new Pulls();
   private AppRequestSettings apps = new AppRequestSettings();
+  private Prune prune = new Prune();
   private Map<String, List<String>> toolSkills = new HashMap<>();
 
   /**
@@ -432,6 +434,108 @@ public class GitAgentProperties {
    */
   public void setApps(AppRequestSettings apps) {
     this.apps = apps;
+  }
+
+  /**
+   * Returns the disk prune's settings ({@code git-agent.prune.*}).
+   *
+   * @return the settings
+   */
+  public Prune getPrune() {
+    return prune;
+  }
+
+  /**
+   * Sets the disk prune's settings.
+   *
+   * @param prune the settings
+   */
+  public void setPrune(Prune prune) {
+    this.prune = prune;
+  }
+
+  /**
+   * The disk prune (git-agent#19): old create_app runs kept by the run kit, and per-run clones a
+   * crash or restart left in the workspace's {@code work/}.
+   */
+  public static class Prune {
+    private boolean enabled = true;
+    private String runsDir = "";
+    private int keepRuns = 3;
+    private Duration workMaxAge = Duration.ofDays(7);
+
+    /**
+     * Returns whether the prune runs.
+     *
+     * @return whether it does
+     */
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    /**
+     * Sets whether the prune runs.
+     *
+     * @param enabled whether it does
+     */
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    /**
+     * Returns the run kit's folder ({@code RUNS_DIR}), whose {@code apps/<run>/<app>} folders are
+     * pruned; blank leaves it alone.
+     *
+     * @return the folder
+     */
+    public String getRunsDir() {
+      return runsDir;
+    }
+
+    /**
+     * Sets the run kit's folder.
+     *
+     * @param runsDir the folder, or blank
+     */
+    public void setRunsDir(String runsDir) {
+      this.runsDir = runsDir;
+    }
+
+    /**
+     * Returns how many runs of each app are kept, the newest.
+     *
+     * @return the count
+     */
+    public int getKeepRuns() {
+      return keepRuns;
+    }
+
+    /**
+     * Sets how many runs of each app are kept.
+     *
+     * @param keepRuns the count
+     */
+    public void setKeepRuns(int keepRuns) {
+      this.keepRuns = keepRuns;
+    }
+
+    /**
+     * Returns the age after which a per-run clone left in {@code work/} is removed.
+     *
+     * @return the age
+     */
+    public Duration getWorkMaxAge() {
+      return workMaxAge;
+    }
+
+    /**
+     * Sets the age after which a per-run clone left in {@code work/} is removed.
+     *
+     * @param workMaxAge the age
+     */
+    public void setWorkMaxAge(Duration workMaxAge) {
+      this.workMaxAge = workMaxAge;
+    }
   }
 
   /**

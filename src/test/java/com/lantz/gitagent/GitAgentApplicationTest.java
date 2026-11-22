@@ -32,7 +32,10 @@ import org.springframework.test.web.servlet.MockMvc;
       // ai/spock#9 from a CI run on 2026-11-20).
       "git-agent.pulls.enabled=false",
       "git-agent.forgejo.token-file=",
-      "git-agent.forgejo.url=http://127.0.0.1:1"
+      "git-agent.forgejo.url=http://127.0.0.1:1",
+      // Never the real run kit's folder: the disk prune would delete its old runs.
+      "git-agent.prune.enabled=false",
+      "git-agent.prune.runs-dir="
     })
 class GitAgentApplicationTest {
 
