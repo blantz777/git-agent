@@ -1,10 +1,17 @@
 package com.lantz.gitagent.pulls;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class WorkerTest {
@@ -15,43 +22,90 @@ class WorkerTest {
   private final AppRequests apps = mock(AppRequests.class);
   private final Worker worker = new Worker(issues, pulls, reviews, apps);
 
+  @AfterEach
+  void stop() {
+    worker.stop();
+  }
+
+  private static void awaitIdle(final Worker w) throws InterruptedException {
+    for (int i = 0; i < 200 && w.busy(); i++) Thread.sleep(10);
+    assertFalse(w.busy());
+  }
+
   @Test
-  void anIssueComesBeforeThePullRequests() {
+  void anIssueRunsOnItsOwnThreadAndThePullRequestsStillGetTheTurn() throws Exception {
     when(issues.enabled()).thenReturn(true);
     when(issues.workNext()).thenReturn(true);
 
     worker.poll();
 
     verify(reviews).sync();
-    verify(pulls, never()).workNext();
+    verify(issues, timeout(2000)).workNext();
+    verify(pulls).workNext();
+    awaitIdle(worker);
+    verify(apps, never()).workNext();
   }
 
   @Test
-  void withNoIssueThePullRequestsGetTheTurn() {
+  void withNoIssueAnAppRequestIsTried() throws Exception {
     when(issues.enabled()).thenReturn(true);
 
     worker.poll();
 
+    verify(apps, timeout(2000)).workNext();
     verify(pulls).workNext();
   }
 
   @Test
-  void nothingWhileTheFlowIsOff() {
+  void aRunningJobIsNotStartedAgainAndHoldsNothingUp() throws Exception {
+    when(issues.enabled()).thenReturn(true);
+    final CountDownLatch release = new CountDownLatch(1);
+    final CountDownLatch started = new CountDownLatch(1);
+    when(issues.workNext())
+        .thenAnswer(
+            inv -> {
+              started.countDown();
+              release.await(5, TimeUnit.SECONDS);
+              return true;
+            });
+
+    worker.poll();
+    assertTrue(started.await(2, TimeUnit.SECONDS));
+    assertTrue(worker.busy());
+    worker.poll();
+    worker.poll();
+
+    verify(issues, times(1)).workNext();
+    verify(reviews, times(3)).sync();
+    verify(pulls, times(3)).workNext();
+    release.countDown();
+    awaitIdle(worker);
+  }
+
+  @Test
+  void aFailingJobFreesTheLane() throws Exception {
+    when(issues.enabled()).thenReturn(true);
+    when(issues.workNext()).thenThrow(new IllegalStateException("boom"));
+
+    worker.poll();
+    verify(issues, timeout(2000)).workNext();
+    awaitIdle(worker);
+    worker.poll();
+    verify(issues, timeout(2000).times(2)).workNext();
+  }
+
+  @Test
+  void nothingWhileTheFlowIsOffOrAfterStop() throws Exception {
     worker.poll();
 
     verify(issues, never()).workNext();
     verify(pulls, never()).workNext();
     verify(reviews, never()).sync();
-  }
 
-  @Test
-  void anAppRequestComesBeforeThePullRequests() {
     when(issues.enabled()).thenReturn(true);
-    when(apps.workNext()).thenReturn(true);
-
+    worker.stop();
     worker.poll();
-
-    verify(apps).workNext();
-    verify(pulls, never()).workNext();
+    assertFalse(worker.busy());
+    verify(pulls).workNext();
   }
 }

@@ -22,9 +22,9 @@ import org.springframework.stereotype.Component;
 /**
  * Changes one of git-agent's pull requests as asked (a review, a {@code /git-agent} comment, a
  * failed check's output): it clones the pull request's branch from git-agent's fork, merges the
- * base branch in if it moved (a conflict is left to you), lets the planner pick the files, has the
- * coder rewrite each, runs the build check (one retry with its errors), and pushes one new commit
- * to the same branch: no force push, so a reviewer sees only what changed.
+ * base branch in if it moved (a conflict is left to you, labelled needs-you), lets the planner pick
+ * the files, has the coder rewrite each, runs the build check (one retry with its errors), and
+ * pushes one new commit to the same branch: no force push, so a reviewer sees only what changed.
  */
 @Component
 public class PullReviser {
@@ -172,7 +172,8 @@ public class PullReviser {
                 + "` has moved and conflicts with this pull request, so git-agent changed"
                 + " nothing. Merge `"
                 + pr.base()
-                + "` into it yourself, then ask again.");
+                + "` into it yourself, then ask again.",
+            true); // git-agent#17: a conflict is yours to resolve, so the PR gets needs-you
       }
       boolean merged = !"0".equals(git.run(tree, "rev-list", "--count", "@{u}..HEAD").strip());
       String diff =

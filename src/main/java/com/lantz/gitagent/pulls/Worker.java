@@ -1,22 +1,41 @@
 package com.lantz.gitagent.pulls;
 
+import jakarta.annotation.PreDestroy;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * git-agent's one worker for the pull-request flow: every {@code git-agent.pulls.poll-interval} it
- * does one thing, your jobs first: the next waiting issue ({@link IssueQueue}), else the next app
- * request ({@link AppRequests}), else the first task one of its pull requests needs ({@link
- * PullScanner}). One at a time, so the models serve one job. Before that, every turn reads the
- * review issues for picked findings ({@link ReviewIssues}), which needs no model.
+ * git-agent's worker for the pull-request flow, in two lanes (git-agent#17). Every {@code
+ * git-agent.pulls.poll-interval} it reads the review issues for picked findings ({@link
+ * ReviewIssues}, no model) and does the first task one of its pull requests needs ({@link
+ * PullScanner}) on the scheduler's thread. Your jobs, the next waiting issue ({@link IssueQueue})
+ * else the next app request ({@link AppRequests}), run one at a time on their own {@code long-jobs}
+ * thread: a create_app of hours no longer holds up label sync, review issues or the answers to pull
+ * requests. A turn starts a job only when none is running.
  */
 @Component
 public class Worker {
+
+  private static final Logger log = LoggerFactory.getLogger(Worker.class);
 
   private final IssueQueue issues;
   private final PullScanner pulls;
   private final ReviewIssues reviews;
   private final AppRequests apps;
+  private final ExecutorService longJobs =
+      Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "long-jobs");
+            t.setDaemon(true);
+            return t;
+          });
+  private final AtomicBoolean busy = new AtomicBoolean();
 
   /**
    * Creates the worker.
@@ -33,7 +52,7 @@ public class Worker {
     this.apps = apps;
   }
 
-  /** One turn: an issue if one waits, else a pull request's task; nothing while the flow is off. */
+  /** One turn: review issues, a long job if none runs, a pull request's task; nothing while off. */
   @Scheduled(
       fixedDelayString = "${git-agent.pulls.poll-interval:PT1M}",
       initialDelayString = "${git-agent.pulls.poll-interval:PT1M}")
@@ -42,8 +61,45 @@ public class Worker {
       return;
     }
     reviews.sync();
-    if (!issues.workNext() && !apps.workNext()) {
-      pulls.workNext();
+    startLongJob();
+    pulls.workNext();
+  }
+
+  /**
+   * Whether an issue or app request job is running.
+   *
+   * @return {@code true} while one runs
+   */
+  boolean busy() {
+    return busy.get();
+  }
+
+  private void startLongJob() {
+    if (!busy.compareAndSet(false, true)) {
+      return;
     }
+    try {
+      longJobs.execute(this::runLongJob);
+    } catch (RejectedExecutionException e) {
+      busy.set(false);
+    }
+  }
+
+  private void runLongJob() {
+    try {
+      if (!issues.workNext()) {
+        apps.workNext();
+      }
+    } catch (RuntimeException e) {
+      log.error("Worker: job failed -- {}", e.toString(), e);
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  /** Stops the long-job thread. */
+  @PreDestroy
+  public void stop() {
+    longJobs.shutdownNow();
   }
 }

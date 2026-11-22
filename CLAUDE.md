@@ -115,7 +115,8 @@ src/main/java/com/lantz/gitagent/
 │   ├── PullTools.java             git_list_pulls / git_close_pull: Spock's view of git-agent's PRs
 │   ├── PullTriage.java            What a PR needs, from its comments, reviews and checks (markers)
 │   ├── RepoNames.java             Forgejo's repo names ↔ git-agent.repos keys
-│   ├── Worker.java                The one scheduled loop: an issue first, else a PR's task
+│   ├── Worker.java                The scheduled loop: review issues and a PR's task each turn;
+│   │                              issues and app requests one at a time on the long-jobs thread
 │   └── WriteBackRunner.java       Runs a job with fix_issue / document_file / add_unit_tests /
 │                                  generate_with_plan
 ├── status/
@@ -633,14 +634,20 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
 - **Commit messages.** `fix_issue` and `generate_with_plan` commit with `Fix: ` / `Implement: ` and
   the description's first line, cut to 72 characters (`ToolSupport.commitArgs`), then the tags; the
   whole description is the body when the subject doesn't already say all of it.
-- **The scanner (phase C).** When no issue waits, the worker (`Worker`, every `poll-interval`)
-  gives git-agent's open PRs a turn (`PullScanner`): it deletes the fork branch of each PR closed or
+- **Two lanes (git-agent#17).** Every `poll-interval` the worker (`Worker`) syncs the review
+  issues and gives git-agent's open PRs a turn on the scheduler's thread. Issues and app requests
+  run one at a time on their own `long-jobs` thread, started only when none is running, so a
+  create_app of hours no longer holds up label sync, review issues or PR answers. A revision can
+  now run beside a long job: both wait in the router's node gates at `background`, and each works
+  in its own clone.
+- **The scanner (phase C).** Each turn the worker gives git-agent's open PRs a turn
+  (`PullScanner`): it deletes the fork branch of each PR closed or
   merged, sets each open PR's labels to match its state (`ci-failing` when its newest commit's check
   failed; `needs-you` when it's green, or stopped, and nothing is asked), and does the first task
   one needs (`PullTriage`): a comment starting `/git-agent` (from anyone, or `revise_pr`), then a
   "Request changes" review (its text and line comments), then a failed check on the newest
   commit. `PullReviser` clones the PR's branch from the fork, merges the base branch in (a conflict
-  is left to you), lets the planner pick files, has the coder rewrite them, runs the build check
+  is left to you: the PR gets `needs-you` and a comment, git-agent#17), lets the planner pick files, has the coder rewrite them, runs the build check
   (one retry), and pushes one new commit (never a force push). A repair reads the check's output
   from `git-agent.pulls.ci-logs` (`~/ai-env/ci/logs/<repo>-<commit>.log`, written by
   cluster-build's `ops/ci/ci-check.sh`); without it, git-agent says so and changes nothing.
