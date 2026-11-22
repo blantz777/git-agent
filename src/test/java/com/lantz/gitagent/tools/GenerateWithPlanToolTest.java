@@ -324,6 +324,66 @@ class GenerateWithPlanToolTest {
   }
 
   @Test
+  void pipeline_bestAttemptIsCommitted_reworkSeesItsAttempt() {
+    // 1 builds (REWORK, 2 blockers), 2 doesn't compile, 3 builds (REWORK, 3 blockers): 1 is best.
+    when(verifier.verify(any(File.class)))
+        .thenReturn(
+            new Result(Status.PASSED, ""),
+            new Result(Status.FAILED, "error: ';' expected"),
+            new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t =
+        tool(
+            "APPROVED",
+            n ->
+                n == 1
+                    ? "- a: BLOCKER\n- b: BLOCKER\nVERDICT: REWORK\nREQUIRED CHANGES:\n1. fix a"
+                    : "- a: BLOCKER\n- b: BLOCKER\n- c: BLOCKER\nVERDICT: REWORK\n"
+                        + "REQUIRED CHANGES:\n1. fix c",
+            GenerateWithPlanToolTest::newThing);
+    String report = t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+    String branch = GitFixture.proposalBranch(report);
+    assertThat(fx.serverFile(branch, NEW_PATH)).contains("int v = 1;");
+    assertThat(fx.serverSubject(branch))
+        .isEqualTo("Implement: Add NewThing [git-agent] [max-retries]");
+    assertThat(report)
+        .contains("**Coder attempts:** 3 / 3 (committed attempt 1, the best of them)")
+        .contains("**Build check:** passed")
+        .contains("```java\n");
+    assertThat(coderPrompts.get(1))
+        .contains("Your rejected attempt (start from it, changing what is required):\n")
+        .contains("int v = 1;");
+    assertThat(coderPrompts.get(0)).doesNotContain("Your rejected attempt");
+  }
+
+  @Test
+  void fenceLanguage_byExtension() {
+    assertThat(GenerateWithPlanTool.fenceLanguage("a/B.java")).isEqualTo("java");
+    assertThat(GenerateWithPlanTool.fenceLanguage("x.kts")).isEqualTo("kotlin");
+    assertThat(GenerateWithPlanTool.fenceLanguage("x.tsx")).isEqualTo("ts");
+    assertThat(GenerateWithPlanTool.fenceLanguage("x.mjs")).isEqualTo("js");
+    assertThat(GenerateWithPlanTool.fenceLanguage("x.py")).isEqualTo("python");
+    assertThat(GenerateWithPlanTool.fenceLanguage("README.md")).isEqualTo("markdown");
+    assertThat(GenerateWithPlanTool.fenceLanguage("x.json")).isEqualTo("json");
+    assertThat(GenerateWithPlanTool.fenceLanguage("x.yml")).isEqualTo("yaml");
+    assertThat(GenerateWithPlanTool.fenceLanguage("x.sh")).isEqualTo("sh");
+    assertThat(GenerateWithPlanTool.fenceLanguage("build.gradle")).isEqualTo("groovy");
+    assertThat(GenerateWithPlanTool.fenceLanguage("Makefile")).isEmpty();
+  }
+
+  @Test
+  void attemptRanking() {
+    GenerateWithPlanTool.AcceptanceResult rework =
+        new GenerateWithPlanTool.AcceptanceResult(false, List.of(), List.of(), "");
+    GenerateWithPlanTool.Attempt compiles =
+        new GenerateWithPlanTool.Attempt(
+            1, "", "", new Result(Status.FAILED, "", true), rework, "");
+    GenerateWithPlanTool.Attempt broken =
+        new GenerateWithPlanTool.Attempt(2, "", "", new Result(Status.FAILED, ""), rework, "");
+    assertThat(compiles.atLeastAsGoodAs(broken)).isTrue();
+    assertThat(broken.atLeastAsGoodAs(compiles)).isFalse();
+  }
+
+  @Test
   void pipeline_noChange_returnsWithoutCommitting() {
     when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
     GenerateWithPlanTool t = tool("APPROVED", n -> "VERDICT: ACCEPT", n -> FOO);

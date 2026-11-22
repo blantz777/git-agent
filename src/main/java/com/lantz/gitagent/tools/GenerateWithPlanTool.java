@@ -30,6 +30,10 @@ import org.springframework.stereotype.Component;
  *       {@value #MAX_CODER_ATTEMPTS} total attempts).
  * </ol>
  *
+ * <p>The best attempt is committed (accepted, else one that builds with the fewest blockers, else
+ * one that compiles; later ones win ties), to a proposal branch — the source branch is never
+ * modified. A rework prompt carries the rejected attempt itself as well as the required changes.
+ *
  * <p>All results are committed to a proposal branch — the source branch is never modified.
  */
 @Component
@@ -69,7 +73,8 @@ public class GenerateWithPlanTool {
   private static final String CODER_PROMPT =
       "You are a senior software engineer. "
           + "Implement the following plan step by step, producing the complete target file. "
-          + "Output ONLY the Java source — no explanation, no markdown fences.";
+          + "Output ONLY the complete contents of the target file, in its own language — no"
+          + " explanation, no markdown fences.";
 
   private static final String CRITIC1_SYSTEM =
       "You are a code reviewer focused on correctness. "
@@ -216,28 +221,29 @@ public class GenerateWithPlanTool {
 
     // ── Stage 3+4: Code → Build → Critics → Acceptance loop ───────────────────
     String feedback = null;
-    AcceptanceResult lastAcceptance = BUILD_FAILED;
-    BuildVerifier.Result lastBuild = null;
-    String lastGenerated = "";
+    String previous = null;
     String diff = "";
     int attempts = 0;
+    Attempt best = null;
 
     for (int attempt = 1; attempt <= MAX_CODER_ATTEMPTS; attempt++) {
       attempts = attempt;
       log.info("GenerateWithPlanTool: Stage 3 — Coder attempt {}/{}", attempt, MAX_CODER_ATTEMPTS);
 
-      lastGenerated =
+      final String generated =
           ToolSupport.chatFile(
               coderModel,
-              buildCoderPrompt(filepath, finalPlan, description, existingContext, feedback),
+              buildCoderPrompt(
+                  filepath, finalPlan, description, existingContext, feedback, previous),
               filepath);
-      ToolSupport.writeCode(treeDir, targetFile, lastGenerated, filepath);
+      ToolSupport.writeCode(treeDir, targetFile, generated, filepath);
 
-      lastBuild = verifier.verify(treeDir);
+      final BuildVerifier.Result build = verifier.verify(treeDir);
+      final AcceptanceResult acceptance;
       git.run(treeDir, "add", "--", filepath);
       diff = git.run(treeDir, "diff", "--cached", "--unified=5");
 
-      if (lastBuild.ok()) {
+      if (build.ok()) {
         log.info("GenerateWithPlanTool: Stage 3 — Critics in parallel (attempt {})", attempt);
         String criticInput = "File: " + filepath + "\n\nDiff:\n" + diff;
         String[] criticResults =
@@ -260,16 +266,20 @@ public class GenerateWithPlanTool {
                 + criticResults[0]
                 + "\n\n---\nCritic 2 (Design Quality):\n"
                 + criticResults[1];
-        lastAcceptance =
-            parseAcceptanceResponse(ToolSupport.chatProse(plannerModel, acceptanceInput));
-        feedback = lastAcceptance.feedback();
+        acceptance = parseAcceptanceResponse(ToolSupport.chatProse(plannerModel, acceptanceInput));
+        feedback = acceptance.feedback();
       } else {
         log.info("GenerateWithPlanTool: build failed on attempt {} — skipping Critics", attempt);
-        lastAcceptance = BUILD_FAILED;
-        feedback = BuildVerifier.coderFeedback(lastBuild);
+        acceptance = BUILD_FAILED;
+        feedback = BuildVerifier.coderFeedback(build);
       }
+      // The file as the build left it (Spotless may have reformatted it), for the next prompt and
+      // in case this attempt is the one committed.
+      previous = readFile(targetFile, generated);
+      final Attempt current = new Attempt(attempt, previous, generated, build, acceptance, diff);
+      if (best == null || current.atLeastAsGoodAs(best)) best = current;
 
-      if (lastAcceptance.accepted() || attempt == MAX_CODER_ATTEMPTS) {
+      if (acceptance.accepted() || attempt == MAX_CODER_ATTEMPTS) {
         break;
       }
 
@@ -279,6 +289,18 @@ public class GenerateWithPlanTool {
           "GenerateWithPlanTool: REWORK — feeding back to Coder (attempts left: {})",
           MAX_CODER_ATTEMPTS - attempt);
     }
+
+    // Commit the best attempt, not merely the last (git-agent#15).
+    if (best.number() != attempts) {
+      log.info(
+          "GenerateWithPlanTool: committing attempt {} of {}, the best", best.number(), attempts);
+      writeFile(targetFile, best.content());
+      git.run(treeDir, "add", "--", filepath);
+      diff = git.run(treeDir, "diff", "--cached", "--unified=5");
+    }
+    final AcceptanceResult lastAcceptance = best.acceptance();
+    final BuildVerifier.Result lastBuild = best.build();
+    final String lastGenerated = best.generated();
 
     if (diff.isBlank()) {
       return "## Implementation: "
@@ -308,17 +330,110 @@ public class GenerateWithPlanTool {
             lastGenerated.strip(), props.getReportMaxDiffLines(), "the proposal branch"),
         lastAcceptance,
         lastBuild,
-        attempts);
+        attempts,
+        best.number(),
+        filepath);
   }
 
+  /**
+   * The Markdown fence language for a file.
+   *
+   * @param filepath the file's path
+   * @return {@code java}, {@code ts}, … or {@code ""} when unknown
+   */
+  static String fenceLanguage(final String filepath) {
+    final String name = filepath.toLowerCase(java.util.Locale.ROOT);
+    final int dot = name.lastIndexOf('.');
+    final String ext = dot < 0 ? "" : name.substring(dot + 1);
+    return switch (ext) {
+      case "java" -> "java";
+      case "kt", "kts" -> "kotlin";
+      case "ts", "tsx" -> "ts";
+      case "js", "jsx", "mjs" -> "js";
+      case "py" -> "python";
+      case "md" -> "markdown";
+      case "json" -> "json";
+      case "yml", "yaml" -> "yaml";
+      case "sh" -> "sh";
+      case "gradle" -> "groovy";
+      default -> "";
+    };
+  }
+
+  /**
+   * One coder attempt.
+   *
+   * @param number its number, from 1
+   * @param content the file as the build left it
+   * @param generated the coder's answer (for the report)
+   * @param build its build check
+   * @param acceptance its verdict ({@code BUILD_FAILED} when it didn't build)
+   * @param diff its staged diff
+   */
+  record Attempt(
+      int number,
+      String content,
+      String generated,
+      BuildVerifier.Result build,
+      AcceptanceResult acceptance,
+      String diff) {
+
+    /** Accepted, then builds, then compiles (only the check failed), then nothing. */
+    int rank() {
+      if (acceptance.accepted()) return 3;
+      if (build.ok()) return 2;
+      return build.checkStage() ? 1 : 0;
+    }
+
+    /**
+     * Whether this attempt should replace {@code other} as the one to commit: a higher rank, or the
+     * same rank with no more blockers (a later attempt had the feedback).
+     */
+    boolean atLeastAsGoodAs(final Attempt other) {
+      if (rank() != other.rank()) return rank() > other.rank();
+      return acceptance.blockers().size() <= other.acceptance.blockers().size();
+    }
+  }
+
+  private static String readFile(final File file, final String fallback) {
+    try {
+      return java.nio.file.Files.readString(file.toPath());
+    } catch (java.io.IOException e) {
+      return fallback;
+    }
+  }
+
+  private static void writeFile(final File file, final String content) {
+    try {
+      java.nio.file.Files.writeString(file.toPath(), content);
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  /** Previous attempts are cut at this many characters in a rework prompt. */
+  static final int MAX_PREVIOUS_CHARS = 60_000;
+
   private static String buildCoderPrompt(
-      String filepath, String plan, String description, String existingContext, String feedback) {
+      String filepath,
+      String plan,
+      String description,
+      String existingContext,
+      String feedback,
+      String previous) {
     StringBuilder sb = new StringBuilder(CODER_PROMPT);
     sb.append("\n\nTarget file: ").append(filepath);
     sb.append("\n\nImplementation plan:\n").append(plan);
     sb.append("\n\nOriginal requirement: ").append(description);
     sb.append(existingContext);
     if (feedback != null && !feedback.isBlank()) {
+      if (previous != null && !previous.isBlank()) {
+        sb.append("\n\nYour rejected attempt (start from it, changing what is required):\n")
+            .append(
+                previous.length() > MAX_PREVIOUS_CHARS
+                    ? previous.substring(0, MAX_PREVIOUS_CHARS) + "\n[… cut]"
+                    : previous);
+      }
       sb.append("\n\nPrevious attempt was rejected. Required changes:\n").append(feedback);
     }
     return sb.toString();
@@ -403,7 +518,9 @@ public class GenerateWithPlanTool {
       String generated,
       AcceptanceResult acceptance,
       BuildVerifier.Result build,
-      int attempts) {
+      int attempts,
+      int committed,
+      String filepath) {
 
     boolean accepted = acceptance.accepted();
     boolean maxRetries = !accepted;
@@ -414,6 +531,9 @@ public class GenerateWithPlanTool {
     sb.append("**Commit:** `").append(sha).append("`\n");
     sb.append("**Verdict:** ").append(accepted ? "ACCEPT" : "REWORK").append("\n");
     sb.append("**Coder attempts:** ").append(attempts).append(" / ").append(MAX_CODER_ATTEMPTS);
+    if (committed != attempts) {
+      sb.append(" (committed attempt ").append(committed).append(", the best of them)");
+    }
     sb.append("\n").append(build.summary()).append("\n");
 
     if (maxRetries) {
@@ -426,7 +546,11 @@ public class GenerateWithPlanTool {
 
     sb.append("\n\n---\n\n### Implementation Plan\n\n").append(plan.strip());
 
-    sb.append("\n\n---\n\n### Generated Code\n\n```java\n").append(generated).append("\n```");
+    sb.append("\n\n---\n\n### Generated Code\n\n```")
+        .append(fenceLanguage(filepath))
+        .append('\n')
+        .append(generated)
+        .append("\n```");
 
     if (!acceptance.blockers().isEmpty()) {
       sb.append("\n\n---\n\n### Blockers\n");

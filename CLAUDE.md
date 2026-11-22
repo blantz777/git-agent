@@ -953,8 +953,13 @@ object store every clone hard-links from, so a run costs one `git fetch` plus a 
 
 4. **Acceptance loop in `GenerateWithPlanTool`** — the planner model acts as an acceptance judge
    after each coder attempt. On REWORK, synthesized critic feedback is fed back to the coder (up
-   to `MAX_CODER_ATTEMPTS = 3`). After the loop, the best result is committed regardless of
-   verdict, tagged `[max-retries]` in the commit message if retries were exhausted.
+   to `MAX_CODER_ATTEMPTS = 3`), together with its rejected attempt (the file as the build left
+   it, at most 60,000 characters). After the loop the best attempt is committed (git-agent#15;
+   before, the last): accepted, else one that builds with the fewest blockers, else one that
+   compiles and only fails the check, else the last; later attempts win ties. The report names
+   the attempt committed when it isn't the last. Tagged `[max-retries]` when none was accepted.
+   The coder is asked for the target file's contents in its own language (the prompt used to say
+   "Java source" for every file).
 
 5. **Plan sanity check** — between the planner and coder stages, a second planner call verifies
    the plan addresses the original requirement. One revision pass is attempted if gaps are found.
