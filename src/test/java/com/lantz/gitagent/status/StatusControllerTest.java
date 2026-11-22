@@ -102,6 +102,16 @@ class StatusControllerTest {
   }
 
   @Test
+  void status_includesTheSandboxCheckWhenThereIsOne() {
+    StatusController c = controller("http://a:1/", "");
+    assertThat(c.status()).doesNotContainKey("sandbox");
+    c.setSandboxCheck(
+        new com.lantz.gitagent.sandbox.SandboxSelfCheck(
+            props, new com.lantz.gitagent.sandbox.TartSandbox(props)));
+    assertThat(map(c.status().get("sandbox"))).containsEntry("check", "off");
+  }
+
+  @Test
   void status_blankOrNullCriticUrl_usesBaseUrl() {
     for (String critic : new String[] {"", " ", null}) {
       Map<String, Object> roles =

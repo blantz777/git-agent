@@ -561,9 +561,11 @@ downloads are thrown away with the clone.
    defiant and the VM's gateway blocked, ports 8080, 8082, 11434 and 22 on the gateway too; no
    host files). It prints clone, boot and build times. 2026-11-22: clone 0.1 s, boot 6 s, a
    generated Boot 4 API's `./gradlew build` 22 s.
-4. Set `git-agent.sandbox.enabled=true` and restart. git-agent runs as a launchd daemon with
-   `UserName`; check once that `tart run` works from there (Virtualization.framework VMs from a
-   daemon), e.g. a `fix_issue` on a small repo.
+4. `git-agent.sandbox.enabled=true` (on since 2026-11-22). At every start `SandboxSelfCheck`
+   boots one VM from the running service (a launchd daemon) and runs `java -version` and
+   `node --version` there; the result is `sandbox` in `/api/status` and a log line ("Sandbox
+   self-check passed" or "FAILED"). A failed check means every build will fail (the sandbox fails
+   closed): fix Tart or the image, or set it back to false.
 
 **2. Protected paths** (`tools/ProtectedPaths`, `git-agent.protected-paths.*`). In an existing
 repo the planners may not change `build.gradle(.kts)`, `settings.gradle(.kts)`, `gradlew(.bat)`,

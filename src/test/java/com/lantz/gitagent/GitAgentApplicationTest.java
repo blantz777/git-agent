@@ -27,6 +27,8 @@ import org.springframework.test.web.servlet.MockMvc;
       "ollama.base-url=http://127.0.0.1:1",
       "ollama.critic-base-url=http://127.0.0.1:1",
       "git-agent.ssh-key=/dev/null",
+      // No VMs from the context test: the sandbox (on in production) stays off here.
+      "git-agent.sandbox.enabled=false",
       "git-agent.repos.test-repo=git@localhost:test/test.git",
       // Never the real Forgejo: this app would otherwise work the real issue queue (it claimed
       // ai/spock#9 from a CI run on 2026-11-20).

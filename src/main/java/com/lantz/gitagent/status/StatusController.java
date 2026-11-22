@@ -4,6 +4,7 @@ import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.config.OllamaHealthIndicator;
 import com.lantz.gitagent.mcp.GitAgentMcpTools;
 import com.lantz.gitagent.pulls.QueueView;
+import com.lantz.gitagent.sandbox.SandboxSelfCheck;
 import com.lantz.mcp.api.ToolDefinition;
 import java.lang.management.ManagementFactory;
 import java.time.Instant;
@@ -41,6 +42,7 @@ public class StatusController {
   private final QueueView queueView;
   private final Map<String, Object> ollamaConfig;
   private final Instant startedAt;
+  private SandboxSelfCheck sandboxCheck;
 
   /**
    * Creates the controller.
@@ -97,6 +99,16 @@ public class StatusController {
    *
    * @return JSON object with {@code service}, {@code config}, {@code tools} and {@code runs}
    */
+  /**
+   * Adds the sandbox's startup check to the status ({@code sandbox}).
+   *
+   * @param sandboxCheck the check
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setSandboxCheck(SandboxSelfCheck sandboxCheck) {
+    this.sandboxCheck = sandboxCheck;
+  }
+
   @GetMapping
   public Map<String, Object> status() {
     Map<String, Object> service = new LinkedHashMap<>();
@@ -144,6 +156,9 @@ public class StatusController {
     out.put("config", config);
     out.put("tools", toolNames);
     out.put("runs", runs);
+    if (sandboxCheck != null) {
+      out.put("sandbox", sandboxCheck.status());
+    }
     Map<String, Object> pulls = new LinkedHashMap<>(queueView.view());
     pulls.put("enabled", props.getPulls().isEnabled());
     out.put("pulls", pulls);
