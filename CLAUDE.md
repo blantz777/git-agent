@@ -63,7 +63,7 @@ branch), the pull-request flow's issue queue (in the order it's worked, each wit
 open pull requests (checks, labels, the task one waits for) as the worker last read them
 (`QueueView`, git-agent#6: no Forgejo call per page poll; each list says when it was read), the effective config, and a log viewer (the end of `git-agent.log-file`, default
 `logs/git-agent.log`, the launchd `StandardOutPath`; `run.sh` starts it fresh at each launchd start and
-keeps the one before as `logs/git-agent.previous.log`), via `GET /api/status/log?lines=N`; filter and
+keeps the one before as `logs/git-agent.previous.log`, and every run's as `logs/git-agent-<time>.log` for 30 days), via `GET /api/status/log?lines=N`; filter and
 warnings-only in the page). Clicking a run's Arguments opens them in full (`ToolRun.fullArgs`). It polls `GET /api/status` every 5 s and
 `GET /api/status/ollama` every 30 s. Run history is in memory only — it is empty after a restart.
 
@@ -550,6 +550,9 @@ All properties in `src/main/resources/application.properties`.
 | `git-agent.new-repo-url-template` | `ssh://git@synology.blantz.net:2222/brian/{name}.git` | Remote shown in `create_app` push instructions |
 
 ### Disk prune (`git-agent.prune.*`, git-agent#19)
+
+Shipped with `git-agent.prune.enabled=false`: its first pass would remove about 5.8 GB of old app
+runs, so it is turned on once that has been looked at.
 
 `DiskPruner` runs `initial-delay` (`PT2M`) after startup and then every `interval` (`PT24H`). Under
 `runs-dir/apps/<run>/<app>/` (the run kit's copies, `runs/queue_runs.sh`) it keeps each app's

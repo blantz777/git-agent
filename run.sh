@@ -33,7 +33,13 @@ fi
 if [[ ! -t 1 ]]; then
   LOG_DIR="$(cd "$(dirname "$0")" && pwd)/logs"
   mkdir -p "$LOG_DIR"
-  [[ -f "$LOG_DIR/git-agent.log" ]] && mv -f "$LOG_DIR/git-agent.log" "$LOG_DIR/git-agent.previous.log"
+  if [[ -f "$LOG_DIR/git-agent.log" ]]; then
+    # Each run's log is also kept as git-agent-<time>.log for 30 days (cluster-build#20).
+    cp -p "$LOG_DIR/git-agent.log" \
+      "$LOG_DIR/git-agent-$(date -r "$LOG_DIR/git-agent.log" +%Y%m%d-%H%M%S).log" || true
+    find "$LOG_DIR" -name 'git-agent-*.log' -mtime +30 -delete 2>/dev/null || true
+    mv -f "$LOG_DIR/git-agent.log" "$LOG_DIR/git-agent.previous.log"
+  fi
   exec >"$LOG_DIR/git-agent.log" 2>&1
 fi
 
