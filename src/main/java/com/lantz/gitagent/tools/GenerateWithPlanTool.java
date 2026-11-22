@@ -226,9 +226,10 @@ public class GenerateWithPlanTool {
       log.info("GenerateWithPlanTool: Stage 3 — Coder attempt {}/{}", attempt, MAX_CODER_ATTEMPTS);
 
       lastGenerated =
-          ToolSupport.chatCode(
+          ToolSupport.chatFile(
               coderModel,
-              buildCoderPrompt(filepath, finalPlan, description, existingContext, feedback));
+              buildCoderPrompt(filepath, finalPlan, description, existingContext, feedback),
+              filepath);
       ToolSupport.writeCode(treeDir, targetFile, lastGenerated, filepath);
 
       lastBuild = verifier.verify(treeDir);

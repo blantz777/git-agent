@@ -127,6 +127,19 @@ class FixIssueToolTest {
   }
 
   @Test
+  void cutOffAnswer_refused_nothingPushed() {
+    FixIssueTool t =
+        new FixIssueTool(
+            fx.workspace, fx.git, GitFixture.truncatedModel("class Foo {"), verifier, fx.props);
+    assertThatThrownBy(() -> t.fixIssue("demo:main:" + FOO_PATH, "fix it"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("cut off");
+    assertThat(fx.serverBranches().strip()).isEqualTo("main");
+    assertThat(fx.leftoverClones("fix-issue")).isZero();
+    verify(verifier, never()).verify(any(File.class));
+  }
+
+  @Test
   void blankDescription_throws() {
     FixIssueTool t = tool(p -> FOO);
     assertThatThrownBy(() -> t.fixIssue("demo:main:" + FOO_PATH, " "))

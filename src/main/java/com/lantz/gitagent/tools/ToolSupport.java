@@ -2,7 +2,9 @@ package com.lantz.gitagent.tools;
 
 import com.lantz.gitagent.util.LlmText;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.ollama.OllamaChatModel;
+import dev.langchain4j.model.output.FinishReason;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -29,6 +31,30 @@ final class ToolSupport {
   /** Sends a prompt whose answer is a single file; reasoning blocks and fences removed. */
   static String chatCode(OllamaChatModel model, String prompt) {
     return LlmText.code(chat(model, prompt));
+  }
+
+  /**
+   * Sends a prompt whose answer is a whole file and refuses an answer the model stopped at its
+   * output limit (Ollama's {@code done_reason} "length", git-agent#16), so a cut-off file is never
+   * written. Reasoning blocks and fences are removed from a complete answer.
+   *
+   * @param model the coder
+   * @param prompt the prompt
+   * @param relPath the file the answer is for, named in the error
+   * @return the file's content
+   * @throws IllegalStateException when the answer was cut off
+   */
+  static String chatFile(OllamaChatModel model, String prompt, String relPath) {
+    ChatResponse response = model.chat(UserMessage.from(prompt));
+    if (response.finishReason() == FinishReason.LENGTH) {
+      throw new IllegalStateException(
+          "The coder's answer for "
+              + relPath
+              + " was cut off at its output limit (ollama.coder-num-predict), so nothing was"
+              + " written: the file is probably too long to rewrite whole.");
+    }
+    String text = response.aiMessage().text();
+    return LlmText.code(text == null ? "" : text);
   }
 
   /**

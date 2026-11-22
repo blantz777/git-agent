@@ -214,11 +214,12 @@ public class PullReviser {
       boolean exists = file.isFile();
       String current = exists ? ToolSupport.read(file, path) : "";
       String content =
-          ToolSupport.chatCode(
+          ToolSupport.chatFile(
               coder,
               String.format(
                       CODE_PROMPT, request, diff, path, exists ? "" : " (a new file)", current)
-                  + feedback);
+                  + feedback,
+              path);
       if (!content.isBlank()) {
         file.getParentFile().mkdirs();
         ToolSupport.writeCode(tree, file, content, path);

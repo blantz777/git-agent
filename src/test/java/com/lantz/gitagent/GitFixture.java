@@ -11,6 +11,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.ollama.OllamaChatModel;
+import dev.langchain4j.model.output.FinishReason;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -189,6 +190,18 @@ public final class GitFixture {
   /** A mocked model that always answers {@code text}. */
   public static OllamaChatModel model(String text) {
     return model(p -> text);
+  }
+
+  /** A mocked model whose every answer stopped at its output limit (done_reason "length"). */
+  public static OllamaChatModel truncatedModel(String text) {
+    OllamaChatModel model = mock(OllamaChatModel.class);
+    when(model.chat(any(UserMessage.class)))
+        .thenReturn(
+            ChatResponse.builder()
+                .aiMessage(AiMessage.from(text))
+                .finishReason(FinishReason.LENGTH)
+                .build());
+    return model;
   }
 
   public static ChatResponse response(String text) {

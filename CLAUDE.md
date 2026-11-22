@@ -651,6 +651,14 @@ Model output is always cleaned before use (`LlmText`): `<think>…</think>` reas
 removed from every response (qwen3-family models put them in the content), and file-producing
 calls also have markdown fences unwrapped — models add them despite the "no fences" instruction.
 
+**Cut-off answers are refused (git-agent#16).** A coder answer is capped at
+`ollama.coder-num-predict` tokens (12000), about 1,000 lines of Java. Where a whole file is written
+from one answer (`fix_issue`, `generate_with_plan`, `add_unit_tests`, and `PullReviser` for
+`revise_pr` and repairs), `ToolSupport.chatFile` checks the answer's finish reason and throws when
+it is `LENGTH` (Ollama's `done_reason` "length"), naming the file, instead of writing a truncated
+file: the run fails (a queued issue goes back with `needs-you`; a PR gets a "revision … failed"
+reply). Such files need edit-based changes (`EditBlocks`), which these tools don't use yet.
+
 ## Key dependency notes
 
 - **Spring Boot 3.5.16** — starter-web + starter-actuator. No Spring Data, no JPA.

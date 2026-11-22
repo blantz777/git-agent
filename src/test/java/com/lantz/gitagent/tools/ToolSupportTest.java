@@ -42,6 +42,32 @@ class ToolSupportTest {
   }
 
   @Test
+  void chatFile_completeAnswer_cleaned() {
+    OllamaChatModel model = GitFixture.model("<think>r</think>\n```java\nclass A {}\n```\n");
+    assertThat(ToolSupport.chatFile(model, "p", "A.java")).isEqualTo("class A {}\n");
+  }
+
+  @Test
+  void chatFile_nullText_empty() {
+    OllamaChatModel model = mock(OllamaChatModel.class);
+    ChatResponse resp = mock(ChatResponse.class);
+    AiMessage ai = mock(AiMessage.class);
+    when(resp.aiMessage()).thenReturn(ai);
+    when(model.chat(any(UserMessage.class))).thenReturn(resp);
+    assertThat(ToolSupport.chatFile(model, "p", "A.java")).isEmpty();
+  }
+
+  @Test
+  void chatFile_cutOff_refused() {
+    OllamaChatModel model = GitFixture.truncatedModel("class A {\n  void half(");
+    assertThatThrownBy(() -> ToolSupport.chatFile(model, "p", "src/A.java"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("src/A.java")
+        .hasMessageContaining("cut off")
+        .hasMessageContaining("nothing was written");
+  }
+
+  @Test
   void critics_runBoth() {
     String[] r =
         ToolSupport.critics(

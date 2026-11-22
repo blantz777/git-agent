@@ -97,7 +97,7 @@ public class FixIssueTool {
         String.format(CODER_PROMPT_TEMPLATE, description) + "\n\nFile: " + filepath + "\n\n";
 
     log.info("FixIssueTool: calling Coder for fix…");
-    String revised = ToolSupport.chatCode(coderModel, basePrompt + original);
+    String revised = ToolSupport.chatFile(coderModel, basePrompt + original, filepath);
     if (revised.isBlank()) {
       return "No changes — the Coder returned no content, so nothing was committed.";
     }
@@ -116,7 +116,7 @@ public class FixIssueTool {
               + BuildVerifier.coderFeedback(build)
               + "\n\nPrevious revision:\n"
               + revised;
-      String retried = ToolSupport.chatCode(coderModel, retryPrompt);
+      String retried = ToolSupport.chatFile(coderModel, retryPrompt, filepath);
       if (!retried.isBlank()) {
         ToolSupport.writeCode(treeDir, file, retried, filepath);
         build = verifier.verify(treeDir);

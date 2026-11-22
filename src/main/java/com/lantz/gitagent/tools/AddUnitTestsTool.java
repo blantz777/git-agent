@@ -190,7 +190,7 @@ public class AddUnitTestsTool {
             + source
             + (feedback == null ? "" : "\n\n" + feedback)
             + "\n\nOutput ONLY the Java source of the test class.";
-    return ToolSupport.chatCode(coderModel, prompt);
+    return ToolSupport.chatFile(coderModel, prompt, sourceRel);
   }
 
   /** Returns the generated test files that the build output names. */
