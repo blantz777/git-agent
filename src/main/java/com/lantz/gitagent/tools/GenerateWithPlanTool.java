@@ -152,6 +152,7 @@ public class GenerateWithPlanTool {
     if (description == null || description.isBlank()) {
       throw new IllegalArgumentException("description is required");
     }
+    ProtectedPaths.check(List.of(r.path()), props.getProtectedPaths(), "generate_with_plan");
     log.info("GenerateWithPlanTool: repo={} branch={} file={}", r.repo(), r.branch(), r.path());
 
     String runId = GitWorkspace.newRunId();

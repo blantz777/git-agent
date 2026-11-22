@@ -2,6 +2,7 @@ package com.lantz.gitagent.tools;
 
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.git.GitWorkspace;
+import com.lantz.gitagent.sandbox.TartSandbox;
 import com.lantz.gitagent.util.LlmText;
 import com.lantz.gitagent.util.ProcessRunner;
 import java.io.File;
@@ -14,6 +15,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -39,6 +41,8 @@ public class BuildVerifier {
 
   private final GitAgentProperties props;
   private final GitWorkspace workspace;
+  private final TartSandbox sandbox;
+  private final AtomicBoolean warnedHost = new AtomicBoolean();
 
   /** {@code includeBuild '../name'} / {@code includeBuild("../name")} in a settings file. */
   private static final Pattern INCLUDE_SIBLING =
@@ -60,10 +64,34 @@ public class BuildVerifier {
    * @param workspace provides the shared clones of included builds (e.g. {@code build-logic}); may
    *     be {@code null}, in which case none are provided
    */
-  @Autowired
   public BuildVerifier(GitAgentProperties props, GitWorkspace workspace) {
+    this(props, workspace, null);
+  }
+
+  /**
+   * Creates the verifier.
+   *
+   * @param props git-agent configuration providing the verify settings
+   * @param workspace provides the shared clones of included builds (e.g. {@code build-logic}); may
+   *     be {@code null}, in which case none are provided
+   * @param sandbox runs builds in a throwaway VM when {@code git-agent.sandbox.enabled}; may be
+   *     {@code null}, in which case builds run on the host
+   */
+  @Autowired
+  public BuildVerifier(GitAgentProperties props, GitWorkspace workspace, TartSandbox sandbox) {
     this.props = props;
     this.workspace = workspace;
+    this.sandbox = sandbox;
+  }
+
+  /**
+   * Returns whether builds run in the sandbox VM (git-agent#12): it is switched on. When it is on
+   * but Tart can't be run, builds fail rather than run on the host.
+   *
+   * @return whether they do
+   */
+  public boolean sandboxed() {
+    return sandbox != null && sandbox.enabled();
   }
 
   /** Verification outcome. */
@@ -141,10 +169,31 @@ public class BuildVerifier {
    * @return the result: passed, or failed with the end of the build output
    */
   public Result run(File treeDir, String command, Duration timeout, Map<String, String> env) {
-    log.info("BuildVerifier: running '{}' in {}", command, treeDir);
+    log.info(
+        "BuildVerifier: running '{}' in {}{}", command, treeDir, sandboxed() ? " (sandbox)" : "");
     try {
-      ProcessRunner.Result r =
-          ProcessRunner.run(List.of("sh", "-c", command), treeDir, env, timeout);
+      ProcessRunner.Result r;
+      if (sandboxed()) {
+        if (!sandbox.tartAvailable()) {
+          log.warn(
+              "BuildVerifier: git-agent.sandbox.enabled but '{}' can't be run; the build fails"
+                  + " instead of running on the host",
+              props.getSandbox().getTart());
+          return new Result(
+              Status.FAILED,
+              "Sandbox: Tart ('"
+                  + props.getSandbox().getTart()
+                  + "') can't be run, so the build didn't run (git-agent.sandbox.enabled)");
+        }
+        r = sandbox.run(treeDir, command, env, timeout);
+      } else {
+        if (warnedHost.compareAndSet(false, true)) {
+          log.warn(
+              "BuildVerifier: builds run on the host as the service's user, with its home folder"
+                  + " and network (git-agent.sandbox.enabled=false)");
+        }
+        r = ProcessRunner.run(List.of("sh", "-c", command), treeDir, env, timeout);
+      }
       String output = condense(r.stdoutText() + "\n" + r.stderr());
       if (r.timedOut()) {
         return new Result(Status.FAILED, "Timed out after " + timeout + "\n" + output);

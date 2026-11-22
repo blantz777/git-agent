@@ -6,6 +6,7 @@ import com.lantz.gitagent.git.GitRunner;
 import com.lantz.gitagent.git.GitWorkspace;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import java.io.File;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -73,6 +74,7 @@ public class FixIssueTool {
     if (description == null || description.isBlank()) {
       throw new IllegalArgumentException("description is required");
     }
+    ProtectedPaths.check(List.of(r.path()), props.getProtectedPaths(), "fix_issue");
     log.info("FixIssueTool: repo={} branch={} file={}", r.repo(), r.branch(), r.path());
 
     String runId = GitWorkspace.newRunId();

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.gitagent.config.GitAgentProperties;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -891,7 +892,7 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
-  static final String NODE_TYPES_VERSION = "^22.10.0";
+  static final String NODE_TYPES_VERSION = "22.10.0";
 
   // tsc on the Vite config: "vite.config.ts(3,18): error TS2307: Cannot find module 'path' …" or
   // "vite.config.ts(9,25): error TS2304: Cannot find name '__dirname'."
@@ -2144,7 +2145,7 @@ final class BuildRepairs {
               + "(screen|waitFor|within|fireEvent|waitForElementToBeRemoved|getByRole|prettyDOM)'");
 
   /** The {@code @testing-library/dom} version added when it's missing. */
-  static final String TESTING_LIBRARY_DOM_VERSION = "^10.4.0";
+  static final String TESTING_LIBRARY_DOM_VERSION = "10.4.0";
 
   /**
    * Adds {@code @testing-library/dom} to {@code package.json}'s devDependencies when tsc says
@@ -2218,32 +2219,47 @@ final class BuildRepairs {
           "tty",
           "readline");
 
-  /** Versions for packages generated code imports without listing them. */
+  /**
+   * The packages a repair may add, at pinned versions: {@code git-agent.create-app.npm-allowlist}'s
+   * default (git-agent#12).
+   */
   static final Map<String, String> KNOWN_VERSIONS =
-      Map.of(
-          "react-router-dom", "^6.28.0",
-          "axios", "^1.7.9",
-          "@tanstack/react-query", "^5.62.0",
-          "date-fns", "^4.1.0",
-          "react-icons", "^5.4.0",
-          "lucide-react", "^0.468.0",
-          "clsx", "^2.1.1",
-          "uuid", "^11.0.3",
-          "@vitejs/plugin-react", "^4.3.4");
+      GitAgentProperties.CreateApp.parseNpmAllowlist(
+          GitAgentProperties.CreateApp.DEFAULT_NPM_ALLOWLIST);
+
+  /** How a note about packages a repair may not add starts. */
+  static final String NOT_ADDED = "package.json: did not add ";
+
+  /** The property that lists the packages a repair may add. */
+  static final String ALLOWLIST_PROPERTY = "git-agent.create-app.npm-allowlist";
 
   /**
-   * Adds each package tsc can't find (TS2307 on a bare module name, not a relative path or an
-   * alias) to {@code package.json}'s dependencies: at a known version, else at the version of a
-   * package of the same scope ({@code @mui/icons-material} goes with {@code @mui/material}), else
-   * {@code latest}. A package already listed is left alone (its types are the problem). In run 12
-   * four pages imported {@code @mui/icons-material}, which the plan's {@code package.json} didn't
-   * list, and three repair rounds never touched {@code package.json}.
+   * {@link #missingPackages(String, Map, Map)} with the default allowlist.
    *
    * @param buildOutput the failed build's output
    * @param files the project's files; {@code package.json} is updated here
-   * @return the changed {@code package.json} and a note, or nothing
+   * @return the changed {@code package.json} and notes, or nothing
    */
   static ImportFixer.Fixes missingPackages(String buildOutput, Map<String, String> files) {
+    return missingPackages(buildOutput, files, KNOWN_VERSIONS);
+  }
+
+  /**
+   * Adds each package tsc can't find (TS2307 on a bare module name, not a relative path or an
+   * alias) to {@code package.json}'s dependencies, when it is on the allowlist, at the version the
+   * allowlist pins. Any other package is not added (git-agent#12: a package is the model's choice
+   * and npm runs its code in the build), and a note says so, naming the property to add it to. A
+   * package already listed is left alone (its types are the problem). In run 12 four pages imported
+   * {@code @mui/icons-material}, which the plan's {@code package.json} didn't list, and three
+   * repair rounds never touched {@code package.json}.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; {@code package.json} is updated here
+   * @param allowlist package name → pinned version
+   * @return the changed {@code package.json} and notes, or nothing
+   */
+  static ImportFixer.Fixes missingPackages(
+      String buildOutput, Map<String, String> files, Map<String, String> allowlist) {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
     String pkg = files.get("package.json");
@@ -2270,17 +2286,25 @@ final class BuildRepairs {
           obj.get("dependencies") instanceof ObjectNode d ? d : obj.putObject("dependencies");
       JsonNode dev = obj.path("devDependencies");
       List<String> added = new ArrayList<>();
+      List<String> refused = new ArrayList<>();
       for (String name : wanted) {
         if (deps.has(name) || dev.has(name)) {
           continue;
         }
-        String version = versionFor(name, deps, dev);
+        String version = allowlist.get(name);
+        if (version == null) {
+          refused.add(name);
+          continue;
+        }
         deps.put(name, version);
         added.add(name + " " + version);
       }
       if (!added.isEmpty()) {
         changed.put("package.json", obj.toPrettyString() + "\n");
         notes.add("package.json: added " + String.join(", ", added) + " (imported, not listed)");
+      }
+      if (!refused.isEmpty()) {
+        notes.add(notAllowed(refused, "imported, not listed"));
       }
     } catch (JsonProcessingException e) {
       log.debug("BuildRepairs: package.json isn't JSON: {}", e.getMessage());
@@ -2289,24 +2313,21 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
-  private static String versionFor(String name, JsonNode deps, JsonNode dev) {
-    String known = KNOWN_VERSIONS.get(name);
-    if (known != null) {
-      return known;
-    }
-    if (name.startsWith("@")) {
-      String scope = name.substring(0, name.indexOf('/') + 1);
-      for (JsonNode listed : List.of(deps, dev)) {
-        Iterator<String> names = listed.fieldNames();
-        while (names.hasNext()) {
-          String other = names.next();
-          if (other.startsWith(scope)) {
-            return listed.get(other).asText();
-          }
-        }
-      }
-    }
-    return "latest";
+  /**
+   * The note for packages a repair would have added but may not.
+   *
+   * @param names the packages
+   * @param why why they were wanted
+   * @return the note
+   */
+  static String notAllowed(List<String> names, String why) {
+    return NOT_ADDED
+        + String.join(", ", names)
+        + " ("
+        + why
+        + "): not on "
+        + ALLOWLIST_PROPERTY
+        + "; add it there with a pinned version (name@1.2.3), or change the code not to need it";
   }
 
   // tsc: "src/pages/List.tsx(48,27): error TS2304: Cannot find name 'useState'."
@@ -2455,7 +2476,7 @@ final class BuildRepairs {
   /**
    * Fixes {@code package.json} entries npm can't install: a package that doesn't exist (404) is
    * renamed to the real one when it's a known misspelling, else removed; a version that doesn't
-   * exist (notarget) becomes {@code latest}. In run 13 the plan's {@code package.json} listed
+   * exist (notarget) is pinned from the allowlist. In run 13 the plan's {@code package.json} listed
    * {@code vitest-ui} (it's {@code @vitest/ui}) and a whole repair round went to that.
    *
    * @param buildOutput the failed build's output
@@ -2463,6 +2484,23 @@ final class BuildRepairs {
    * @return the changed {@code package.json} and a note, or nothing
    */
   static ImportFixer.Fixes unknownPackages(String buildOutput, Map<String, String> files) {
+    return unknownPackages(buildOutput, files, KNOWN_VERSIONS);
+  }
+
+  /**
+   * Fixes {@code package.json} entries npm can't install: a package that doesn't exist (404) is
+   * removed, and where it is a known misspelling the real one is added at the allowlist's pinned
+   * version; a version that doesn't exist (notarget) becomes the allowlist's pinned version. A
+   * package that isn't on the allowlist is never added or re-versioned (git-agent#12, which ended
+   * the {@code latest} fallback); a note says so.
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; {@code package.json} is updated here
+   * @param allowlist package name → pinned version
+   * @return the changed {@code package.json} and notes, or nothing
+   */
+  static ImportFixer.Fixes unknownPackages(
+      String buildOutput, Map<String, String> files, Map<String, String> allowlist) {
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
     String pkg = files.get("package.json");
@@ -2487,6 +2525,7 @@ final class BuildRepairs {
         return new ImportFixer.Fixes(changed, notes);
       }
       List<String> done = new ArrayList<>();
+      List<String> refused = new ArrayList<>();
       for (String section : List.of("dependencies", "devDependencies")) {
         if (!(obj.get(section) instanceof ObjectNode deps)) {
           continue;
@@ -2497,29 +2536,36 @@ final class BuildRepairs {
             continue;
           }
           if (e.getValue() != null) {
-            if ("latest".equals(deps.get(name).asText())) {
-              continue;
+            String pinned = allowlist.get(name);
+            if (pinned == null) {
+              refused.add(name + "@" + e.getValue());
+            } else if (!pinned.equals(deps.get(name).asText())) {
+              deps.put(name, pinned);
+              done.add(name + " " + e.getValue() + " → " + pinned + " (no such version)");
             }
-            deps.put(name, "latest");
-            done.add(name + " " + e.getValue() + " → latest (no such version)");
             continue;
           }
-          String version = deps.get(name).asText();
           deps.remove(name);
           String real = PACKAGE_RENAMES.get(name);
           if (real == null) {
             done.add("removed " + name + " (no such package)");
-          } else {
+          } else if (allowlist.containsKey(real)) {
             if (!deps.has(real)) {
-              deps.put(real, version.matches("[~^]?\\d.*") ? "latest" : version);
+              deps.put(real, allowlist.get(real));
             }
-            done.add(name + " → " + real + " (no such package)");
+            done.add(name + " → " + real + " " + allowlist.get(real) + " (no such package)");
+          } else {
+            done.add("removed " + name + " (no such package)");
+            refused.add(real);
           }
         }
       }
       if (!done.isEmpty()) {
         changed.put("package.json", obj.toPrettyString() + "\n");
         notes.add("package.json: " + String.join(", ", done));
+      }
+      if (!refused.isEmpty()) {
+        notes.add(notAllowed(refused, "npm couldn't install what was listed"));
       }
     } catch (JsonProcessingException e) {
       log.debug("BuildRepairs: package.json isn't JSON: {}", e.getMessage());

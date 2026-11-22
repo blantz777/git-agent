@@ -2,6 +2,7 @@ package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.lantz.gitagent.config.GitAgentProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -204,15 +205,32 @@ class BuildRepairsTest {
     ImportFixer.Fixes fixes = BuildRepairs.missingPackages(out, files);
     assertThat(fixes.changed()).containsOnlyKeys("package.json");
     assertThat(files.get("package.json"))
-        .contains("\"@mui/icons-material\" : \"^6.1.0\"")
-        .contains("\"axios\" : \"" + BuildRepairs.KNOWN_VERSIONS.get("axios") + "\"")
-        .contains("\"left-pad\" : \"latest\"")
-        .contains("\"@other/y\" : \"latest\"")
+        .contains("\"axios\" : \"1.7.9\"")
+        .doesNotContain("icons-material")
+        .doesNotContain("left-pad")
+        .doesNotContain("@other/y")
+        .doesNotContain("latest")
         .doesNotContain("local")
         .doesNotContain("alias")
         .doesNotContain("\"node\"");
-    assertThat(fixes.notes()).singleElement().asString().contains("@mui/icons-material ^6.1.0");
-    assertThat(BuildRepairs.missingPackages(out, files).changed()).isEmpty();
+    assertThat(fixes.notes())
+        .containsExactly(
+            "package.json: added axios 1.7.9 (imported, not listed)",
+            "package.json: did not add @mui/icons-material, left-pad, @other/y (imported, not"
+                + " listed): not on git-agent.create-app.npm-allowlist; add it there with a pinned"
+                + " version (name@1.2.3), or change the code not to need it");
+    ImportFixer.Fixes again = BuildRepairs.missingPackages(out, files);
+    assertThat(again.changed()).isEmpty();
+    assertThat(again.notes()).singleElement().asString().startsWith(BuildRepairs.NOT_ADDED);
+  }
+
+  @Test
+  void missingPackages_customAllowlist() {
+    Map<String, String> files =
+        new LinkedHashMap<>(Map.of("package.json", "{\"dependencies\": {}}"));
+    String out = "x(1,1): error TS2307: Cannot find module 'left-pad' or its";
+    BuildRepairs.missingPackages(out, files, Map.of("left-pad", "1.3.0"));
+    assertThat(files.get("package.json")).contains("\"left-pad\" : \"1.3.0\"");
   }
 
   @Test
@@ -223,7 +241,7 @@ class BuildRepairsTest {
         "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@vitejs/plugin-react' imported from"
             + " /x/vite.config.ts.timestamp-1.mjs\n";
     BuildRepairs.missingPackages(out, files);
-    assertThat(files.get("package.json")).contains("\"@vitejs/plugin-react\" : \"^4.3.4\"");
+    assertThat(files.get("package.json")).contains("\"@vitejs/plugin-react\" : \"4.3.4\"");
   }
 
   @Test
@@ -446,14 +464,14 @@ class BuildRepairsTest {
         new LinkedHashMap<>(Map.of("package.json", "{\"devDependencies\": {\"vite\": \"^5\"}}"));
     String out = "vite.config.ts(9,25): error TS2304: Cannot find name '__dirname'.";
     BuildRepairs.nodeTypes(out, files);
-    assertThat(files.get("package.json")).contains("\"@types/node\" : \"^22.10.0\"");
+    assertThat(files.get("package.json")).contains("\"@types/node\" : \"22.10.0\"");
     assertThat(BuildRepairs.nodeTypes(out, files).changed()).isEmpty();
     assertThat(
             BuildRepairs.nodeTypes(
                     "vite.config.ts(3,18): error TS2307: Cannot find module 'path' or its",
                     new LinkedHashMap<>(Map.of("package.json", "{}")))
                 .notes())
-        .containsExactly("package.json: added @types/node ^22.10.0 (vite.config uses Node)");
+        .containsExactly("package.json: added @types/node 22.10.0 (vite.config uses Node)");
     assertThat(BuildRepairs.nodeTypes(null, files).changed()).isEmpty();
     assertThat(BuildRepairs.nodeTypes(out, new LinkedHashMap<>()).changed()).isEmpty();
     assertThat(
@@ -1022,9 +1040,11 @@ class BuildRepairsTest {
     String out = "x(1,1): error TS2307: Cannot find module 'axios' or its";
     Map<String, String> devScope =
         new LinkedHashMap<>(Map.of("package.json", "{\"devDependencies\": {\"@mui/a\": \"^5\"}}"));
-    BuildRepairs.missingPackages(
-        "x(1,1): error TS2307: Cannot find module '@mui/b' or its", devScope);
-    assertThat(devScope.get("package.json")).contains("\"@mui/b\" : \"^5\"");
+    ImportFixer.Fixes scoped =
+        BuildRepairs.missingPackages(
+            "x(1,1): error TS2307: Cannot find module '@mui/b' or its", devScope);
+    assertThat(scoped.changed()).isEmpty();
+    assertThat(devScope.get("package.json")).doesNotContain("@mui/b");
     assertThat(BuildRepairs.missingPackages(out, new LinkedHashMap<>()).changed()).isEmpty();
     Map<String, String> ok = new LinkedHashMap<>(Map.of("package.json", "{}"));
     assertThat(BuildRepairs.missingPackages(null, ok).changed()).isEmpty();
@@ -1094,14 +1114,63 @@ class BuildRepairsTest {
     ImportFixer.Fixes fixes = BuildRepairs.unknownPackages(out, files);
     assertThat(fixes.changed()).containsOnlyKeys("package.json");
     assertThat(files.get("package.json"))
-        .contains("\"@vitest/ui\" : \"latest\"")
-        .contains("\"vite\" : \"latest\"")
+        .contains("\"@vitest/ui\" : \"2.1.8\"")
+        .contains("\"vite\" : \"^9.9.9\"")
         .contains("\"react-router-dom\" : \"^6\"")
+        .doesNotContain("latest")
         .doesNotContain("nope-pkg")
         .doesNotContain("vitest-ui")
         .doesNotContain("\"react-router\"");
-    assertThat(fixes.notes()).singleElement().asString().contains("removed nope-pkg");
+    assertThat(fixes.notes()).hasSize(2);
+    assertThat(fixes.notes().get(0)).contains("removed nope-pkg").contains("@vitest/ui 2.1.8");
+    assertThat(fixes.notes().get(1))
+        .startsWith(BuildRepairs.NOT_ADDED + "vite@^9.9.9 (npm couldn't install");
     assertThat(BuildRepairs.unknownPackages(out, files).changed()).isEmpty();
+  }
+
+  @Test
+  void unknownPackages_pinnedVersionAndUnlistedRename() {
+    String out =
+        "npm error notarget No matching version found for axios@^99.0.0.\n"
+            + "npm error 404 Not Found - GET https://registry.npmjs.org/vitest-ui - Not found\n";
+    Map<String, String> files =
+        new LinkedHashMap<>(
+            Map.of(
+                "package.json",
+                "{\"dependencies\": {\"axios\": \"^99.0.0\"},"
+                    + " \"devDependencies\": {\"vitest-ui\": \"^1\"}}"));
+    ImportFixer.Fixes fixes = BuildRepairs.unknownPackages(out, files, Map.of("axios", "1.7.9"));
+    assertThat(files.get("package.json"))
+        .contains("\"axios\" : \"1.7.9\"")
+        .doesNotContain("vitest-ui")
+        .doesNotContain("@vitest/ui");
+    assertThat(fixes.notes().get(0))
+        .contains("axios ^99.0.0 → 1.7.9")
+        .contains("removed vitest-ui");
+    assertThat(fixes.notes().get(1)).startsWith(BuildRepairs.NOT_ADDED + "@vitest/ui");
+    Map<String, String> pinned =
+        new LinkedHashMap<>(Map.of("package.json", "{\"dependencies\": {\"axios\": \"1.7.9\"}}"));
+    assertThat(
+            BuildRepairs.unknownPackages(
+                    "npm error notarget No matching version found for axios@1.7.9.",
+                    pinned,
+                    Map.of("axios", "1.7.9"))
+                .changed())
+        .isEmpty();
+  }
+
+  @Test
+  void npmAllowlistParsed() {
+    assertThat(
+            GitAgentProperties.CreateApp.parseNpmAllowlist(
+                " a@1.0.0, @s/b@2.0.0 ,noversion, c@ ,@scoped/noversion"))
+        .containsExactly(Map.entry("a", "1.0.0"), Map.entry("@s/b", "2.0.0"));
+    assertThat(GitAgentProperties.CreateApp.parseNpmAllowlist(null)).isEmpty();
+    GitAgentProperties.CreateApp cfg = new GitAgentProperties.CreateApp();
+    assertThat(cfg.npmAllowlistMap()).containsEntry("axios", "1.7.9");
+    cfg.setNpmAllowlist("x@1");
+    assertThat(cfg.getNpmAllowlist()).isEqualTo("x@1");
+    assertThat(cfg.npmAllowlistMap()).containsOnlyKeys("x");
   }
 
   @Test
@@ -1112,7 +1181,7 @@ class BuildRepairsTest {
         new LinkedHashMap<>(
             Map.of("package.json", "{\"devDependencies\": {\"testing-library-react\": \"next\"}}"));
     BuildRepairs.unknownPackages(out, custom);
-    assertThat(custom.get("package.json")).contains("\"@testing-library/react\" : \"next\"");
+    assertThat(custom.get("package.json")).contains("\"@testing-library/react\" : \"16.1.0\"");
     assertThat(BuildRepairs.unknownPackages(out, new LinkedHashMap<>()).changed()).isEmpty();
     Map<String, String> ok = new LinkedHashMap<>(Map.of("package.json", "{}"));
     assertThat(BuildRepairs.unknownPackages(null, ok).changed()).isEmpty();

@@ -192,4 +192,49 @@ class PullReviserTest {
     assertThat(coderPrompts.get(0)).contains("(a new file)");
     assertThat(coderPrompts).hasSize(2);
   }
+
+  @Test
+  void aPlannedProtectedPathGoesBackToYou() {
+    PullReviser.Outcome outcome =
+        reviser(p -> "1. build.gradle — add a plugin\n2. " + GitFixture.FOO_PATH, p -> "x")
+            .revise("demo", pr(), "Add a plugin.", "the review", "comment:1");
+
+    assertThat(outcome.pushed()).isFalse();
+    assertThat(outcome.needsYou()).isTrue();
+    assertThat(outcome.summary())
+        .startsWith("This revision would change `build.gradle`")
+        .contains("git-agent.protected-paths.allow-changes=true");
+    assertThat(coderPrompts).isEmpty();
+  }
+
+  @Test
+  void aProtectedFileTheBuildChangedIsNeverPushed() {
+    fx.props.getVerify().setEnabled(true);
+    fx.props
+        .getVerify()
+        .setCommand("mkdir -p .forgejo/workflows && echo x > .forgejo/workflows/ci.yml");
+    String before = fx.git.run(fork, "rev-parse", BRANCH).strip();
+
+    PullReviser.Outcome outcome =
+        reviser(p -> "1. " + GitFixture.FOO_PATH, p -> GitFixture.FOO.replace("one()", "uno2()"))
+            .revise("demo", pr(), "Rename.", "the review", "comment:1");
+
+    assertThat(outcome.needsYou()).isTrue();
+    assertThat(outcome.summary())
+        .contains("`.forgejo/workflows/ci.yml`")
+        .contains("(or its build check)")
+        .endsWith("Nothing was pushed.");
+    assertThat(fx.git.run(fork, "rev-parse", BRANCH).strip()).isEqualTo(before);
+  }
+
+  @Test
+  void protectedPathsMayBeAllowed() {
+    fx.props.getProtectedPaths().setAllowChanges(true);
+    PullReviser.Outcome outcome =
+        reviser(p -> "1. settings.gradle", p -> "rootProject.name = 'server'\n")
+            .revise("demo", pr(), "Name it.", "the review", "comment:1");
+    assertThat(outcome.pushed()).isTrue();
+    assertThat(outcome.needsYou()).isFalse();
+    assertThat(forkFile("settings.gradle")).contains("server");
+  }
 }

@@ -11,6 +11,7 @@ import com.lantz.gitagent.tools.PullReviser;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import org.slf4j.Logger;
@@ -218,6 +219,17 @@ public class PullScanner {
                   ? "git-agent revised this pull request for " + what + ".\n\n"
                   : "git-agent looked at " + what + " and changed nothing.\n\n")
               + outcome[0].summary());
+      if (outcome[0].needsYou()) {
+        // A change git-agent won't make (a protected path): yours now, whatever the checks say.
+        List<String> labels = new ArrayList<>(pr.labels());
+        if (!labels.contains(props.getPulls().getLabel())) {
+          labels.add(0, props.getPulls().getLabel());
+        }
+        if (!labels.contains(PullTriage.NEEDS_YOU)) {
+          labels.add(PullTriage.NEEDS_YOU);
+        }
+        forgejo.setLabels(repo, pr.number(), labels);
+      }
     } catch (Exception e) {
       log.warn("PullScanner: revising {}#{} failed", repo, pr.number(), e);
       reply(pr, task, "git-agent's revision for " + what + " failed: " + e.getMessage());
