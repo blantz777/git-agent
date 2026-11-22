@@ -34,6 +34,12 @@ public class IssueQueue {
   static final String PR_OPEN = "pr-open";
   static final String NEEDS_YOU = "needs-you";
 
+  /**
+   * An issue, app request, review issue or pull request labelled this is left alone until the label
+   * is taken off: not started, not revised, not repaired.
+   */
+  static final String ON_HOLD = "on-hold";
+
   /** How the comment claiming an issue starts ({@link Attempts}). */
   static final String CLAIM = "git-agent is working on this";
 
@@ -122,7 +128,7 @@ public class IssueQueue {
     for (String repo : RepoNames.of(props.getRepos()).byForgejoName().keySet()) {
       try {
         forgejo.openIssues(repo, label()).stream()
-            .filter(i -> !i.has(PR_OPEN))
+            .filter(i -> !i.has(PR_OPEN) && !i.has(ON_HOLD))
             .forEach(issues::add);
       } catch (ForgejoException e) {
         log.warn("IssueQueue: can't list {}'s issues: {}", repo, e.getMessage());

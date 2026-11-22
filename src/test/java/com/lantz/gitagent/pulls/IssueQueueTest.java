@@ -159,6 +159,7 @@ class IssueQueueTest {
                 issue("spock", 9, FORM),
                 issue("spock", 5, FORM),
                 issue("spock", 2, FORM, "pr-open"),
+                issue("spock", 3, FORM, "on-hold"),
                 issue("spock", 8, FORM, "in-progress")));
     when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
 

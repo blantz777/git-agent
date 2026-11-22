@@ -114,6 +114,24 @@ class ReviewIssuesTest {
   }
 
   @Test
+  void aReviewOnHoldIsLeftAlone() {
+    String body = reviewBody().replace("- [ ] **1**", "- [x] **1**");
+    openReviews(
+        new Issue(
+            "spock",
+            9,
+            "Review",
+            body,
+            List.of("git-agent-review", "on-hold"),
+            "https://f/ai/spock/issues/9"));
+
+    reviews.sync();
+
+    verify(forgejo, never()).createIssue(anyString(), anyString(), anyString(), any());
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
+  }
+
+  @Test
   void tickedFindingsBecomeOneJobPerFile() {
     String body =
         reviewBody()

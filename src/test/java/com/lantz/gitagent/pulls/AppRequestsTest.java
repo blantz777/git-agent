@@ -205,7 +205,10 @@ class AppRequestsTest {
     when(forgejo.openIssues("app-requests", "git-agent"))
         .thenReturn(
             List.of(
-                request(2, FORM), request(9, FORM, "in-progress"), request(1, FORM, "pr-open")));
+                request(2, FORM),
+                request(9, FORM, "in-progress"),
+                request(1, FORM, "pr-open"),
+                request(4, FORM, "on-hold")));
 
     assertThat(apps.workNext()).isTrue();
 
@@ -214,6 +217,7 @@ class AppRequestsTest {
         .comment(eq("app-requests"), eq(9), contains("create_app finished without an app"));
     verify(forgejo).setLabels("app-requests", 9, List.of("needs-you"));
     verify(forgejo, never()).comment(eq("app-requests"), eq(2), anyString());
+    verify(forgejo, never()).comment(eq("app-requests"), eq(4), anyString());
   }
 
   @Test

@@ -112,6 +112,11 @@ final class PullTriage {
       String trigger,
       String label,
       int maxRounds) {
+    if (pr.labels().contains(IssueQueue.ON_HOLD)) {
+      // On hold: no revision, no repair, labels as they are. Comments made meanwhile are
+      // answered once the label is taken off.
+      return new Decision(null, List.copyOf(pr.labels()));
+    }
     Set<String> answered = new HashSet<>();
     int rounds = 0;
     boolean capped = false;

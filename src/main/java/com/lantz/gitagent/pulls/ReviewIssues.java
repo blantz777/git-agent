@@ -108,7 +108,9 @@ public class ReviewIssues {
     for (String repo : RepoNames.of(props.getRepos()).byForgejoName().keySet()) {
       try {
         for (Issue issue : forgejo.openIssues(repo, props.getPulls().getReviewLabel())) {
-          sync(issue);
+          if (!issue.has(IssueQueue.ON_HOLD)) {
+            sync(issue);
+          }
         }
       } catch (ForgejoException e) {
         log.warn("ReviewIssues: can't read {}'s review issues: {}", repo, e.getMessage());

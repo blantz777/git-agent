@@ -621,6 +621,10 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
 - **Handed back** (`needs-you`, the `git-agent` label removed, and a comment saying why): an issue
   it can't read, a run that failed, or one with nothing to propose. Add the label again to retry.
 - Nothing is kept on git-agent's disk; the labels are the state.
+- **On hold** (`on-hold`, an org label since 2026-11-22; `IssueQueue.ON_HOLD`): an issue, app
+  request, review issue or pull request with it is left alone until it's removed: not started,
+  ticked findings not turned into jobs, no PR revision or CI repair, its labels untouched. A
+  `/git-agent` comment made meanwhile is answered once the label is off.
 - **Attempt limit (git-agent#17).** An issue (or app request) still labelled `in-progress` when the
   worker takes it was left by a restart or crash mid-run. `Attempts` counts git-agent's claim
   comments ("git-agent is working on this…", "git-agent is creating this app…") after its last other

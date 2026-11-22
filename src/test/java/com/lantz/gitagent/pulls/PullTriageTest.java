@@ -53,6 +53,37 @@ class PullTriageTest {
   }
 
   @Test
+  void onHoldDoesNothingAndKeepsTheLabels() {
+    PullInfo held =
+        new PullInfo(
+            PR.repo(),
+            PR.number(),
+            PR.title(),
+            PR.body(),
+            PR.branch(),
+            PR.sha(),
+            PR.base(),
+            List.of("git-agent", "on-hold"),
+            PR.url());
+    comments.add(new Comment(7, "brian", "/git-agent fix it"));
+    PullTriage.Decision d =
+        PullTriage.decide(
+            held,
+            "failure",
+            reviews,
+            id -> List.of(),
+            comments,
+            "git-agent",
+            java.util.Set.of("brian")::contains,
+            "/git-agent",
+            "git-agent",
+            5);
+
+    assertThat(d.task()).isNull();
+    assertThat(d.labels()).containsExactly("git-agent", "on-hold");
+  }
+
+  @Test
   void greenAndQuietWaitsOnYou() {
     PullTriage.Decision d = decide("success");
 

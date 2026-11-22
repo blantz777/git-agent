@@ -128,7 +128,7 @@ public class AppRequests {
       waiting =
           new ArrayList<>(
               forgejo.openIssues(props.getApps().getRequestRepo(), label()).stream()
-                  .filter(i -> !i.has(IssueQueue.PR_OPEN))
+                  .filter(i -> !i.has(IssueQueue.PR_OPEN) && !i.has(IssueQueue.ON_HOLD))
                   .toList());
     } catch (ForgejoException e) {
       log.warn("AppRequests: can't list the requests: {}", e.getMessage());
