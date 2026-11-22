@@ -116,6 +116,7 @@ class TartSandboxTest {
     Path logic = Files.createDirectories(tmp.resolve("logic-clone"));
     Files.createSymbolicLink(repo.toPath().resolveSibling("build-logic"), logic);
     Path gradleProps = Files.createDirectories(tmp.resolve("gp"));
+    Files.writeString(gradleProps.resolve("gradle.properties"), "forgejoMavenUser=x\n");
     SandboxSettings s = props.getSandbox();
     s.setAllowCidrs(" 10.0.0.254/32 ");
     s.setGradlePropertiesDir(gradleProps.toString());
@@ -190,6 +191,24 @@ class TartSandboxTest {
             "-c",
             "iptables -I GIT_AGENT_SANDBOX -d 10.0.0.254/32 -j ACCEPT; "
                 + "iptables -I GIT_AGENT_SANDBOX -d 192.168.1.0/24 -j ACCEPT; true");
+  }
+
+  @Test
+  void allowEntryWithAPortOpensOnlyThatPortInTheGuest() {
+    props.getSandbox().setAllowCidrs("10.0.0.254/32:3000, 10.0.0.254/32:22, bad:1");
+    assertThat(sandbox.firewallAllowCommand("vm").get(6))
+        .isEqualTo(
+            "iptables -I GIT_AGENT_SANDBOX -d 10.0.0.254/32 -p tcp --dport 3000 -j ACCEPT; "
+                + "iptables -I GIT_AGENT_SANDBOX -d 10.0.0.254/32 -p tcp --dport 22 -j ACCEPT;"
+                + " true");
+    assertThat(sandbox.runCommand("vm", Map.of())).contains("--net-softnet-allow=10.0.0.254/32");
+  }
+
+  @Test
+  void aGradlePropertiesFolderWithoutTheFileIsNotShared() throws Exception {
+    Path empty = Files.createDirectories(tmp.resolve("empty-gp"));
+    props.getSandbox().setGradlePropertiesDir(empty.toString());
+    assertThat(sandbox.mounts(repo)).doesNotContainKey(TartSandbox.GRADLE_PROPS);
   }
 
   @Test

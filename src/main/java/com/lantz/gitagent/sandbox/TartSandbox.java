@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,7 +52,8 @@ public class TartSandbox {
   /** Sourced first in the VM: JAVA_HOME, PATH (Node, JDKs), the Gradle and npm caches. */
   static final String PROFILE = "/etc/profile.d/git-agent-sandbox.sh";
 
-  private static final Pattern IPV4_CIDR = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}");
+  private static final Pattern ALLOW_ENTRY =
+      Pattern.compile("(\\d{1,3}(?:\\.\\d{1,3}){3}/\\d{1,2})(?::(\\d{1,5}))?");
 
   private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
@@ -184,9 +186,9 @@ public class TartSandbox {
     SandboxSettings cfg = props.getSandbox();
     List<String> cmd = new ArrayList<>(List.of(cfg.getTart(), "run", vm, "--no-graphics"));
     cmd.add("--net-softnet");
-    String allow = cfg.getAllowCidrs() == null ? "" : cfg.getAllowCidrs().strip();
-    if (!allow.isEmpty()) {
-      cmd.add("--net-softnet-allow=" + allow);
+    List<String> cidrs = allowEntries().stream().map(e -> e[0]).distinct().toList();
+    if (!cidrs.isEmpty()) {
+      cmd.add("--net-softnet-allow=" + String.join(",", cidrs));
     }
     mounts.forEach(
         (name, path) ->
@@ -198,22 +200,40 @@ public class TartSandbox {
    * The {@code tart exec} command (as root) that opens {@code allow-cidrs} in the guest's firewall,
    * or none. The image's firewall (deploy/sandbox/provision.sh) rejects every private range for the
    * build user, Softnet's gateway (the host) included, so a range Softnet is told to allow must be
-   * opened there too. Only IPv4 CIDRs are passed on.
+   * opened there too. An entry {@code cidr:port} opens only that TCP port in the guest (Softnet
+   * filters by address only): {@code 10.0.0.254/32:3000} lets a build reach Forgejo's Maven
+   * registry on the NAS but not its other services.
    */
   List<String> firewallAllowCommand(String vm) {
-    String allow = props.getSandbox().getAllowCidrs();
     StringBuilder script = new StringBuilder();
-    for (String cidr : (allow == null ? "" : allow).split(",")) {
-      String c = cidr.strip();
-      if (IPV4_CIDR.matcher(c).matches()) {
-        script.append("iptables -I GIT_AGENT_SANDBOX -d ").append(c).append(" -j ACCEPT; ");
+    for (String[] e : allowEntries()) {
+      script.append("iptables -I GIT_AGENT_SANDBOX -d ").append(e[0]);
+      if (e[1] != null) {
+        script.append(" -p tcp --dport ").append(e[1]);
       }
+      script.append(" -j ACCEPT; ");
     }
     if (script.isEmpty()) {
       return List.of();
     }
     script.append("true");
     return List.of("exec", vm, "sudo", "-n", "sh", "-c", script.toString());
+  }
+
+  /**
+   * The valid {@code allow-cidrs} entries as {cidr, port or null}: IPv4 CIDRs, each optionally
+   * followed by {@code :port}; anything else is left out.
+   */
+  List<String[]> allowEntries() {
+    String allow = props.getSandbox().getAllowCidrs();
+    List<String[]> entries = new ArrayList<>();
+    for (String entry : (allow == null ? "" : allow).split(",")) {
+      Matcher m = ALLOW_ENTRY.matcher(entry.strip());
+      if (m.matches()) {
+        entries.add(new String[] {m.group(1), m.group(2)});
+      }
+    }
+    return entries;
   }
 
   /** The {@code tart exec} command running {@code script} as the build user. */
@@ -319,7 +339,14 @@ public class TartSandbox {
     }
     String gradleProps = props.getSandbox().getGradlePropertiesDir();
     if (gradleProps != null && !gradleProps.isBlank()) {
-      mounts.put(GRADLE_PROPS, new File(gradleProps.strip()));
+      File dir = new File(gradleProps.strip());
+      if (new File(dir, "gradle.properties").isFile()) {
+        mounts.put(GRADLE_PROPS, dir);
+      } else {
+        // A missing folder would stop every VM from booting; without it only the builds that
+        // need the registry fail.
+        log.warn("TartSandbox: no gradle.properties in {}; the VM gets none", dir);
+      }
     }
     return mounts;
   }
