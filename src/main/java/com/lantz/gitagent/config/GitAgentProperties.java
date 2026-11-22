@@ -32,6 +32,7 @@ public class GitAgentProperties {
   private Duration gitTimeout = Duration.ofMinutes(10);
   private int deepReviewMaxFiles = 25;
   private int reportMaxDiffLines = 300;
+  private int editMinLines = 300;
   private String newRepoUrlTemplate = "ssh://git@synology.blantz.net:2222/brian/{name}.git";
   private Verify verify = new Verify();
   private CreateApp createApp = new CreateApp();
@@ -99,6 +100,25 @@ public class GitAgentProperties {
    */
   public void setRepos(Map<String, String> repos) {
     this.repos = repos;
+  }
+
+  /**
+   * Returns the length from which fix_issue, generate_with_plan and PR revisions change an existing
+   * file with search/replace edit blocks instead of rewriting it whole (git-agent#16).
+   *
+   * @return the line count ({@code git-agent.edit-min-lines})
+   */
+  public int getEditMinLines() {
+    return editMinLines;
+  }
+
+  /**
+   * Sets the length from which existing files are changed with edit blocks.
+   *
+   * @param editMinLines the line count; 0 or less: always whole files
+   */
+  public void setEditMinLines(int editMinLines) {
+    this.editMinLines = editMinLines;
   }
 
   /**

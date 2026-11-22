@@ -179,10 +179,11 @@ public class GenerateWithPlanTool {
       File treeDir, File targetFile, String filepath, String description, String proposalBranch) {
 
     String existingContext = "";
+    String existing = "";
     if (targetFile.isFile()) {
+      existing = ToolSupport.read(targetFile, filepath);
       existingContext =
-          "\n\nExisting file (modify rather than replace if appropriate):\n"
-              + ToolSupport.read(targetFile, filepath);
+          "\n\nExisting file (modify rather than replace if appropriate):\n" + existing;
     }
 
     // ── Stage 1: Plan ─────────────────────────────────────────────────────────
@@ -230,12 +231,17 @@ public class GenerateWithPlanTool {
       attempts = attempt;
       log.info("GenerateWithPlanTool: Stage 3 — Coder attempt {}/{}", attempt, MAX_CODER_ATTEMPTS);
 
+      // A long file is changed with edit blocks (git-agent#16): to the rejected attempt on rework,
+      // else to the existing file.
       final String generated =
-          ToolSupport.chatFile(
+          ToolSupport.changeFile(
               coderModel,
               buildCoderPrompt(
                   filepath, finalPlan, description, existingContext, feedback, previous),
-              filepath);
+              filepath,
+              // The prompt shows the rejected attempt only with required changes.
+              previous != null && feedback != null && !feedback.isBlank() ? previous : existing,
+              props.getEditMinLines());
       ToolSupport.writeCode(treeDir, targetFile, generated, filepath);
 
       final BuildVerifier.Result build = verifier.verify(treeDir);

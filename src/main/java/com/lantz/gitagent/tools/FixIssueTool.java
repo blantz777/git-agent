@@ -99,7 +99,10 @@ public class FixIssueTool {
         String.format(CODER_PROMPT_TEMPLATE, description) + "\n\nFile: " + filepath + "\n\n";
 
     log.info("FixIssueTool: calling Coder for fix…");
-    String revised = ToolSupport.chatFile(coderModel, basePrompt + original, filepath);
+    // A long file is changed with edit blocks, not rewritten whole (git-agent#16).
+    String revised =
+        ToolSupport.changeFile(
+            coderModel, basePrompt + original, filepath, original, props.getEditMinLines());
     if (revised.isBlank()) {
       return "No changes — the Coder returned no content, so nothing was committed.";
     }
@@ -111,14 +114,15 @@ public class FixIssueTool {
     BuildVerifier.Result build = verifier.verify(treeDir);
     if (!build.ok()) {
       log.info("FixIssueTool: build failed — retrying Coder with compiler output");
+      // The current file is the previous revision: edit blocks apply to it.
       String retryPrompt =
           basePrompt
-              + original
-              + "\n\nYour previous revision is below. "
-              + BuildVerifier.coderFeedback(build)
-              + "\n\nPrevious revision:\n"
-              + revised;
-      String retried = ToolSupport.chatFile(coderModel, retryPrompt, filepath);
+              + revised
+              + "\n\nThe file above is your previous revision. "
+              + BuildVerifier.coderFeedback(build);
+      String retried =
+          ToolSupport.changeFile(
+              coderModel, retryPrompt, filepath, revised, props.getEditMinLines());
       if (!retried.isBlank()) {
         ToolSupport.writeCode(treeDir, file, retried, filepath);
         build = verifier.verify(treeDir);

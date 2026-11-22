@@ -159,4 +159,70 @@ class ToolSupportTest {
     assertThat(ToolSupport.diffBlock("\n+a\n+b\n+c\n", 2, "here"))
         .isEqualTo("```diff\n+a\n+b\n… (1 more lines — see here)\n```");
   }
+
+  // ── changeFile (git-agent#16) ─────────────────────────────────────────────
+
+  private static final String LONG =
+      "class A {\n" + "  int x = 0;\n".repeat(10) + "  int target = 1;\n" + "}\n";
+
+  @Test
+  void changeFile_shortOrNewFile_wholeRewrite() {
+    OllamaChatModel model = GitFixture.model("class A { int y; }\n");
+    assertThat(ToolSupport.changeFile(model, "p", "A.java", "class A {}\n", 5))
+        .isEqualTo("class A { int y; }\n");
+    assertThat(ToolSupport.changeFile(model, "p", "A.java", null, 5))
+        .isEqualTo("class A { int y; }\n");
+    assertThat(ToolSupport.changeFile(model, "p", "A.java", LONG, 0))
+        .isEqualTo("class A { int y; }\n");
+  }
+
+  @Test
+  void changeFile_longFile_editBlocksApplied() {
+    java.util.List<String> prompts = new java.util.ArrayList<>();
+    OllamaChatModel model =
+        GitFixture.model(
+            p -> {
+              prompts.add(p);
+              return "<think>x</think>\n<<<<<<< SEARCH\n  int target = 1;\n=======\n"
+                  + "  int target = 2;\n>>>>>>> REPLACE\n";
+            });
+    String out = ToolSupport.changeFile(model, "fix it", "A.java", LONG, 5);
+    assertThat(out).contains("int target = 2;").doesNotContain("int target = 1;");
+    assertThat(prompts.get(0))
+        .startsWith("fix it")
+        .contains("A.java has 13 lines, too long to write out whole")
+        .contains("<<<<<<< SEARCH");
+  }
+
+  @Test
+  void changeFile_someEditsSkipped_keepsTheRest() {
+    OllamaChatModel model =
+        GitFixture.model(
+            "<<<<<<< SEARCH\n  int target = 1;\n=======\n  int target = 3;\n>>>>>>> REPLACE\n"
+                + "<<<<<<< SEARCH\n  not in the file\n=======\n  x\n>>>>>>> REPLACE\n");
+    assertThat(ToolSupport.changeFile(model, "p", "A.java", LONG, 5)).contains("int target = 3;");
+  }
+
+  @Test
+  void changeFile_noUsableEdits_refused() {
+    assertThatThrownBy(
+            () -> ToolSupport.changeFile(GitFixture.model("class A {}"), "p", "A.java", LONG, 5))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("no edit blocks for A.java (13 lines)");
+    OllamaChatModel wrong =
+        GitFixture.model("<<<<<<< SEARCH\n  nowhere\n=======\n  x\n>>>>>>> REPLACE\n");
+    assertThatThrownBy(() -> ToolSupport.changeFile(wrong, "p", "A.java", LONG, 5))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("None of the coder's edits to A.java could be applied");
+    assertThatThrownBy(
+            () -> ToolSupport.changeFile(GitFixture.truncatedModel("<<<"), "p", "A.java", LONG, 5))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("cut off");
+    OllamaChatModel nullText = mock(OllamaChatModel.class);
+    ChatResponse resp = mock(ChatResponse.class);
+    when(resp.aiMessage()).thenReturn(mock(AiMessage.class));
+    when(nullText.chat(any(UserMessage.class))).thenReturn(resp);
+    assertThatThrownBy(() -> ToolSupport.changeFile(nullText, "p", "A.java", LONG, 5))
+        .hasMessageContaining("no edit blocks");
+  }
 }

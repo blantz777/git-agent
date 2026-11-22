@@ -84,7 +84,7 @@ class FixIssueToolTest {
     when(verifier.verify(any(File.class))).thenReturn(FAILED, PASSED);
     String report =
         tool(p ->
-                p.contains("Previous revision:")
+                p.contains("is your previous revision")
                     ? FOO.replace("1;", "3;")
                     : FOO.replace("1;", "2;"))
             .fixIssue("demo:main:" + FOO_PATH, "fix it");
@@ -95,7 +95,7 @@ class FixIssueToolTest {
     assertThat(prompts.get(1))
         .contains("failed to compile")
         .contains("Foo.java:5: error: boom")
-        .contains("Previous revision:\n" + FOO.replace("1;", "2;"));
+        .contains(FOO.replace("1;", "2;") + "\n\nThe file above is your previous revision.");
   }
 
   @Test
@@ -119,7 +119,7 @@ class FixIssueToolTest {
   void retryRevertsToOriginal_noCommit() {
     when(verifier.verify(any(File.class))).thenReturn(FAILED);
     String report =
-        tool(p -> p.contains("Previous revision:") ? FOO : "broken {")
+        tool(p -> p.contains("is your previous revision") ? FOO : "broken {")
             .fixIssue("demo:main:" + FOO_PATH, "x");
     assertThat(report).startsWith("No changes");
     assertThat(fx.serverBranches().strip()).isEqualTo("main");
@@ -182,7 +182,7 @@ class FixIssueToolTest {
     String fixed = FOO.replace("return 1;", "return 0;");
 
     String report =
-        tool(p -> p.contains("Previous revision:") ? "" : fixed)
+        tool(p -> p.contains("is your previous revision") ? "" : fixed)
             .fixIssue("demo:main:" + FOO_PATH, "return 0");
 
     String branch = GitFixture.proposalBranch(report);

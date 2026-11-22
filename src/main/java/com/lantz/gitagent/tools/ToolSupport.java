@@ -9,11 +9,16 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Helpers shared by the tool classes: model calls, file IO, and report fragments. */
 final class ToolSupport {
+
+  private static final Logger log = LoggerFactory.getLogger(ToolSupport.class);
 
   private ToolSupport() {}
 
@@ -55,6 +60,66 @@ final class ToolSupport {
     }
     String text = response.aiMessage().text();
     return LlmText.code(text == null ? "" : text);
+  }
+
+  /**
+   * Changes a file with the coder (git-agent#16): a new or short file is written whole ({@link
+   * #chatFile}); one of {@code editMinLines} lines or more is changed with search/replace edit
+   * blocks ({@link EditBlocks}), since a whole rewrite of a long file runs into the coder's output
+   * cap. The prompt is the tool's own, asking for the whole file; for edit blocks a note follows it
+   * that overrides that. Edits that can't be applied are logged; when none can, or the answer has
+   * none, the call fails with the reason, so nothing half-written is committed.
+   *
+   * @param model the coder
+   * @param prompt the tool's prompt (with the file's content)
+   * @param relPath the file's path, for messages
+   * @param current the file's content now ({@code ""} or null for a new file)
+   * @param editMinLines the length from which edit blocks are used; 0 or less: never
+   * @return the file's new content ({@code ""} when the coder wrote nothing, whole-file mode)
+   * @throws IllegalStateException if the answer was cut off, or had no edit that applies
+   */
+  static String changeFile(
+      OllamaChatModel model, String prompt, String relPath, String current, int editMinLines) {
+    long lines = current == null ? 0 : current.lines().count();
+    if (editMinLines <= 0 || lines < editMinLines) {
+      return chatFile(model, prompt, relPath);
+    }
+    String note =
+        "\n\n"
+            + relPath
+            + " has "
+            + lines
+            + " lines, too long to write out whole. Do not answer with the complete file: change"
+            + " only what is needed, with edit blocks.\n"
+            + EditBlocks.PROMPT_FORMAT;
+    ChatResponse response = model.chat(UserMessage.from(prompt + note));
+    if (response.finishReason() == FinishReason.LENGTH) {
+      throw new IllegalStateException(
+          "The coder's edits for " + relPath + " were cut off at its output limit.");
+    }
+    String text = response.aiMessage().text();
+    List<EditBlocks.Edit> edits = EditBlocks.parse(LlmText.prose(text == null ? "" : text));
+    if (edits.isEmpty()) {
+      throw new IllegalStateException(
+          "The coder answered with no edit blocks for " + relPath + " (" + lines + " lines).");
+    }
+    EditBlocks.Result result = EditBlocks.apply(current, edits);
+    if (!result.ok()) {
+      if (result.content().equals(current)) {
+        throw new IllegalStateException(
+            "None of the coder's edits to "
+                + relPath
+                + " could be applied: "
+                + String.join("; ", result.problems()));
+      }
+      log.warn(
+          "ToolSupport: {} of {} edits to {} skipped: {}",
+          result.problems().size(),
+          edits.size(),
+          relPath,
+          result.problems());
+    }
+    return result.content();
   }
 
   /**

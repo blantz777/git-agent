@@ -742,6 +742,7 @@ app requests use) and `runs-dir/reports` are left alone.
 | Property | Default | Notes |
 |---|---|---|
 | `git-agent.deep-review-max-files` | `25` | Files reviewed per `deep_code_review` call; the rest are listed |
+| `git-agent.edit-min-lines` | `300` | From this length an existing file is changed with edit blocks, not rewritten whole (fix_issue, generate_with_plan, PR revisions; git-agent#16); 0: always whole |
 | `git-agent.report-max-diff-lines` | `300` | Diff / generated-code lines per report section; full change is on the branch |
 | `git-agent.verify.enabled` | `true` | Build check before write-back commits |
 | `git-agent.verify.command` | `./gradlew compileJava compileTestJava -PskipFrontend --console=plain -q` | Run via `sh -c` in the clone root; skipped if it starts with `./` and that file is absent |
@@ -877,7 +878,17 @@ from one answer (`fix_issue`, `generate_with_plan`, `add_unit_tests`, and `PullR
 `revise_pr` and repairs), `ToolSupport.chatFile` checks the answer's finish reason and throws when
 it is `LENGTH` (Ollama's `done_reason` "length"), naming the file, instead of writing a truncated
 file: the run fails (a queued issue goes back with `needs-you`; a PR gets a "revision … failed"
-reply). Such files need edit-based changes (`EditBlocks`), which these tools don't use yet.
+reply).
+
+**Long files are changed with edit blocks (git-agent#16).** `fix_issue`, `generate_with_plan` and
+`PullReviser` change an existing file of `git-agent.edit-min-lines` (300) lines or more through
+`ToolSupport.changeFile`: the tool's prompt is followed by a note that the file is too long to
+write out whole and `EditBlocks.PROMPT_FORMAT`, and the coder's search/replace blocks are applied
+to the current content (the rejected attempt on a `generate_with_plan` rework, the previous
+revision on `fix_issue`'s retry). Edits that don't apply are logged and the rest kept; an answer
+with no block, or none that applies, fails the run with the reason. Shorter and new files are still
+written whole. `add_unit_tests` writes new files; `document_file` and `review_file` still rewrite
+whole files.
 
 ## Key dependency notes
 
