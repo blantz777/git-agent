@@ -1529,6 +1529,28 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("a package off the npm allowlist isn't added, and the report says so")
+    void packageOffTheAllowlist() throws Exception {
+      files.remove("bad.txt");
+      files.put("package.json", "{\"dependencies\": {}}");
+      Files.writeString(repo.toPath().resolve("package.json"), "{\"dependencies\": {}}");
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "echo \"src/a.ts(1,8): error TS2307: Cannot find module 'left-pad' or its\"; exit 1");
+      BuildOutcome out =
+          generator(p -> "nothing to list", p -> "x")
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.FAILED);
+      assertThat(files.get("package.json")).doesNotContain("left-pad");
+      assertThat(out.report())
+          .contains(
+              "round 1, not fixed without a model: package.json: did not add left-pad (imported,"
+                  + " not listed): not on git-agent.create-app.npm-allowlist");
+    }
+
+    @Test
     @DisplayName(
         "repair rounds rewrite files with the repair coder, first-pass files with the coder")
     void repairsUseRepairCoder() throws Exception {
@@ -1984,6 +2006,40 @@ import java.util.List;
       assertThat(gradlew.toFile().setExecutable(true)).isTrue();
       assertThat(g.testClasspath(repo))
           .containsExactly(new java.io.File("/x/a.jar"), new java.io.File("/x/b"));
+    }
+
+    @Test
+    @DisplayName("testClasspath in the sandbox: the script in the app's build/, jars copied there")
+    void testClasspathSandboxed() throws Exception {
+      com.lantz.gitagent.sandbox.FakeTart tart =
+          com.lantz.gitagent.sandbox.FakeTart.in(Files.createDirectories(tmp.resolve("fake")));
+      props.getSandbox().setEnabled(true);
+      props.getSandbox().setTart(tart.command.toString());
+      props.getSandbox().setStopTimeout(java.time.Duration.ofSeconds(10));
+      AppGenerator g =
+          new AppGenerator(
+              git,
+              props,
+              new BuildVerifier(props, null, new com.lantz.gitagent.sandbox.TartSandbox(props)),
+              GitFixture.model(p -> ""),
+              GitFixture.model(p -> ""));
+      Files.writeString(repo.toPath().resolve("gradlew"), "#!/bin/sh\n");
+
+      assertThat(g.testClasspath(repo)).isEmpty();
+
+      // Written for the run, removed after it.
+      assertThat(repo.toPath().resolve(AppGenerator.SANDBOX_CLASSPATH_DIR + "/classpath.gradle"))
+          .doesNotExist();
+      assertThat(repo.toPath().resolve(AppGenerator.SANDBOX_CLASSPATH_DIR)).isDirectory();
+      assertThat(tart.calls())
+          .anyMatch(
+              c ->
+                  c.contains(
+                      "--init-script '"
+                          + AppGenerator.SANDBOX_CLASSPATH_DIR
+                          + "/classpath.gradle' gitAgentClasspath -PgitAgentCopyTo="
+                          + AppGenerator.SANDBOX_CLASSPATH_DIR
+                          + "/jars"));
     }
 
     @Test

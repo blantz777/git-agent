@@ -140,6 +140,39 @@ class PullScannerTest {
   }
 
   @Test
+  void aProtectedPathRefusalWaitsOnYou() {
+    comments.add(new Comment(140, "brian", "/git-agent bump the plugin"));
+    when(reviser.revise(any(), any(), any(), any(), any()))
+        .thenReturn(new PullReviser.Outcome(false, "would change `build.gradle`", true));
+
+    scanner.workNext();
+
+    verify(forgejo).comment(eq("spock"), eq(8), contains("would change `build.gradle`"));
+    verify(forgejo).setLabels("spock", 8, List.of("git-agent", "needs-you"));
+
+    PullInfo bare =
+        new PullInfo(
+            "spock",
+            8,
+            "fix",
+            "report",
+            "git-agent/x",
+            "abc1234",
+            "master",
+            List.of("needs-you"),
+            "u8");
+    when(forgejo.openPulls("spock")).thenReturn(List.of(bare));
+    comments.add(new Comment(141, "brian", "/git-agent again"));
+    comments.add(0, new Comment(139, "git-agent", PullTriage.marker("comment:140")));
+    org.mockito.Mockito.clearInvocations(forgejo);
+
+    scanner.workNext();
+
+    verify(forgejo, org.mockito.Mockito.atLeastOnce())
+        .setLabels("spock", 8, List.of("git-agent", "needs-you"));
+  }
+
+  @Test
   void aRevisionThatChangesNothingOrFailsIsStillAnswered() {
     comments.add(new Comment(140, "brian", "/git-agent x"));
     when(reviser.revise(any(), any(), any(), any(), any()))

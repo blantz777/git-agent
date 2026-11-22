@@ -2367,6 +2367,11 @@ public class AppGenerator {
         pass++) {
       ImportFixer.Fixes fixes = modelFreeFixes(spec, result.output(), files, repoDir);
       if (fixes.changed().isEmpty()) {
+        List<String> refused =
+            fixes.notes().stream().filter(n -> n.startsWith(BuildRepairs.NOT_ADDED)).toList();
+        if (!refused.isEmpty()) {
+          notes.add(when + ", not fixed without a model: " + String.join("; ", refused));
+        }
         break;
       }
       writeFiles(fixes.changed(), repoDir);
@@ -2581,13 +2586,14 @@ public class AppGenerator {
     ImportFixer.Fixes peers = BuildRepairs.testingLibraryDom(buildOutput, files);
     changed.putAll(peers.changed());
     notes.addAll(peers.notes());
-    ImportFixer.Fixes packages = BuildRepairs.missingPackages(buildOutput, files);
+    Map<String, String> allowlist = props.getCreateApp().npmAllowlistMap();
+    ImportFixer.Fixes packages = BuildRepairs.missingPackages(buildOutput, files, allowlist);
     changed.putAll(packages.changed());
     notes.addAll(packages.notes());
     ImportFixer.Fixes named = BuildRepairs.missingNamedImports(buildOutput, files);
     changed.putAll(named.changed());
     notes.addAll(named.notes());
-    ImportFixer.Fixes npm = BuildRepairs.unknownPackages(buildOutput, files);
+    ImportFixer.Fixes npm = BuildRepairs.unknownPackages(buildOutput, files, allowlist);
     changed.putAll(npm.changed());
     notes.addAll(npm.notes());
     ImportFixer.Fixes parens = BuildRepairs.unbalancedChainCalls(buildOutput, files);
@@ -2679,17 +2685,31 @@ public class AppGenerator {
     }
   }
 
+  // With -PgitAgentCopyTo=dir, each jar is copied into that folder of the build and the copy is
+  // printed: in the sandbox the jars are in the VM's own Gradle cache, which the host can't read.
   private static final String CLASSPATH_SCRIPT =
       "allprojects {\n"
           + "  tasks.register('gitAgentClasspath') {\n"
           + "    def cp = configurations.findByName('testCompileClasspath')\n"
-          + "    doLast { if (cp != null) { cp.files.each { println('CP ' + it) } } }\n"
+          + "    def to = findProperty('gitAgentCopyTo')\n"
+          + "    def dir = to == null ? null : rootProject.file(to)\n"
+          + "    doLast { if (cp != null) { int n = 0; cp.files.each { f ->\n"
+          + "      if (dir != null && f.isFile()) { dir.mkdirs()\n"
+          + "        def c = new File(dir, (n++) + '-' + f.name)\n"
+          + "        java.nio.file.Files.copy(f.toPath(), c.toPath(),"
+          + " java.nio.file.StandardCopyOption.REPLACE_EXISTING)\n"
+          + "        println('CP ' + c) } else { println('CP ' + f) } } } }\n"
           + "  }\n"
           + "}\n";
 
+  /** Where a sandboxed build's classpath script and jar copies go, inside the app's build/. */
+  static final String SANDBOX_CLASSPATH_DIR = "build/git-agent-classpath";
+
   /**
    * The Gradle app's test compile classpath, for {@link ImportFixer}: an init script adds a task
-   * that prints it. Empty if the repo has no wrapper or Gradle fails.
+   * that prints it. Empty if the repo has no wrapper or Gradle fails. In the sandbox the script is
+   * written into the app's {@code build/} (the VM sees only the app's folder) and the jars are
+   * copied there.
    *
    * @param repoDir the repo root
    * @return jars and class folders
@@ -2698,14 +2718,28 @@ public class AppGenerator {
     if (!new File(repoDir, "gradlew").isFile()) {
       return List.of();
     }
+    boolean sandboxed = verifier.sandboxed();
     try {
-      Path script = Files.createTempFile("git-agent-classpath", ".gradle");
+      Path script;
+      String scriptArg;
+      if (sandboxed) {
+        Path dir = repoDir.toPath().resolve(SANDBOX_CLASSPATH_DIR);
+        Files.createDirectories(dir);
+        script = dir.resolve("classpath.gradle");
+        scriptArg = SANDBOX_CLASSPATH_DIR + "/classpath.gradle";
+      } else {
+        script = Files.createTempFile("git-agent-classpath", ".gradle");
+        scriptArg = script.toString();
+      }
       try {
         Files.writeString(script, CLASSPATH_SCRIPT);
         BuildVerifier.Result r =
             build(
                 repoDir,
-                "./gradlew -q --console=plain --init-script '" + script + "' gitAgentClasspath");
+                "./gradlew -q --console=plain --init-script '"
+                    + scriptArg
+                    + "' gitAgentClasspath"
+                    + (sandboxed ? " -PgitAgentCopyTo=" + SANDBOX_CLASSPATH_DIR + "/jars" : ""));
         return r.output()
             .lines()
             .filter(l -> l.startsWith("CP "))

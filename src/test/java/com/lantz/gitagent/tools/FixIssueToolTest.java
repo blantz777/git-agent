@@ -150,6 +150,15 @@ class FixIssueToolTest {
   }
 
   @Test
+  void protectedPath_refused() {
+    FixIssueTool t = tool(p -> FOO);
+    assertThatThrownBy(() -> t.fixIssue("demo:main:build.gradle", "add a plugin"))
+        .isInstanceOf(ProtectedPaths.RefusedException.class)
+        .hasMessageStartingWith("fix_issue would change `build.gradle`");
+    assertThat(fx.leftoverClones("fix-issue")).isZero();
+  }
+
+  @Test
   void missingFile_throws_cloneDeleted() {
     FixIssueTool t = tool(p -> FOO);
     assertThatThrownBy(() -> t.fixIssue("demo:main:src/Nope.java", "x"))

@@ -78,7 +78,18 @@ public class PullReviser {
    * @param pushed whether a commit was pushed to the pull request's branch
    * @param summary what happened, as Markdown for the reply
    */
-  public record Outcome(boolean pushed, String summary) {}
+  public record Outcome(boolean pushed, String summary, boolean needsYou) {
+
+    /**
+     * An outcome that doesn't wait on you.
+     *
+     * @param pushed whether a commit was pushed to the pull request's branch
+     * @param summary what happened, as Markdown for the reply
+     */
+    public Outcome(boolean pushed, String summary) {
+      this(pushed, summary, false);
+    }
+  }
 
   /** The commit-message line naming what a revision answered. */
   static final String ANSWERED = "git-agent-answered: ";
@@ -177,6 +188,10 @@ public class PullReviser {
             "git-agent couldn't tell which files to change. The planner answered:\n\n> "
                 + LlmText.truncateLines(plan.strip(), 20, "the answer").replace("\n", "\n> "));
       }
+      List<String> protectedPaths = ProtectedPaths.refused(paths, props.getProtectedPaths());
+      if (!protectedPaths.isEmpty()) {
+        return new Outcome(false, ProtectedPaths.message(protectedPaths, "This revision"), true);
+      }
       List<String> written = write(tree, paths, request, diff, "");
       BuildVerifier.Result build = verifier.verify(tree);
       if (!build.ok() && !written.isEmpty()) {
@@ -185,6 +200,18 @@ public class PullReviser {
         build = verifier.verify(tree);
       }
       git.run(tree, "add", "-A");
+      // The build ran in the clone too: a protected file it changed is never committed.
+      List<String> staged =
+          ProtectedPaths.refused(
+              git.run(tree, "diff", "--cached", "--name-only").lines().toList(),
+              props.getProtectedPaths());
+      if (!staged.isEmpty()) {
+        return new Outcome(
+            false,
+            ProtectedPaths.message(staged, "This revision (or its build check)")
+                + " Nothing was pushed.",
+            true);
+      }
       boolean changed = !git.test(tree, "diff", "--cached", "--quiet");
       if (!changed && !merged) {
         return new Outcome(false, "The revision made no change, so nothing was committed.");

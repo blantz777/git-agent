@@ -346,6 +346,14 @@ class GenerateWithPlanToolTest {
   }
 
   @Test
+  void protectedPath_refused() {
+    GenerateWithPlanTool t = tool("APPROVED", n -> "", n -> "");
+    assertThatThrownBy(() -> t.generateWithPlan("demo:main:.forgejo/workflows/check.yml", "x"))
+        .isInstanceOf(ProtectedPaths.RefusedException.class)
+        .hasMessageStartingWith("generate_with_plan would change `.forgejo/workflows/check.yml`");
+  }
+
+  @Test
   void pipeline_blankDescription_throws() {
     GenerateWithPlanTool t = tool("APPROVED", n -> "", n -> "");
     assertThatThrownBy(() -> t.generateWithPlan("demo:main:" + FOO_PATH, ""))

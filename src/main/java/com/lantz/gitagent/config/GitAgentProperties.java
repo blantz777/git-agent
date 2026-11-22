@@ -40,6 +40,8 @@ public class GitAgentProperties {
   private Pulls pulls = new Pulls();
   private AppRequestSettings apps = new AppRequestSettings();
   private Prune prune = new Prune();
+  private SandboxSettings sandbox = new SandboxSettings();
+  private ProtectedPathSettings protectedPaths = new ProtectedPathSettings();
   private Map<String, List<String>> toolSkills = new HashMap<>();
 
   /**
@@ -452,6 +454,43 @@ public class GitAgentProperties {
    */
   public void setPrune(Prune prune) {
     this.prune = prune;
+  }
+
+  /**
+   * Returns the build sandbox's settings ({@code git-agent.sandbox.*}, git-agent#12).
+   *
+   * @return the settings
+   */
+  public SandboxSettings getSandbox() {
+    return sandbox;
+  }
+
+  /**
+   * Sets the build sandbox's settings.
+   *
+   * @param sandbox the settings
+   */
+  public void setSandbox(SandboxSettings sandbox) {
+    this.sandbox = sandbox;
+  }
+
+  /**
+   * Returns the paths the planner may not change ({@code git-agent.protected-paths.*},
+   * git-agent#12).
+   *
+   * @return the settings
+   */
+  public ProtectedPathSettings getProtectedPaths() {
+    return protectedPaths;
+  }
+
+  /**
+   * Sets the protected-path settings.
+   *
+   * @param protectedPaths the settings
+   */
+  public void setProtectedPaths(ProtectedPathSettings protectedPaths) {
+    this.protectedPaths = protectedPaths;
   }
 
   /**
@@ -1028,6 +1067,7 @@ public class GitAgentProperties {
     private int stallRounds = 2;
     private int repairMinutes = 60;
     private boolean crudTemplates = true;
+    private String npmAllowlist = DEFAULT_NPM_ALLOWLIST;
     private double coverageMinimum;
     private double webCoverageMinimum;
     private boolean editRepairs = true;
@@ -1494,6 +1534,67 @@ public class GitAgentProperties {
      */
     public int getRepairMinutes() {
       return repairMinutes;
+    }
+
+    /**
+     * The npm packages a repair may add to a generated app's {@code package.json}, each at a pinned
+     * version (git-agent#12): {@code name@version}, comma-separated.
+     */
+    public static final String DEFAULT_NPM_ALLOWLIST =
+        "react-router-dom@6.28.0,axios@1.7.9,@tanstack/react-query@5.62.0,date-fns@4.1.0,"
+            + "react-icons@5.4.0,lucide-react@0.468.0,clsx@2.1.1,uuid@11.0.3,"
+            + "@vitejs/plugin-react@4.3.4,@testing-library/dom@10.4.0,"
+            + "@testing-library/jest-dom@6.6.3,@testing-library/react@16.1.0,"
+            + "@testing-library/user-event@14.5.2,@types/node@22.10.0,@vitest/ui@2.1.8,"
+            + "@vitest/coverage-v8@2.1.8";
+
+    /**
+     * Returns the npm allowlist as written: {@code name@version} entries, comma-separated.
+     *
+     * @return the allowlist
+     */
+    public String getNpmAllowlist() {
+      return npmAllowlist;
+    }
+
+    /**
+     * Sets the npm allowlist.
+     *
+     * @param npmAllowlist {@code name@version} entries, comma-separated
+     */
+    public void setNpmAllowlist(String npmAllowlist) {
+      this.npmAllowlist = npmAllowlist;
+    }
+
+    /**
+     * Returns the npm allowlist as package name → pinned version. An entry without a version is
+     * left out: a repair only adds a package at a version named here.
+     *
+     * @return the allowlist
+     */
+    public Map<String, String> npmAllowlistMap() {
+      return parseNpmAllowlist(npmAllowlist);
+    }
+
+    /**
+     * Parses {@code name@version} entries, comma-separated ({@code @scope/name@version} too).
+     *
+     * @param text the entries, or {@code null}
+     * @return name → version, in order
+     */
+    public static Map<String, String> parseNpmAllowlist(String text) {
+      Map<String, String> map = new java.util.LinkedHashMap<>();
+      if (text == null) {
+        return map;
+      }
+      for (String entry : text.split(",")) {
+        String e = entry.strip();
+        int at = e.lastIndexOf('@');
+        if (at > 0 && at < e.length() - 1) {
+          map.put(e.substring(0, at), e.substring(at + 1));
+        }
+      }
+      return map;
     }
 
     /**
