@@ -900,6 +900,21 @@ it is `LENGTH` (Ollama's `done_reason` "length"), naming the file, instead of wr
 file: the run fails (a queued issue goes back with `needs-you`; a PR gets a "revision … failed"
 reply).
 
+**Repo context in the prompts (git-agent#21).** `tools/RepoContext` gives `fix_issue` (before the
+file it changes), `generate_with_plan` (planner, sanity check, revision and coder, with the target
+path and the existing file) and `PullReviser`'s planner two sections:
+- **the repo map**: `git ls-files` of the clone, main sources first and tests last, each source
+  file with its declarations (Java types and public/protected members, TS/JS exports, Python
+  `def`/`class`, Kotlin declarations; 12 a file), cut at `git-agent.context.map-chars` (8,000);
+- **related code**: the router's `/api/code/search` for the task (`context.router-url`,
+  `http://localhost:8080`; it answers this host only, Ai-router#24), tests included, the files
+  being changed left out, `related-limit` (6) hits with summary and code, cut at `related-chars`
+  (8,000). The index is of the working copies on defiant, so it can be a commit behind the branch;
+  a failed or empty search adds nothing.
+
+About 4k tokens in all, against the planner's and coder's 32k. `git-agent.context.enabled=false`
+turns both off. A model-driven read/search loop (the model asks for files) isn't built yet.
+
 **Long files are changed with edit blocks (git-agent#16).** `fix_issue`, `generate_with_plan` and
 `PullReviser` change an existing file of `git-agent.edit-min-lines` (300) lines or more through
 `ToolSupport.changeFile`: the tool's prompt is followed by a note that the file is too long to

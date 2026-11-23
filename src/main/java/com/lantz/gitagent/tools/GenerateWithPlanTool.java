@@ -169,14 +169,38 @@ public class GenerateWithPlanTool {
         throw new IllegalArgumentException("Target is a directory, not a file: " + r.path());
       }
       workspace.startProposalBranch(treeDir, proposalBranch);
-      return runPipeline(treeDir, targetFile, r.path(), description, proposalBranch);
+      return runPipeline(treeDir, targetFile, r.repo(), r.path(), description, proposalBranch);
     } finally {
       workspace.remove(treeDir);
     }
   }
 
+  /**
+   * The repo map and related code for the prompts (git-agent#21); none in tests that don't set it.
+   */
+  private RepoContext repoContext;
+
+  /**
+   * Gives the prompts the repo map and related code (git-agent#21).
+   *
+   * @param repoContext the context source
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setRepoContext(RepoContext repoContext) {
+    this.repoContext = repoContext;
+  }
+
+  private String context(File tree, String repo, String query, java.util.Set<String> changing) {
+    return repoContext == null ? "" : repoContext.section(tree, repo, query, changing);
+  }
+
   private String runPipeline(
-      File treeDir, File targetFile, String filepath, String description, String proposalBranch) {
+      File treeDir,
+      File targetFile,
+      String repo,
+      String filepath,
+      String description,
+      String proposalBranch) {
 
     String existingContext = "";
     String existing = "";
@@ -188,8 +212,15 @@ public class GenerateWithPlanTool {
 
     // ── Stage 1: Plan ─────────────────────────────────────────────────────────
     log.info("GenerateWithPlanTool: Stage 1 — Planner");
+    // The repo map and related code (git-agent#21): the planner and the sanity check saw only the
+    // description, never the file or the repo.
+    String repoSection =
+        context(
+            treeDir, repo, description + " " + targetFile.getName(), java.util.Set.of(filepath));
+    String target = "\n\nTarget file: " + filepath + existingContext + repoSection;
     String plan =
-        ToolSupport.chatProse(plannerModel, PLANNER_PROMPT + "\n\nFeature: " + description);
+        ToolSupport.chatProse(
+            plannerModel, PLANNER_PROMPT + "\n\nFeature: " + description + target);
 
     // ── Stage 2: Plan Sanity Check (one revision max) ─────────────────────────
     log.info("GenerateWithPlanTool: Stage 2 — Plan sanity check");
@@ -199,6 +230,7 @@ public class GenerateWithPlanTool {
             SANITY_CHECK_PROMPT
                 + "\n\nOriginal requirement:\n"
                 + description
+                + target
                 + "\n\nImplementation plan:\n"
                 + plan);
 
@@ -214,6 +246,7 @@ public class GenerateWithPlanTool {
               PLANNER_REVISION_PROMPT
                   + "\n\nOriginal requirement:\n"
                   + description
+                  + target
                   + "\n\nOriginal plan:\n"
                   + plan
                   + "\n\nGaps identified:\n"
@@ -237,7 +270,12 @@ public class GenerateWithPlanTool {
           ToolSupport.changeFile(
               coderModel,
               buildCoderPrompt(
-                  filepath, finalPlan, description, existingContext, feedback, previous),
+                  filepath,
+                  finalPlan,
+                  description,
+                  existingContext + repoSection,
+                  feedback,
+                  previous),
               filepath,
               // The prompt shows the rejected attempt only with required changes.
               previous != null && feedback != null && !feedback.isBlank() ? previous : existing,

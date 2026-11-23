@@ -102,6 +102,24 @@ class PullReviserTest {
   }
 
   @Test
+  void thePlannerSeesTheRepoContext() {
+    PullReviser r =
+        reviser(
+            p -> "1. " + GitFixture.FOO_PATH + " — call it primero\n",
+            p -> GitFixture.FOO.replace("one()", "primero()"));
+    r.setRepoContext(
+        new RepoContext(fx.git, fx.props) {
+          @Override
+          public String section(
+              java.io.File tree, String repo, String query, java.util.Set<String> changing) {
+            return "\n\nREPO-CONTEXT for " + repo + " / " + changing;
+          }
+        });
+    r.revise("demo", pr(), "Call it primero, not uno.", "the review", "comment:1");
+    assertThat(plannerPrompts.get(0)).contains("REPO-CONTEXT for demo / []");
+  }
+
+  @Test
   void aRevisionPushedEarlierIsNotMadeAgain() {
     PullReviser first =
         reviser(

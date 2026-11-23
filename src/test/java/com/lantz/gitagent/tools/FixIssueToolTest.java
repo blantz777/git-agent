@@ -52,6 +52,26 @@ class FixIssueToolTest {
         fx.props);
   }
 
+  @Test
+  void theCoderSeesTheRepoContextBeforeTheFile() {
+    when(verifier.verify(any(File.class))).thenReturn(PASSED);
+    FixIssueTool t = tool(p -> FOO.replace("return 1;", "return 0;"));
+    t.setRepoContext(
+        new RepoContext(fx.git, fx.props) {
+          @Override
+          public String section(
+              java.io.File tree, String repo, String query, java.util.Set<String> changing) {
+            return "\n\nREPO-CONTEXT for " + repo + " / " + changing;
+          }
+        });
+    t.fixIssue("demo:main:" + FOO_PATH, "one() should return 0");
+    assertThat(prompts.get(0))
+        .contains("REPO-CONTEXT for demo / [" + FOO_PATH + "]")
+        .contains("File to change: " + FOO_PATH);
+    assertThat(prompts.get(0).indexOf("REPO-CONTEXT"))
+        .isLessThan(prompts.get(0).indexOf("File to change:"));
+  }
+
   /** Regression: write-back pushes a git-agent/ proposal branch; main untouched; clone deleted. */
   @Test
   void fixIssue_pushesProposalBranch_mainUnchanged_cloneDeleted() {

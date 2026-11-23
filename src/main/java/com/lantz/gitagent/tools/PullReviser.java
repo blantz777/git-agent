@@ -50,6 +50,7 @@ public class PullReviser {
 
       Its changes so far:
       %s
+      %s
 
       List the files to change for what was asked, one per line as "1. path/to/File.java — what \
       to change", paths relative to the repo root. Normally these are files the pull request \
@@ -127,6 +128,25 @@ public class PullReviser {
   }
 
   /**
+   * The repo map and related code for the prompts (git-agent#21); none in tests that don't set it.
+   */
+  private RepoContext repoContext;
+
+  /**
+   * Gives the prompts the repo map and related code (git-agent#21).
+   *
+   * @param repoContext the context source
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setRepoContext(RepoContext repoContext) {
+    this.repoContext = repoContext;
+  }
+
+  private String context(File tree, String repo, String query, java.util.Set<String> changing) {
+    return repoContext == null ? "" : repoContext.section(tree, repo, query, changing);
+  }
+
+  /**
    * Revises a pull request.
    *
    * @param repo git-agent's name for the repo ({@code git-agent.repos} key)
@@ -181,7 +201,16 @@ public class PullReviser {
               git.run(tree, "diff", base + "...HEAD"), props.getReportMaxDiffLines(), "the PR");
       String plan =
           ToolSupport.chatProse(
-              planner, String.format(PLAN_PROMPT, request, pr.title(), pr.body(), diff));
+              planner,
+              String.format(
+                  PLAN_PROMPT,
+                  request,
+                  pr.title(),
+                  pr.body(),
+                  diff,
+                  // The repo map and related code, so it can name files the diff doesn't
+                  // (git-agent#21).
+                  context(tree, repo, request, java.util.Set.of())));
       List<String> paths = paths(tree, plan);
       if (paths.isEmpty()) {
         return new Outcome(

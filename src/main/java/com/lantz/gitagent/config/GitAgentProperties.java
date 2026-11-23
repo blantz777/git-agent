@@ -35,6 +35,7 @@ public class GitAgentProperties {
   private int editMinLines = 300;
   private String newRepoUrlTemplate = "ssh://git@synology.blantz.net:2222/brian/{name}.git";
   private Verify verify = new Verify();
+  private Context context = new Context();
   private CreateApp createApp = new CreateApp();
   private Queue queue = new Queue();
   private Forgejo forgejo = new Forgejo();
@@ -250,6 +251,146 @@ public class GitAgentProperties {
    */
   public void setNewRepoUrlTemplate(String newRepoUrlTemplate) {
     this.newRepoUrlTemplate = newRepoUrlTemplate;
+  }
+
+  /**
+   * Returns the repo context settings (git-agent#21).
+   *
+   * @return the settings
+   */
+  public Context getContext() {
+    return context;
+  }
+
+  /**
+   * Sets the repo context settings.
+   *
+   * @param context the settings
+   */
+  public void setContext(Context context) {
+    this.context = context;
+  }
+
+  /**
+   * Repo context for the planner and coder (git-agent#21): a map of the repo's files and their
+   * declarations, and the related code the router's code search finds ({@code
+   * git-agent.context.*}).
+   */
+  public static class Context {
+    private boolean enabled = true;
+    private String routerUrl = "http://localhost:8080";
+    private int mapChars = 8000;
+    private int relatedChars = 8000;
+    private int relatedLimit = 6;
+    private Duration timeout = Duration.ofSeconds(20);
+
+    /**
+     * Whether prompts get the repo map and related code.
+     *
+     * @return {@code true} by default
+     */
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    /**
+     * Turns the repo context on or off.
+     *
+     * @param enabled on or off
+     */
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    /**
+     * The router whose {@code /api/code/search} finds related code (it answers this host only).
+     *
+     * @return its base URL
+     */
+    public String getRouterUrl() {
+      return routerUrl;
+    }
+
+    /**
+     * Sets the router's base URL.
+     *
+     * @param routerUrl the URL
+     */
+    public void setRouterUrl(String routerUrl) {
+      this.routerUrl = routerUrl;
+    }
+
+    /**
+     * The repo map's size limit.
+     *
+     * @return characters
+     */
+    public int getMapChars() {
+      return mapChars;
+    }
+
+    /**
+     * Sets the repo map's size limit.
+     *
+     * @param mapChars characters
+     */
+    public void setMapChars(int mapChars) {
+      this.mapChars = mapChars;
+    }
+
+    /**
+     * The related code's size limit.
+     *
+     * @return characters
+     */
+    public int getRelatedChars() {
+      return relatedChars;
+    }
+
+    /**
+     * Sets the related code's size limit.
+     *
+     * @param relatedChars characters
+     */
+    public void setRelatedChars(int relatedChars) {
+      this.relatedChars = relatedChars;
+    }
+
+    /**
+     * How many code search hits to ask for.
+     *
+     * @return hits
+     */
+    public int getRelatedLimit() {
+      return relatedLimit;
+    }
+
+    /**
+     * Sets how many code search hits to ask for.
+     *
+     * @param relatedLimit hits
+     */
+    public void setRelatedLimit(int relatedLimit) {
+      this.relatedLimit = relatedLimit;
+    }
+
+    /**
+     * The code search's timeout.
+     *
+     * @return the timeout
+     */
+    public Duration getTimeout() {
+      return timeout;
+    }
+
+    /**
+     * Sets the code search's timeout.
+     *
+     * @param timeout the timeout
+     */
+    public void setTimeout(Duration timeout) {
+      this.timeout = timeout;
+    }
   }
 
   /**

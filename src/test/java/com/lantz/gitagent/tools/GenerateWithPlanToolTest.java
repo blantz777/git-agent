@@ -384,6 +384,27 @@ class GenerateWithPlanToolTest {
   }
 
   @Test
+  void pipeline_plannerSanityAndCoderSeeTheTargetAndRepoContext() {
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t =
+        tool("APPROVED", n -> "VERDICT: ACCEPT", GenerateWithPlanToolTest::newThing);
+    t.setRepoContext(
+        new RepoContext(fx.git, fx.props) {
+          @Override
+          public String section(
+              java.io.File tree, String repo, String query, java.util.Set<String> changing) {
+            return "\n\nREPO-CONTEXT for " + repo + " / " + changing;
+          }
+        });
+    t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+    assertThat(plannerPrompts.get(0))
+        .contains("Target file: " + NEW_PATH)
+        .contains("REPO-CONTEXT for demo / [" + NEW_PATH + "]");
+    assertThat(plannerPrompts.get(1)).contains("REPO-CONTEXT");
+    assertThat(coderPrompts.get(0)).contains("REPO-CONTEXT");
+  }
+
+  @Test
   void pipeline_noChange_returnsWithoutCommitting() {
     when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
     GenerateWithPlanTool t = tool("APPROVED", n -> "VERDICT: ACCEPT", n -> FOO);

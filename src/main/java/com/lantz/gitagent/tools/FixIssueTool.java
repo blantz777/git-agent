@@ -86,17 +86,46 @@ public class FixIssueTool {
         throw new IllegalArgumentException("File not found in branch: " + r.path());
       }
       workspace.startProposalBranch(treeDir, proposalBranch);
-      return runPipeline(treeDir, file, r.path(), description, proposalBranch);
+      return runPipeline(treeDir, file, r.repo(), r.path(), description, proposalBranch);
     } finally {
       workspace.remove(treeDir);
     }
   }
 
+  /**
+   * The repo map and related code for the prompts (git-agent#21); none in tests that don't set it.
+   */
+  private RepoContext repoContext;
+
+  /**
+   * Gives the prompts the repo map and related code (git-agent#21).
+   *
+   * @param repoContext the context source
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setRepoContext(RepoContext repoContext) {
+    this.repoContext = repoContext;
+  }
+
+  private String context(File tree, String repo, String query, java.util.Set<String> changing) {
+    return repoContext == null ? "" : repoContext.section(tree, repo, query, changing);
+  }
+
   private String runPipeline(
-      File treeDir, File file, String filepath, String description, String proposalBranch) {
+      File treeDir,
+      File file,
+      String repo,
+      String filepath,
+      String description,
+      String proposalBranch) {
     String original = ToolSupport.read(file, filepath);
+    // The repo map and the code related to the issue (git-agent#21), before the file it changes.
     String basePrompt =
-        String.format(CODER_PROMPT_TEMPLATE, description) + "\n\nFile: " + filepath + "\n\n";
+        String.format(CODER_PROMPT_TEMPLATE, description)
+            + context(treeDir, repo, description + " " + file.getName(), java.util.Set.of(filepath))
+            + "\n\nFile to change: "
+            + filepath
+            + "\n\n";
 
     log.info("FixIssueTool: calling Coder for fix…");
     // A long file is changed with edit blocks, not rewritten whole (git-agent#16).
