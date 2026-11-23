@@ -317,4 +317,22 @@ class AppRequestsTest {
     assertThat(AppRequests.pullBody("x".repeat(AppRequests.MAX_BODY + 5)))
         .endsWith("_(Cut here: the report is longer.)_");
   }
+
+  @Test
+  void eachPullRequestCarriesItsOwnRepoSections() {
+    String report =
+        "# App scaffolded: vet\n\nSummary.\n\n"
+            + "## vet-app (React)\n\nweb\n\n"
+            + "## vet-app (React Native)\n\nmobile\n\n"
+            + "## vet-api (Spring Boot)\n\napi\n";
+    assertThat(AppRequests.ownSections(report, "vet-api"))
+        .isEqualTo("# App scaffolded: vet\n\nSummary.\n\n## vet-api (Spring Boot)\n\napi\n");
+    assertThat(AppRequests.ownSections(report, "vet-app"))
+        .contains("web")
+        .contains("mobile")
+        .doesNotContain("api\n");
+    assertThat(AppRequests.ownSections(report, "other")).isEqualTo(report);
+    assertThat(AppRequests.ownSections("no sections", "vet-api")).isEqualTo("no sections");
+    assertThat(AppRequests.ownSections("# T\n## vet-api\nonly\n", "vet-api")).contains("only");
+  }
 }

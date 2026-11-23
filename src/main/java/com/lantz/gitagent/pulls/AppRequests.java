@@ -237,7 +237,7 @@ public class AppRequests {
                 + "`, created by git-agent for "
                 + from
                 + ". Merging it makes it the repo's `main`.\n\n"
-                + pullBody(report));
+                + pullBody(ownSections(report, name)));
     forgejo.setLabels(name, pull.number(), List.of(label()));
     forgejo.requestReview(name, pull.number(), props.getPulls().getReviewers());
     return pull;
@@ -351,6 +351,31 @@ public class AppRequests {
       paths.add(m.group(1));
     }
     return List.copyOf(paths);
+  }
+
+  /**
+   * The report as one repo's pull request should carry it (git-agent#11): the summary before the
+   * first {@code ## } section, then only that repo's sections ({@code ## <repo> (…)}; a workspace
+   * repo has one per app, web and mobile). A report without such sections is left whole.
+   *
+   * @param report create_app's report
+   * @param repo the repo's name
+   * @return the summary and the repo's own sections
+   */
+  static String ownSections(String report, String repo) {
+    String[] parts = report.split("(?m)^(?=## )");
+    if (parts.length < 2) {
+      return report;
+    }
+    StringBuilder out = new StringBuilder(parts[0]);
+    boolean any = false;
+    for (int i = 1; i < parts.length; i++) {
+      if (parts[i].startsWith("## " + repo + " (") || parts[i].startsWith("## " + repo + "\n")) {
+        out.append(parts[i]);
+        any = true;
+      }
+    }
+    return any ? out.toString() : report;
   }
 
   /**
