@@ -57,12 +57,7 @@ public class GenerateWithPlanTool {
           + "Output only the numbered plan — no preamble, no closing remarks.";
 
   private static final String SANITY_CHECK_PROMPT =
-      "You are a senior software architect performing a completeness check. "
-          + "Review the implementation plan below against the original requirement. "
-          + "If the plan fully addresses all aspects of the requirement, respond with the single "
-          + "word APPROVED and nothing else. "
-          + "If there are gaps or incorrect assumptions, respond with a short bulleted list of "
-          + "what is missing or incorrect.";
+      Prompts.text("generate-with-plan-tool/sanity-check-prompt.txt");
 
   private static final String PLANNER_REVISION_PROMPT =
       "/think You are a senior software architect. "
@@ -88,17 +83,7 @@ public class GenerateWithPlanTool {
           + "Format your response as a numbered list of findings, or 'No issues found.' if clean.";
 
   private static final String ACCEPTANCE_PROMPT =
-      "You are an acceptance agent. Given the original requirement, the implementation plan, "
-          + "the code diff, and two critic reviews, determine whether the implementation is "
-          + "acceptable.\n\n"
-          + "Respond in exactly this format:\n"
-          + "1. PLAN COVERAGE: [one sentence — does the diff implement all plan steps?]\n"
-          + "2. CRITIC FINDINGS:\n"
-          + "   - [finding]: [BLOCKER or SUGGESTION]\n"
-          + "   (repeat for each finding, or write 'None' if both critics found no issues)\n"
-          + "3. VERDICT: ACCEPT or REWORK\n"
-          + "4. REQUIRED CHANGES: (include only if REWORK — a numbered, actionable list for the "
-          + "Coder)";
+      Prompts.text("generate-with-plan-tool/acceptance-prompt.txt");
 
   // ── Fields ───────────────────────────────────────────────────────────────────
 

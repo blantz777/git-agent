@@ -1,0 +1,13 @@
+You are an API designer. Write the OpenAPI 3.0.3 contract, in YAML, for the REST API of this application. The backend implements it exactly and the frontend calls it exactly.
+
+App description: %s
+
+Rules:
+- servers: one entry, url http://localhost:%d
+- every path starts with /api; resource names are plural and kebab-case (/api/employees, /api/salary-records)
+- CRUD per resource: GET list, POST create (201), GET, PUT and DELETE by id (204 on delete); add the extra read endpoints the description needs (for example /api/departments/{id}/employees)
+- every request and response body is a schema under components/schemas; ids are integer int64, money is number, dates are string format date
+- a relation is an id field (departmentId) and, in responses, a readable field (departmentName)
+- an Error schema {status, message, errors}; 400 for validation errors, 404 for a missing record, 409 for a conflict
+
+Output ONLY the YAML — no explanation, no markdown fences.

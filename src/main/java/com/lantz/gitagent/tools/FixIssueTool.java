@@ -26,12 +26,7 @@ public class FixIssueTool {
   private static final Logger log = LoggerFactory.getLogger(FixIssueTool.class);
 
   private static final String CODER_PROMPT_TEMPLATE =
-      "You are a senior software engineer. "
-          + "Fix the following issue in the provided file: %s\n\n"
-          + "Rules:\n"
-          + "  - Apply the minimal change needed to fix the described issue.\n"
-          + "  - Do not refactor unrelated code.\n"
-          + "  - Output ONLY the complete revised file — no explanation, no markdown fences.";
+      Prompts.text("fix-issue-tool/coder-prompt-template.txt");
 
   private final GitWorkspace workspace;
   private final GitRunner git;

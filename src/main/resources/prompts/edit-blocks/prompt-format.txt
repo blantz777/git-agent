@@ -1,0 +1,7 @@
+Answer with one or more edit blocks, each in exactly this form:
+<<<<<<< SEARCH
+lines copied exactly from the current file
+=======
+the lines to put in their place
+>>>>>>> REPLACE
+The SEARCH lines must match existing lines exactly; include 2-3 lines of context so they match in one place only. Use several blocks for several changes. No other text is needed.

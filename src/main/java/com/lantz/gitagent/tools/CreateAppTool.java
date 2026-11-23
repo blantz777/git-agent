@@ -81,34 +81,9 @@ public class CreateAppTool {
   // ── Prompts ───────────────────────────────────────────────────────────────
 
   private static final String PLANNER_PREAMBLE =
-      "/think You are a senior software architect. "
-          + "Design the complete file structure for a %s application.\n\n"
-          + "App description: %s\n"
-          + "Repo name: %s\n"
-          + "Tech stack: %s\n\n"
-          + "%s"
-          + "Produce a numbered list of every file to create, with a one-line description of each. "
-          + "Include all configuration files, source files, tests and root files needed to build "
-          + "and run the app, and every class, component, module or helper another file imports. "
-          + "Do not list files that belong in .gitignore (node_modules, .gradle, build/, dist/, etc.), "
-          + "and do not list gradlew, gradle/wrapper files or openapi.yaml: they are added for you. "
-          + "Paths are relative to the repo root: do not start them with the repo name. This repo holds only the part of the app named in the tech stack; a frontend or backend that the description also mentions is a separate repo, so do not add a folder for it. "
-          + "Output ONLY the numbered file list — no preamble, no closing remarks.";
+      Prompts.text("create-app-tool/planner-preamble.txt");
 
-  private static final String CODER_PREAMBLE =
-      "You are a senior software engineer. "
-          + "Generate all source files for the following application.\n\n"
-          + "App description: %s\n"
-          + "Repo name: %s\n"
-          + "Tech stack: %s\n\n"
-          + "File plan:\n%s\n\n"
-          + "Output each file using this exact format — no other text outside the blocks:\n"
-          + "=== FILE: path/to/file.ext ===\n"
-          + "<complete file content>\n"
-          + "=== END ===\n\n"
-          + "Generate ALL files listed in the plan. "
-          + "Use realistic, working code — not placeholders or TODO stubs. "
-          + "Include a .gitignore appropriate for the stack.";
+  private static final String CODER_PREAMBLE = Prompts.text("create-app-tool/coder-preamble.txt");
 
   // ── Fields ────────────────────────────────────────────────────────────────
 

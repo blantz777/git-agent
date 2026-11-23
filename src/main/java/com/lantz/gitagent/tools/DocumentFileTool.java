@@ -29,14 +29,7 @@ public class DocumentFileTool {
 
   private static final Logger log = LoggerFactory.getLogger(DocumentFileTool.class);
 
-  private static final String CODER_PROMPT =
-      "You are a Java documentation expert. "
-          + "Add or update Javadoc for all public classes, methods, and fields in this file. "
-          + "Rules:\n"
-          + "  - Preserve ALL existing code exactly — do not change any logic.\n"
-          + "  - Write clear, concise Javadoc describing purpose and parameters.\n"
-          + "  - Do not add @author or @version tags.\n"
-          + "  - Output ONLY the complete file content — no explanation, no markdown fences.";
+  private static final String CODER_PROMPT = Prompts.text("document-file-tool/coder-prompt.txt");
 
   private final GitWorkspace workspace;
   private final GitRunner git;

@@ -164,36 +164,14 @@ public class AppGenerator {
           + "%s";
 
   // How a whole-file answer must look (FILE_PROMPT's closing).
-  private static final String WHOLE_FILE =
-      "Output ONLY the complete content of %s: that one file, once, with no explanation, no "
-          + "markdown fences and no \"=== FILE\" or \"=== END\" markers. Use realistic, working "
-          + "code consistent with the plan, the contract and the other files (the same class, "
-          + "method, field, export and endpoint names), not placeholders or TODO stubs.";
+  private static final String WHOLE_FILE = Prompts.text("app-generator/whole-file.txt");
 
   // How an edit answer must look (FILE_PROMPT's closing for a repair by edits).
   private static final String EDITS =
       "Change only what the errors need in %s and keep the rest of it as it is.\n"
           + EditBlocks.PROMPT_FORMAT;
 
-  private static final String CONTRACT_PROMPT =
-      "You are an API designer. Write the OpenAPI 3.0.3 contract, in YAML, for the REST API of "
-          + "this application. The backend implements it exactly and the frontend calls it "
-          + "exactly.\n\n"
-          + "App description: %s\n\n"
-          + "Rules:\n"
-          + "- servers: one entry, url http://localhost:%d\n"
-          + "- every path starts with /api; resource names are plural and kebab-case "
-          + "(/api/employees, /api/salary-records)\n"
-          + "- CRUD per resource: GET list, POST create (201), GET, PUT and DELETE by id (204 on "
-          + "delete); add the extra read endpoints the description needs (for example "
-          + "/api/departments/{id}/employees)\n"
-          + "- every request and response body is a schema under components/schemas; ids are "
-          + "integer int64, money is number, dates are string format date\n"
-          + "- a relation is an id field (departmentId) and, in responses, a readable field "
-          + "(departmentName)\n"
-          + "- an Error schema {status, message, errors}; 400 for validation errors, 404 for a "
-          + "missing record, 409 for a conflict\n\n"
-          + "Output ONLY the YAML — no explanation, no markdown fences.";
+  private static final String CONTRACT_PROMPT = Prompts.text("app-generator/contract-prompt.txt");
 
   private static final String CONTRACT_UPDATE_PROMPT =
       "You maintain the OpenAPI contract shared by an application's backend and frontend.\n\n"
@@ -209,35 +187,14 @@ public class AppGenerator {
           + "joined by hyphens, at most 30 characters. Output ONLY the name.\n\n"
           + "Application: %s";
 
-  private static final String REPAIR_PLAN =
-      "/think You are fixing a failed build of an application.\n\n"
-          + "App description: %s\n"
-          + "Tech stack: %s\n\n"
-          + "Files in the project:\n%s\n\n"
-          + "Build command: %s\n"
-          + "Build output (end):\n%s\n\n"
-          + "List the files to change, create or delete so the build passes. A class, module, "
-          + "package or dependency that is missing must be created or added, or its use removed; "
-          + "a call to a method or export that does not exist must be changed to one that does, or "
-          + "the method added; a failing test is fixed in the test unless the code is wrong. "
-          + "Paths are relative to the repo root: do not start them with the repo name. This repo holds only the part of the app named in the tech stack; a frontend or backend that the description also mentions is a separate repo, so do not add a folder for it. "
-          + "Output ONLY a numbered list, one file per line: \"N. path — what to fix\", or "
-          + "\"N. DELETE path — why\" for a file to remove. Do not list gradlew, gradle/wrapper "
-          + "files or openapi.yaml.";
+  private static final String REPAIR_PLAN = Prompts.text("app-generator/repair-plan.txt");
 
   private static final String REPAIR_TASK =
       "The build failed. Build output (end):\n%s\n\n"
           + "Fix for this file: %s\n\n"
           + "Write the complete corrected content of: %s";
 
-  private static final String TEST_REPAIR_TASK =
-      "The build failed, and every error is in a test: the app's own code compiles. Build output"
-          + " (end):\n%s\n\n"
-          + "Fix this test, not the code it tests: call the classes, methods, constructors and"
-          + " exports exactly as they are declared below (names, parameter order and types), and"
-          + " drop or rewrite a test of something that does not exist.\n\n"
-          + "The code this test uses, as it is:\n\n%s\n"
-          + "Write the complete corrected content of: %s";
+  private static final String TEST_REPAIR_TASK = Prompts.text("app-generator/test-repair-task.txt");
 
   /**
    * Most tests asked for per test file. Run 36's web app had 357 tests in 20 files, about 67000
@@ -246,15 +203,9 @@ public class AppGenerator {
   static final int MAX_TESTS_PER_FILE = 6;
 
   private static final String TEST_TASK =
-      "The app's code below compiles. Write the tests for it: call the classes, methods,"
-          + " constructors and exports exactly as they are declared (names, parameter order and"
-          + " types), stub only what the code under test calls, and test only what exists. Write"
-          + " at most "
-          + MAX_TESTS_PER_FILE
-          + " tests, each running a different branch, so that together they run every branch of"
-          + " the code they cover; no snapshots, and no tests that differ only in their data.\n\n"
-          + "The code this test covers, as it is:\n\n%s\n"
-          + "Now write the complete content of: %s";
+      Prompts.text(
+          "app-generator/test-task.txt",
+          java.util.Map.of("MAX_TESTS_PER_FILE", String.valueOf(MAX_TESTS_PER_FILE)));
 
   // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -804,25 +755,9 @@ public class AppGenerator {
   }
 
   private static final String MODEL_PROMPT =
-      "/think Read this app description and list the kinds of data it stores, as JSON, for"
-          + " generating each one's create, list, edit and delete code.\n\nApp description:"
-          + " %s\n\nAnswer with only a JSON object: {\"entities\": [{\"name\": \"Task\","
-          + " \"icon\": \"clipboard\", \"purpose\": \"Plan a piece of work so it can be"
-          + " assigned and tracked.\", \"fields\": [{\"name\": \"title\", \"type\":"
-          + " \"string\", \"required\": true, \"example\": \"Write the release notes\"}]}]}\n"
-          + "Per entity: \"icon\", one of "
-          + String.join(", ", DomainModel.ICONS)
-          + "; \"purpose\", one short sentence for its form page. Per text or number field:"
-          + " \"example\", a realistic sample value for its placeholder.\nField types: string (short text), text (long text), email, int, decimal,"
-          + " boolean, date, datetime, enum (with \"values\": [\"A\", \"B\"], and \"enum\": a"
-          + " type name, the same for fields that share the values), ref (a reference to another"
-          + " entity, with \"ref\": its name; name the field after the role, such as"
-          + " \"assignee\", not \"assigneeId\").\nFlags: \"required\", \"unique\" (no two"
-          + " rows share it), \"positive\" (a number above zero), \"notPast\" (a date not"
-          + " before today).\nOne entity per thing the description has users create, list, edit"
-          + " or delete. No id fields. No entity for a computed report, summary, total, progress,"
-          + " shopping list or day or week view: those are written separately from the entities."
-          + " Entity names are singular nouns, not Java or TypeScript keywords.";
+      Prompts.text(
+          "app-generator/model-prompt.txt",
+          java.util.Map.of("ICONS", String.join(", ", DomainModel.ICONS)));
 
   /**
    * Has the planner list the description's entities, with one retry naming what was wrong.

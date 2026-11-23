@@ -1,0 +1,6 @@
+The app's code below compiles. Write the tests for it: call the classes, methods, constructors and exports exactly as they are declared (names, parameter order and types), stub only what the code under test calls, and test only what exists. Write at most {{MAX_TESTS_PER_FILE}} tests, each running a different branch, so that together they run every branch of the code they cover; no snapshots, and no tests that differ only in their data.
+
+The code this test covers, as it is:
+
+%s
+Now write the complete content of: %s

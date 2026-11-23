@@ -1,0 +1,9 @@
+/think Read this app description and list the kinds of data it stores, as JSON, for generating each one's create, list, edit and delete code.
+
+App description: %s
+
+Answer with only a JSON object: {"entities": [{"name": "Task", "icon": "clipboard", "purpose": "Plan a piece of work so it can be assigned and tracked.", "fields": [{"name": "title", "type": "string", "required": true, "example": "Write the release notes"}]}]}
+Per entity: "icon", one of {{ICONS}}; "purpose", one short sentence for its form page. Per text or number field: "example", a realistic sample value for its placeholder.
+Field types: string (short text), text (long text), email, int, decimal, boolean, date, datetime, enum (with "values": ["A", "B"], and "enum": a type name, the same for fields that share the values), ref (a reference to another entity, with "ref": its name; name the field after the role, such as "assignee", not "assigneeId").
+Flags: "required", "unique" (no two rows share it), "positive" (a number above zero), "notPast" (a date not before today).
+One entity per thing the description has users create, list, edit or delete. No id fields. No entity for a computed report, summary, total, progress, shopping list or day or week view: those are written separately from the entities. Entity names are singular nouns, not Java or TypeScript keywords.

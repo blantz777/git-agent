@@ -22,8 +22,19 @@ final class Templates {
    * @throws IllegalStateException when there is no such template
    */
   static String text(final String path) {
-    try (InputStream in = Templates.class.getResourceAsStream("/templates/" + path)) {
-      if (in == null) throw new IllegalStateException("no template " + path);
+    return resource("/templates/" + path);
+  }
+
+  /**
+   * A classpath resource's text (templates here, prompts in {@link Prompts}).
+   *
+   * @param path its absolute classpath path
+   * @return the text
+   * @throws IllegalStateException when there is no such resource
+   */
+  static String resource(final String path) {
+    try (InputStream in = Templates.class.getResourceAsStream(path)) {
+      if (in == null) throw new IllegalStateException("no resource " + path);
       return new String(in.readAllBytes(), StandardCharsets.UTF_8);
     } catch (IOException e) {
       throw new UncheckedIOException(e);

@@ -477,6 +477,16 @@ before the text blocks went). The 55 model-free repairs run before each repair r
 `<records.dir>/repair-counts.json` (`status/RepairCounts`: `fired`, `last`, every repair listed
 from 0), so after enough create_app runs the ones still at 0 can be removed.
 
+**Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
+pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's
+planner/coder preambles, contract, data model, repair plan and test tasks, enhance_app's change
+plan, fix_issue's, add_unit_tests' and document_file's coder prompts, the edit-block format) are
+resources under `src/main/resources/prompts/<class>/<name>.txt`, read by `tools/Prompts` (moved
+byte for byte: jshell wrote each constant's value). A value shared with code is `{{NAME}}` in the
+file and filled in by `Prompts.text(path, Map)` (the critics' `TWO_PARTS`, `MAX_TESTS_PER_FILE`,
+the icon list); `%s` stays for `formatted`. `PromptsTest` fails on a prompt file nothing reads.
+Prompts built inside methods are still in Java.
+
 **Test runs:** `runs/` holds the run kit (`queue_runs.sh`, `launch_run.sh`, `verify_run.sh`,
 `mcp_call.py`) and the `spec-*.json` specs used for create_app runs against the deployed service;
 outputs go to `~/ai-env/git-agent-runs`, never the repo (`runs/README.md`).

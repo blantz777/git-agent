@@ -56,21 +56,7 @@ public class EnhanceAppTool {
 
   private static final Pattern LOCALHOST_PORT = Pattern.compile("localhost:(\\d{4,5})");
 
-  private static final String CHANGE_PLAN =
-      "/think You are a senior software engineer changing an existing application.\n\n"
-          + "App description: %s\n"
-          + "Repo name: %s\n"
-          + "Tech stack: %s\n\n"
-          + "%s"
-          + "Change requested: %s\n\n"
-          + "%s\n"
-          + "List the files to change, create or delete to make the change, and nothing else. "
-          + "Include every file the change touches: a new endpoint needs its controller, service, "
-          + "DTOs and tests; a new page needs its component, its route and its API calls. "
-          + "Paths are relative to the repo root: do not start them with the repo name. This repo holds only the part of the app named in the tech stack; a frontend or backend that the description also mentions is a separate repo, so do not add a folder for it. "
-          + "Output ONLY a numbered list, one file per line: \"N. path — what to change\", or "
-          + "\"N. DELETE path — why\" for a file to remove. Do not list gradlew, gradle/wrapper "
-          + "files or openapi.yaml.";
+  private static final String CHANGE_PLAN = Prompts.text("enhance-app-tool/change-plan.txt");
 
   private static final Pattern APPLICATION_CLASS =
       Pattern.compile("src/main/java/(.+)/\\w+Application\\.java");

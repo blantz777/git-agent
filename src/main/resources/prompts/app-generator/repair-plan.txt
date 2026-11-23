@@ -1,0 +1,13 @@
+/think You are fixing a failed build of an application.
+
+App description: %s
+Tech stack: %s
+
+Files in the project:
+%s
+
+Build command: %s
+Build output (end):
+%s
+
+List the files to change, create or delete so the build passes. A class, module, package or dependency that is missing must be created or added, or its use removed; a call to a method or export that does not exist must be changed to one that does, or the method added; a failing test is fixed in the test unless the code is wrong. Paths are relative to the repo root: do not start them with the repo name. This repo holds only the part of the app named in the tech stack; a frontend or backend that the description also mentions is a separate repo, so do not add a folder for it. Output ONLY a numbered list, one file per line: "N. path — what to fix", or "N. DELETE path — why" for a file to remove. Do not list gradlew, gradle/wrapper files or openapi.yaml.

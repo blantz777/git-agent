@@ -27,17 +27,7 @@ import java.util.regex.Pattern;
 final class EditBlocks {
 
   /** Tells the model how to write edit blocks; added to a repair prompt. */
-  static final String PROMPT_FORMAT =
-      """
-      Answer with one or more edit blocks, each in exactly this form:
-      <<<<<<< SEARCH
-      lines copied exactly from the current file
-      =======
-      the lines to put in their place
-      >>>>>>> REPLACE
-      The SEARCH lines must match existing lines exactly; include 2-3 lines of context so they \
-      match in one place only. Use several blocks for several changes. No other text is needed.
-      """;
+  static final String PROMPT_FORMAT = Prompts.text("edit-blocks/prompt-format.txt");
 
   // Markers: 5-9 characters (models miscount the usual 7), any surrounding whitespace.
   private static final Pattern SEARCH = Pattern.compile("\\s*<{5,9}\\s*SEARCH\\s*");

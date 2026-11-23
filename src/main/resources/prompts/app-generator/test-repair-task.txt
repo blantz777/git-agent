@@ -1,0 +1,9 @@
+The build failed, and every error is in a test: the app's own code compiles. Build output (end):
+%s
+
+Fix this test, not the code it tests: call the classes, methods, constructors and exports exactly as they are declared below (names, parameter order and types), and drop or rewrite a test of something that does not exist.
+
+The code this test uses, as it is:
+
+%s
+Write the complete corrected content of: %s

@@ -1,0 +1,1 @@
+Output ONLY the complete content of %s: that one file, once, with no explanation, no markdown fences and no "=== FILE" or "=== END" markers. Use realistic, working code consistent with the plan, the contract and the other files (the same class, method, field, export and endpoint names), not placeholders or TODO stubs.

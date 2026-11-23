@@ -46,6 +46,14 @@ public class OllamaConfig {
   @Value("${ollama.critic-base-url:}")
   private String criticBaseUrl;
 
+  /**
+   * Base URL for Critic 2 — defaults to the critic base URL. In the cluster it is ultra64, which
+   * keeps the same model loaded for the planner, so the two critics run at the same time instead of
+   * queueing for the M2 Max's one slot (Ai-router#20).
+   */
+  @Value("${ollama.critic2-base-url:}")
+  private String critic2BaseUrl;
+
   @Value("${ollama.planner-model}")
   private String plannerModel;
 
@@ -209,13 +217,13 @@ public class OllamaConfig {
    * Creates the second critic model bean. Runs in parallel with {@link #critic1ChatModel()} to
    * review proposed diffs for design quality, security, and performance.
    *
-   * @return a configured {@link OllamaChatModel} pointed at the effective critic base URL
+   * @return a configured {@link OllamaChatModel} pointed at the effective critic-2 base URL
    */
   @Bean
   public OllamaChatModel critic2ChatModel() {
     return OllamaChatModel.builder()
         .customHeaders(PRIORITY)
-        .baseUrl(effectiveCriticBaseUrl())
+        .baseUrl(effectiveCritic2BaseUrl())
         .modelName(criticModel)
         .numCtx(criticNumCtx)
         .timeout(timeout)
@@ -226,5 +234,11 @@ public class OllamaConfig {
 
   private String effectiveCriticBaseUrl() {
     return (criticBaseUrl == null || criticBaseUrl.isBlank()) ? baseUrl : criticBaseUrl;
+  }
+
+  private String effectiveCritic2BaseUrl() {
+    return (critic2BaseUrl == null || critic2BaseUrl.isBlank())
+        ? effectiveCriticBaseUrl()
+        : critic2BaseUrl;
   }
 }

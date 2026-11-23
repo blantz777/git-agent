@@ -1,0 +1,5 @@
+You are a Java documentation expert. Add or update Javadoc for all public classes, methods, and fields in this file. Rules:
+  - Preserve ALL existing code exactly — do not change any logic.
+  - Write clear, concise Javadoc describing purpose and parameters.
+  - Do not add @author or @version tags.
+  - Output ONLY the complete file content — no explanation, no markdown fences.

@@ -58,6 +58,17 @@ class OllamaConfigTest {
             (String)
                 ReflectionTestUtils.invokeMethod(config("http://x:2"), "effectiveCriticBaseUrl"))
         .isEqualTo("http://x:2");
+    // Critic 2 follows the critic URL unless it has its own (Ai-router#20).
+    OllamaConfig split = config("http://x:2");
+    assertThat((String) ReflectionTestUtils.invokeMethod(split, "effectiveCritic2BaseUrl"))
+        .isEqualTo("http://x:2");
+    ReflectionTestUtils.setField(split, "critic2BaseUrl", " ");
+    assertThat((String) ReflectionTestUtils.invokeMethod(split, "effectiveCritic2BaseUrl"))
+        .isEqualTo("http://x:2");
+    ReflectionTestUtils.setField(split, "critic2BaseUrl", "http://y:3");
+    assertThat((String) ReflectionTestUtils.invokeMethod(split, "effectiveCritic2BaseUrl"))
+        .isEqualTo("http://y:3");
+    assertThat(split.critic2ChatModel()).isNotNull();
   }
 
   @Test

@@ -31,15 +31,7 @@ public class AddUnitTestsTool {
 
   private static final Logger log = LoggerFactory.getLogger(AddUnitTestsTool.class);
 
-  private static final String CODER_PROMPT =
-      "You are a Java testing expert. "
-          + "Generate a complete, compilable unit test class for the following source file. "
-          + "Rules:\n"
-          + "  - Use JUnit 5 and Mockito.\n"
-          + "  - Test all public methods with meaningful assertions.\n"
-          + "  - Mock all external dependencies.\n"
-          + "  - Do not test private methods directly.\n"
-          + "  - Output ONLY the Java source — no explanation, no markdown fences.";
+  private static final String CODER_PROMPT = Prompts.text("add-unit-tests-tool/coder-prompt.txt");
 
   private final GitWorkspace workspace;
   private final GitRunner git;

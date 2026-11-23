@@ -1,0 +1,10 @@
+/think You are a senior software engineer changing an existing application.
+
+App description: %s
+Repo name: %s
+Tech stack: %s
+
+%sChange requested: %s
+
+%s
+List the files to change, create or delete to make the change, and nothing else. Include every file the change touches: a new endpoint needs its controller, service, DTOs and tests; a new page needs its component, its route and its API calls. Paths are relative to the repo root: do not start them with the repo name. This repo holds only the part of the app named in the tech stack; a frontend or backend that the description also mentions is a separate repo, so do not add a folder for it. Output ONLY a numbered list, one file per line: "N. path — what to change", or "N. DELETE path — why" for a file to remove. Do not list gradlew, gradle/wrapper files or openapi.yaml.

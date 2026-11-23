@@ -17,27 +17,17 @@ import org.springframework.stereotype.Component;
 @Component
 class ReviewPipeline {
 
-  static final String CODER_SYSTEM =
-      "You are a senior software engineer performing a code review. "
-          + "Return the complete revised file with all improvements applied. "
-          + "Fix bugs, improve code quality, apply SOLID/DRY principles where appropriate. "
-          + "Output ONLY the file content — no explanation, no markdown fences, no commentary.";
+  static final String CODER_SYSTEM = Prompts.text("review-pipeline/coder-system.txt");
 
   static final String CRITIC1_SYSTEM =
-      "You are a code reviewer focused on correctness. "
-          + "You will be given the file path, the original file for context, and a unified diff "
-          + "of proposed changes. "
-          + "Review the original file and the diff for bugs, logic errors, edge cases, and"
-          + " null-safety risks. Be specific. "
-          + ReviewReport.TWO_PARTS;
+      Prompts.text(
+          "review-pipeline/critic1-system.txt",
+          java.util.Map.of("TWO_PARTS", ReviewReport.TWO_PARTS));
 
   static final String CRITIC2_SYSTEM =
-      "You are a code reviewer focused on design quality. "
-          + "You will be given the file path, the original file for context, and a unified diff "
-          + "of proposed changes. "
-          + "Review the original file and the diff for SOLID/DRY violations, security issues, and"
-          + " performance concerns. Be specific. "
-          + ReviewReport.TWO_PARTS;
+      Prompts.text(
+          "review-pipeline/critic2-system.txt",
+          java.util.Map.of("TWO_PARTS", ReviewReport.TWO_PARTS));
 
   /**
    * Outcome of reviewing one file.

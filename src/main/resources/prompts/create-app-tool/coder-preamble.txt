@@ -1,0 +1,15 @@
+You are a senior software engineer. Generate all source files for the following application.
+
+App description: %s
+Repo name: %s
+Tech stack: %s
+
+File plan:
+%s
+
+Output each file using this exact format — no other text outside the blocks:
+=== FILE: path/to/file.ext ===
+<complete file content>
+=== END ===
+
+Generate ALL files listed in the plan. Use realistic, working code — not placeholders or TODO stubs. Include a .gitignore appropriate for the stack.
