@@ -468,6 +468,15 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   Since git-agent#12 a repair adds an npm package only from `create-app.npm-allowlist`, at its
   pinned version (the `latest` and same-scope fallbacks of runs 12 and 13 are gone).
 
+**Templates and repair counts (git-agent#20).** The fixed files `CrudWeb` and `CrudMobile` write
+whole (the API client, format helpers, styles, the mobile form and list components, their tests)
+are resources under `src/main/resources/templates/web/` and `templates/mobile/`, read by
+`tools/Templates`, so they read and diff as TypeScript and CSS (moved byte for byte, checked
+before the text blocks went). The 55 model-free repairs run before each repair round
+(`AppGenerator.modelFreeFixes`) are a named list; each that changes a file is counted in
+`<records.dir>/repair-counts.json` (`status/RepairCounts`: `fired`, `last`, every repair listed
+from 0), so after enough create_app runs the ones still at 0 can be removed.
+
 **Test runs:** `runs/` holds the run kit (`queue_runs.sh`, `launch_run.sh`, `verify_run.sh`,
 `mcp_call.py`) and the `spec-*.json` specs used for create_app runs against the deployed service;
 outputs go to `~/ai-env/git-agent-runs`, never the repo (`runs/README.md`).

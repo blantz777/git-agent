@@ -2608,9 +2608,16 @@ public class AppGenerator {
     }
   }
 
+  /** One model-free repair, by name (its count is kept, git-agent#20). */
+  private record Repair(String name, java.util.function.Supplier<ImportFixer.Fixes> fix) {}
+
+  private static final ImportFixer.Fixes NO_FIXES = new ImportFixer.Fixes(Map.of(), List.of());
+
   /**
-   * Fixes made before a round's model calls: wrong Java imports ({@link ImportFixer}, Gradle apps)
-   * and {@code tsconfig} references to missing files ({@link BuildRepairs#tsconfigReferences}).
+   * Fixes made before a round's model calls: wrong Java imports ({@link ImportFixer}, Gradle apps),
+   * {@code tsconfig} references to missing files ({@link BuildRepairs#tsconfigReferences}) and the
+   * other model-free repairs, in this order. Each one that changes a file is counted ({@link
+   * com.lantz.gitagent.status.RepairCounts}), so the ones that never fire can be removed.
    *
    * @param spec the app
    * @param buildOutput the failed build's output
@@ -2620,126 +2627,105 @@ public class AppGenerator {
    */
   private ImportFixer.Fixes modelFreeFixes(
       Spec spec, String buildOutput, Map<String, String> files, File repoDir) {
+    Map<String, String> allowlist = props.getCreateApp().npmAllowlistMap();
+    List<Repair> repairs =
+        List.of(
+            new Repair(
+                "importFixer",
+                () ->
+                    spec.javaPackage() == null
+                        ? NO_FIXES
+                        : importFixer.fix(buildOutput, files, repoDir, spec.javaPackage())),
+            new Repair("viteClientTypes", () -> BuildRepairs.viteClientTypes(buildOutput, files)),
+            new Repair("trailingProse", () -> BuildRepairs.trailingProse(files)),
+            new Repair("conflictMarkers", () -> BuildRepairs.conflictMarkers(files)),
+            new Repair("doubledCssOpeners", () -> BuildRepairs.doubledCssOpeners(files)),
+            new Repair("concatenatedJavaTypes", () -> BuildRepairs.concatenatedJavaTypes(files)),
+            new Repair("namedAppExport", () -> BuildRepairs.namedAppExport(files)),
+            new Repair(
+                "responseStatusGetStatus",
+                () -> BuildRepairs.responseStatusGetStatus(buildOutput, files)),
+            new Repair("jackson2Imports", () -> BuildRepairs.jackson2Imports(buildOutput, files)),
+            new Repair("mockitoBeans", () -> BuildRepairs.mockitoBeans(files)),
+            new Repair("hamcrestWildcard", () -> BuildRepairs.hamcrestWildcard(files)),
+            new Repair("cssModuleImports", () -> BuildRepairs.cssModuleImports(files)),
+            new Repair("missingStylesheets", () -> BuildRepairs.missingStylesheets(files)),
+            new Repair("voidLines", () -> BuildRepairs.voidLines(files)),
+            new Repair("jestDomMatchers", () -> BuildRepairs.jestDomMatchers(buildOutput, files)),
+            new Repair("nodeTypes", () -> BuildRepairs.nodeTypes(buildOutput, files)),
+            new Repair("deepMocked", () -> BuildRepairs.deepMocked(buildOutput, files)),
+            new Repair(
+                "calledPathPrefixes", () -> BuildRepairs.calledPathPrefixes(buildOutput, files)),
+            new Repair(
+                "doubledPathPrefixes", () -> BuildRepairs.doubledPathPrefixes(buildOutput, files)),
+            new Repair("jsxInTs", () -> BuildRepairs.jsxInTs(buildOutput, files)),
+            new Repair(
+                "misplacedNamedImports",
+                () -> BuildRepairs.misplacedNamedImports(buildOutput, files)),
+            new Repair("testClassNames", () -> BuildRepairs.testClassNames(files)),
+            new Repair("jsonPathNumbers", () -> BuildRepairs.jsonPathNumbers(files)),
+            new Repair("javaTimeJson", () -> BuildRepairs.javaTimeJson(buildOutput, files)),
+            new Repair("emptyTestSuites", () -> BuildRepairs.emptyTestSuites(buildOutput, files)),
+            new Repair("unstableHookCallbacks", () -> BuildRepairs.unstableHookCallbacks(files)),
+            new Repair("routeParamsInTests", () -> BuildRepairs.routeParamsInTests(files)),
+            new Repair("alertNames", () -> BuildRepairs.alertNames(buildOutput, files)),
+            new Repair(
+                "ambiguousTextQueries",
+                () -> BuildRepairs.ambiguousTextQueries(buildOutput, files)),
+            new Repair("slowTestTimers", () -> BuildRepairs.slowTestTimers(buildOutput, files)),
+            new Repair("tsconfigBaseUrl", () -> BuildRepairs.tsconfigBaseUrl(buildOutput, files)),
+            new Repair("jsonPathDeltas", () -> BuildRepairs.jsonPathDeltas(files)),
+            new Repair(
+                "relationIdQueries", () -> BuildRepairs.relationIdQueries(buildOutput, files)),
+            new Repair(
+                "tsconfigReferences", () -> BuildRepairs.tsconfigReferences(buildOutput, files)),
+            new Repair(
+                "testingLibraryDom", () -> BuildRepairs.testingLibraryDom(buildOutput, files)),
+            new Repair(
+                "missingPackages",
+                () -> BuildRepairs.missingPackages(buildOutput, files, allowlist)),
+            new Repair(
+                "missingNamedImports", () -> BuildRepairs.missingNamedImports(buildOutput, files)),
+            new Repair(
+                "unknownPackages",
+                () -> BuildRepairs.unknownPackages(buildOutput, files, allowlist)),
+            new Repair(
+                "unbalancedChainCalls",
+                () -> BuildRepairs.unbalancedChainCalls(buildOutput, files)),
+            new Repair("hamcrestMatchers", () -> BuildRepairs.hamcrestMatchers(buildOutput, files)),
+            new Repair("randomPortTests", () -> BuildRepairs.randomPortTests(files)),
+            new Repair("deferredDataSql", () -> BuildRepairs.deferredDataSql(files)),
+            new Repair("autoConfiguredMockMvc", () -> BuildRepairs.autoConfiguredMockMvc(files)),
+            new Repair(
+                "duplicateMappingClasses",
+                () -> BuildRepairs.duplicateMappingClasses(buildOutput, files)),
+            new Repair("responseStatusHandler", () -> BuildRepairs.responseStatusHandler(files)),
+            new Repair("httpStatusCodes", () -> BuildRepairs.httpStatusCodes(buildOutput, files)),
+            new Repair(
+                "unnecessaryStubs", () -> MockitoRepairs.unnecessaryStubs(buildOutput, files)),
+            new Repair("voidStubs", () -> MockitoRepairs.voidStubs(buildOutput, files)),
+            new Repair(
+                "injectMocksInitializers", () -> MockitoRepairs.injectMocksInitializers(files)),
+            new Repair(
+                "existenceLookups", () -> MockitoRepairs.existenceLookups(buildOutput, files)),
+            new Repair(
+                "unwantedVerifies", () -> MockitoRepairs.unwantedVerifies(buildOutput, files)),
+            new Repair("existenceStubs", () -> MockitoRepairs.existenceStubs(buildOutput, files)),
+            new Repair(
+                "invocationCounts", () -> MockitoRepairs.invocationCounts(buildOutput, files)),
+            new Repair("discardedSaves", () -> MockitoRepairs.discardedSaves(buildOutput, files)),
+            new Repair("argumentMatchers", () -> MockitoRepairs.argumentMatchers(files)));
     Map<String, String> changed = new LinkedHashMap<>();
     List<String> notes = new ArrayList<>();
-    if (spec.javaPackage() != null) {
-      ImportFixer.Fixes imports = importFixer.fix(buildOutput, files, repoDir, spec.javaPackage());
-      changed.putAll(imports.changed());
-      notes.addAll(imports.notes());
-    }
-    ImportFixer.Fixes vite = BuildRepairs.viteClientTypes(buildOutput, files);
-    changed.putAll(vite.changed());
-    notes.addAll(vite.notes());
-    for (ImportFixer.Fixes f :
-        List.of(
-            BuildRepairs.trailingProse(files),
-            BuildRepairs.conflictMarkers(files),
-            BuildRepairs.doubledCssOpeners(files),
-            BuildRepairs.concatenatedJavaTypes(files),
-            BuildRepairs.namedAppExport(files),
-            BuildRepairs.responseStatusGetStatus(buildOutput, files),
-            BuildRepairs.jackson2Imports(buildOutput, files),
-            BuildRepairs.mockitoBeans(files),
-            BuildRepairs.hamcrestWildcard(files),
-            BuildRepairs.cssModuleImports(files),
-            BuildRepairs.missingStylesheets(files),
-            BuildRepairs.voidLines(files),
-            BuildRepairs.jestDomMatchers(buildOutput, files),
-            BuildRepairs.nodeTypes(buildOutput, files),
-            BuildRepairs.deepMocked(buildOutput, files),
-            BuildRepairs.calledPathPrefixes(buildOutput, files),
-            BuildRepairs.doubledPathPrefixes(buildOutput, files),
-            BuildRepairs.jsxInTs(buildOutput, files),
-            BuildRepairs.misplacedNamedImports(buildOutput, files),
-            BuildRepairs.testClassNames(files),
-            BuildRepairs.jsonPathNumbers(files),
-            BuildRepairs.javaTimeJson(buildOutput, files),
-            BuildRepairs.emptyTestSuites(buildOutput, files),
-            BuildRepairs.unstableHookCallbacks(files),
-            BuildRepairs.routeParamsInTests(files),
-            BuildRepairs.alertNames(buildOutput, files),
-            BuildRepairs.ambiguousTextQueries(buildOutput, files),
-            BuildRepairs.slowTestTimers(buildOutput, files))) {
+    List<String> fired = new ArrayList<>();
+    for (Repair r : repairs) {
+      ImportFixer.Fixes f = r.fix().get();
+      if (!f.changed().isEmpty()) fired.add(r.name());
       changed.putAll(f.changed());
       notes.addAll(f.notes());
     }
-    ImportFixer.Fixes baseUrl = BuildRepairs.tsconfigBaseUrl(buildOutput, files);
-    changed.putAll(baseUrl.changed());
-    notes.addAll(baseUrl.notes());
-    ImportFixer.Fixes deltas = BuildRepairs.jsonPathDeltas(files);
-    changed.putAll(deltas.changed());
-    notes.addAll(deltas.notes());
-    ImportFixer.Fixes relationIds = BuildRepairs.relationIdQueries(buildOutput, files);
-    changed.putAll(relationIds.changed());
-    notes.addAll(relationIds.notes());
-    ImportFixer.Fixes refs = BuildRepairs.tsconfigReferences(buildOutput, files);
-    changed.putAll(refs.changed());
-    notes.addAll(refs.notes());
-    ImportFixer.Fixes peers = BuildRepairs.testingLibraryDom(buildOutput, files);
-    changed.putAll(peers.changed());
-    notes.addAll(peers.notes());
-    Map<String, String> allowlist = props.getCreateApp().npmAllowlistMap();
-    ImportFixer.Fixes packages = BuildRepairs.missingPackages(buildOutput, files, allowlist);
-    changed.putAll(packages.changed());
-    notes.addAll(packages.notes());
-    ImportFixer.Fixes named = BuildRepairs.missingNamedImports(buildOutput, files);
-    changed.putAll(named.changed());
-    notes.addAll(named.notes());
-    ImportFixer.Fixes npm = BuildRepairs.unknownPackages(buildOutput, files, allowlist);
-    changed.putAll(npm.changed());
-    notes.addAll(npm.notes());
-    ImportFixer.Fixes parens = BuildRepairs.unbalancedChainCalls(buildOutput, files);
-    changed.putAll(parens.changed());
-    notes.addAll(parens.notes());
-    ImportFixer.Fixes matchers = BuildRepairs.hamcrestMatchers(buildOutput, files);
-    changed.putAll(matchers.changed());
-    notes.addAll(matchers.notes());
-    ImportFixer.Fixes port = BuildRepairs.randomPortTests(files);
-    changed.putAll(port.changed());
-    notes.addAll(port.notes());
-    ImportFixer.Fixes dataSql = BuildRepairs.deferredDataSql(files);
-    changed.putAll(dataSql.changed());
-    notes.addAll(dataSql.notes());
-    ImportFixer.Fixes mockMvc = BuildRepairs.autoConfiguredMockMvc(files);
-    changed.putAll(mockMvc.changed());
-    notes.addAll(mockMvc.notes());
-    ImportFixer.Fixes mapping = BuildRepairs.duplicateMappingClasses(buildOutput, files);
-    changed.putAll(mapping.changed());
-    notes.addAll(mapping.notes());
-    ImportFixer.Fixes status = BuildRepairs.responseStatusHandler(files);
-    changed.putAll(status.changed());
-    notes.addAll(status.notes());
-    ImportFixer.Fixes statusCodes = BuildRepairs.httpStatusCodes(buildOutput, files);
-    changed.putAll(statusCodes.changed());
-    notes.addAll(statusCodes.notes());
-    ImportFixer.Fixes stubs = MockitoRepairs.unnecessaryStubs(buildOutput, files);
-    changed.putAll(stubs.changed());
-    notes.addAll(stubs.notes());
-    ImportFixer.Fixes voids = MockitoRepairs.voidStubs(buildOutput, files);
-    changed.putAll(voids.changed());
-    notes.addAll(voids.notes());
-    ImportFixer.Fixes inject = MockitoRepairs.injectMocksInitializers(files);
-    changed.putAll(inject.changed());
-    notes.addAll(inject.notes());
-    // Before the verify and stub fixes: it rewrites the findById calls they would patch around.
-    ImportFixer.Fixes lookups = MockitoRepairs.existenceLookups(buildOutput, files);
-    changed.putAll(lookups.changed());
-    notes.addAll(lookups.notes());
-    ImportFixer.Fixes verifies = MockitoRepairs.unwantedVerifies(buildOutput, files);
-    changed.putAll(verifies.changed());
-    notes.addAll(verifies.notes());
-    ImportFixer.Fixes exists = MockitoRepairs.existenceStubs(buildOutput, files);
-    changed.putAll(exists.changed());
-    notes.addAll(exists.notes());
-    ImportFixer.Fixes timesFixes = MockitoRepairs.invocationCounts(buildOutput, files);
-    changed.putAll(timesFixes.changed());
-    notes.addAll(timesFixes.notes());
-    ImportFixer.Fixes saves = MockitoRepairs.discardedSaves(buildOutput, files);
-    changed.putAll(saves.changed());
-    notes.addAll(saves.notes());
-    ImportFixer.Fixes args = MockitoRepairs.argumentMatchers(files);
-    changed.putAll(args.changed());
-    notes.addAll(args.notes());
+    com.lantz.gitagent.status.RepairCounts.record(
+        repairs.stream().map(Repair::name).toList(), fired);
     return new ImportFixer.Fixes(changed, notes);
   }
 
