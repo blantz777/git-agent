@@ -169,6 +169,38 @@ class EnhanceAppToolTest {
   }
 
   @Test
+  @DisplayName("enhanceRepos: given folders anywhere, the API first, as one app")
+  void givenRepos() throws Exception {
+    File web =
+        app("x-app", Map.of("openapi.yaml", CONTRACT, "a.ts", "export const a = 1;"), "init");
+    // Published through a pull request before git-agent#11: an empty "Start" commit comes first.
+    File api =
+        app(
+            "x-app-api",
+            Map.of("openapi.yaml", CONTRACT, "A.java", "class A {}"),
+            "Start x-app-api (git-agent create_app, apps/app-requests#1)");
+    git.run(api, "commit", "--quiet", "--allow-empty", "-m", scaffold("X"));
+    EnhanceAppTool t =
+        tool(
+            p ->
+                p.startsWith("You maintain the OpenAPI contract")
+                    ? "UNCHANGED"
+                    : p.contains("Repo name: x-app-api") ? "1. A.java — m" : "1. a.ts — m",
+            p -> p.contains("of: A.java") ? "class A { void m() {} }" : "export const a = 2;");
+
+    String report = t.enhanceRepos("x-app", List.of(web, api), "add m");
+
+    assertThat(report).startsWith("# App enhanced: x-app");
+    assertThat(plannerPrompts).anySatisfy(p -> assertThat(p).contains("App description: X\n"));
+    assertThat(report.indexOf("## x-app-api")).isLessThan(report.indexOf("## x-app ("));
+    assertThat(git.run(web, "log", "--format=%s", "-1")).isEqualTo("feat: add m [git-agent]\n");
+    assertThatThrownBy(() -> t.enhanceRepos("x", List.of(web), " "))
+        .hasMessage("description is required");
+    assertThatThrownBy(() -> t.enhanceRepos("x", List.of(web), null))
+        .hasMessage("description is required");
+  }
+
+  @Test
   @DisplayName("unchanged contract, nothing planned, nothing changed")
   void nothingToDo() throws Exception {
     app("shop-api", Map.of("openapi.yaml", CONTRACT, "A.java", "class A {}\n"), scaffold("A shop"));

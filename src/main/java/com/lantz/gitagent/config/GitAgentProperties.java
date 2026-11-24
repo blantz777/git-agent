@@ -283,6 +283,8 @@ public class GitAgentProperties {
     private int relatedChars = 8000;
     private int relatedLimit = 6;
     private Duration timeout = Duration.ofSeconds(20);
+    private int lookupRounds = 2;
+    private int lookupChars = 12000;
 
     /**
      * Whether prompts get the repo map and related code.
@@ -390,6 +392,42 @@ public class GitAgentProperties {
      */
     public void setTimeout(Duration timeout) {
       this.timeout = timeout;
+    }
+
+    /**
+     * How many times the planner may ask for files or searches before it plans (git-agent#22).
+     *
+     * @return rounds; {@code 0} turns the lookups off
+     */
+    public int getLookupRounds() {
+      return lookupRounds;
+    }
+
+    /**
+     * Sets how many lookup rounds the planner gets.
+     *
+     * @param lookupRounds rounds
+     */
+    public void setLookupRounds(int lookupRounds) {
+      this.lookupRounds = lookupRounds;
+    }
+
+    /**
+     * The size limit of everything the lookups add, all rounds together.
+     *
+     * @return characters
+     */
+    public int getLookupChars() {
+      return lookupChars;
+    }
+
+    /**
+     * Sets the lookups' size limit.
+     *
+     * @param lookupChars characters
+     */
+    public void setLookupChars(int lookupChars) {
+      this.lookupChars = lookupChars;
     }
   }
 
@@ -767,7 +805,7 @@ public class GitAgentProperties {
     private String org = "apps";
     private String requestRepo = "app-requests";
     private String repoUrlTemplate = "ssh://git@synology.blantz.net:2222/apps/{name}.git";
-    private String branch = "create-app";
+    private String branch = "master";
 
     /**
      * Returns whether git-agent works app requests (with the pull-request flow on).
@@ -842,16 +880,17 @@ public class GitAgentProperties {
     }
 
     /**
-     * Returns the branch the generated app is pushed to, whose pull request goes into {@code main}.
+     * Returns each app repo's default branch: the generated app is pushed to it, and changes to the
+     * app come as pull requests into it (git-agent#11).
      *
-     * @return the branch
+     * @return the branch, {@code master} by default
      */
     public String getBranch() {
       return branch;
     }
 
     /**
-     * Sets the generated app's branch.
+     * Sets the apps' default branch.
      *
      * @param branch the branch
      */

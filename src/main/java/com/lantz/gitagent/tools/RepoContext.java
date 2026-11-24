@@ -15,8 +15,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -38,12 +41,23 @@ import org.springframework.stereotype.Component;
  *       empty search adds nothing.
  * </ul>
  *
- * <p>{@code git-agent.context.enabled=false} turns both off.
+ * <p>Before the planner plans, {@link #lookups} lets it ask for what the map and related code
+ * didn't show (git-agent#22): its answer may name files to {@code READ} and code to {@code SEARCH}
+ * for; they are answered from the clone and the code search, and it is asked again, for at most
+ * {@code lookup-rounds} rounds and {@code lookup-chars} characters in all.
+ *
+ * <p>{@code git-agent.context.enabled=false} turns all of it off.
  */
 @Component
 public class RepoContext {
 
   private static final Logger log = LoggerFactory.getLogger(RepoContext.class);
+
+  /** Requests the planner may make per lookup round. */
+  static final int MAX_LOOKUPS = 4;
+
+  private static final Pattern LOOKUP =
+      Pattern.compile("^\\W*(READ|SEARCH)\\W+(.+?)\\W*$", Pattern.MULTILINE);
 
   /** Declarations listed per file at most. */
   static final int MAX_DECLS = 12;
@@ -261,5 +275,124 @@ public class RepoContext {
       sb.append(entry);
     }
     return sb.toString();
+  }
+
+  /**
+   * Lets the planner ask for files and code searches before it plans (git-agent#22).
+   *
+   * @param tree the clone
+   * @param repo the repo's name (code search's)
+   * @param task the task, as the planner will see it
+   * @param shown what the planner is already shown (target file, map, related code)
+   * @param shownPaths paths whose content is already shown (not read again, left out of searches)
+   * @param ask sends a prompt to the planner and returns its answer
+   * @return a prompt section with what was read and found, starting with a blank line, or {@code
+   *     ""} when off or when nothing was asked for
+   */
+  public String lookups(
+      File tree,
+      String repo,
+      String task,
+      String shown,
+      Set<String> shownPaths,
+      UnaryOperator<String> ask) {
+    GitAgentProperties.Context cfg = props.getContext();
+    if (!cfg.isEnabled() || cfg.getLookupRounds() <= 0) {
+      return "";
+    }
+    Set<String> seen = new LinkedHashSet<>(shownPaths);
+    Set<String> asked = new LinkedHashSet<>();
+    StringBuilder found = new StringBuilder();
+    for (int round = 1; round <= cfg.getLookupRounds(); round++) {
+      String answer;
+      try {
+        answer =
+            ask.apply(
+                Prompts.text(
+                    "repo-context/lookup.txt",
+                    Map.of(
+                        "TASK",
+                        task,
+                        "SHOWN",
+                        shown + (found.isEmpty() ? "" : "\n\n" + found),
+                        "MAX",
+                        String.valueOf(MAX_LOOKUPS))));
+      } catch (RuntimeException e) {
+        log.warn("RepoContext: lookup round {} failed -- {}", round, e.toString());
+        break;
+      }
+      List<String[]> requests = requests(answer);
+      requests.removeIf(r -> !asked.add(r[0] + " " + r[1]));
+      if (requests.isEmpty()) {
+        break;
+      }
+      log.info(
+          "RepoContext: lookup round {} -- {}",
+          round,
+          requests.stream().map(r -> r[0] + " " + r[1]).toList());
+      boolean full = false;
+      for (String[] r : requests) {
+        String entry =
+            "READ".equals(r[0]) ? readEntry(tree, r[1], seen) : searchEntry(repo, r[1], seen);
+        int room = cfg.getLookupChars() - found.length();
+        if (entry.length() > room) {
+          if (room > 200) {
+            found.append(entry, 0, room - 20).append("\n… (cut here)\n");
+          }
+          full = true;
+          break;
+        }
+        found.append(entry);
+      }
+      if (full) {
+        break;
+      }
+    }
+    return found.isEmpty()
+        ? ""
+        : "\n\nFiles and code search results the planner asked for:\n" + found;
+  }
+
+  /** The READ and SEARCH lines of an answer, at most {@link #MAX_LOOKUPS}; none for NONE. */
+  static List<String[]> requests(String answer) {
+    List<String[]> out = new ArrayList<>();
+    if (answer == null) {
+      return out;
+    }
+    Matcher m = LOOKUP.matcher(answer);
+    while (m.find() && out.size() < MAX_LOOKUPS) {
+      out.add(new String[] {m.group(1), m.group(2).strip()});
+    }
+    return out;
+  }
+
+  /** A file's content for the planner, or why it can't be shown. */
+  static String readEntry(File tree, String path, Set<String> seen) {
+    String rel = path.replace('\\', '/').replaceAll("^\\./", "").replaceAll("^/+", "");
+    if (!seen.add(rel)) {
+      return "";
+    }
+    File file = new File(tree, rel);
+    try {
+      String root = tree.getCanonicalPath() + File.separator;
+      if (!file.getCanonicalPath().startsWith(root)) {
+        return "### READ " + rel + "\n(outside the repository)\n";
+      }
+    } catch (IOException e) {
+      return "### READ " + rel + "\n(can't be read)\n";
+    }
+    if (!file.isFile()) {
+      return "### READ " + rel + "\n(no such file)\n";
+    }
+    try {
+      return "### " + rel + "\n```\n" + Files.readString(file.toPath()).strip() + "\n```\n";
+    } catch (IOException | RuntimeException e) {
+      return "### READ " + rel + "\n(can't be read)\n";
+    }
+  }
+
+  private String searchEntry(String repo, String words, Set<String> seen) {
+    String hits = related(repo, words, seen);
+    return "## SEARCH " + words + "\n" + (hits.isEmpty() ? "(nothing found)\n" : hits);
   }
 }

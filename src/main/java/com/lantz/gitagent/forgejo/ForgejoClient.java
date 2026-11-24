@@ -343,17 +343,50 @@ public class ForgejoClient {
    *
    * @param name the repo's name
    * @param description its description
+   * @param defaultBranch its default branch, the first one pushed
    * @return its page
    */
-  public String createRepo(String name, String description) {
+  public String createRepo(String name, String description, String defaultBranch) {
     ObjectNode request =
         JSON.createObjectNode()
             .put("name", name)
             .put("description", description)
             .put("private", true)
-            .put("default_branch", "main")
+            .put("default_branch", defaultBranch)
             .put("auto_init", false);
     return call("POST", "/orgs/" + org + "/repos", request).path("html_url").asText();
+  }
+
+  /** The most repos asked for per page of {@link #orgRepos}. */
+  static final int PAGE = 50;
+
+  /**
+   * The names of the organization's repos, every page.
+   *
+   * @return the names, as Forgejo lists them
+   */
+  public List<String> orgRepos() {
+    List<String> names = new ArrayList<>();
+    for (int page = 1; ; page++) {
+      JsonNode list = call("GET", "/orgs/" + org + "/repos?limit=" + PAGE + "&page=" + page, null);
+      list.forEach(r -> names.add(r.path("name").asText()));
+      if (list.size() < PAGE) {
+        return names;
+      }
+    }
+  }
+
+  /**
+   * Closes an issue.
+   *
+   * @param repo the repo's name in the organization
+   * @param number the issue
+   */
+  public void closeIssue(String repo, int number) {
+    call(
+        "PATCH",
+        repoPath(repo) + "/issues/" + number,
+        JSON.createObjectNode().put("state", "closed"));
   }
 
   /**
@@ -462,11 +495,26 @@ public class ForgejoClient {
    * @return whether it was deleted ({@code false} when it was already gone)
    */
   public boolean deleteForkBranch(String repo, String branch) {
+    return deleteBranchOf(forkOwner, repo, branch);
+  }
+
+  /**
+   * Deletes a branch of the organization's own repo (an app's pull request branch, git-agent#11).
+   *
+   * @param repo the repo's name in the organization
+   * @param branch the branch
+   * @return whether it was deleted ({@code false} when it was already gone)
+   */
+  public boolean deleteBranch(String repo, String branch) {
+    return deleteBranchOf(org, repo, branch);
+  }
+
+  private boolean deleteBranchOf(String owner, String repo, String branch) {
     try {
       call(
           "DELETE",
           "/repos/"
-              + forkOwner
+              + owner
               + "/"
               + repo
               + "/branches/"

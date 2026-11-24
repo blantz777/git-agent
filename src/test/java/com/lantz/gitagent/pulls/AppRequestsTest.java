@@ -14,7 +14,6 @@ import static org.mockito.Mockito.when;
 import com.lantz.gitagent.GitFixture;
 import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
-import com.lantz.gitagent.forgejo.ForgejoClient.Pull;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import com.lantz.gitagent.status.ToolRunTracker;
 import java.io.File;
@@ -50,8 +49,8 @@ class AppRequestsTest {
     remotes = tmp.resolve("remotes").toFile();
     fx.props.getApps().setRepoUrlTemplate(remotes.getPath() + "/{name}.git");
     when(forgejo.configured()).thenReturn(true);
-    when(forgejo.createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString()))
-        .thenAnswer(inv -> new Pull(1, "https://f/apps/" + inv.getArgument(0) + "/pulls/1"));
+    when(forgejo.createRepo(anyString(), anyString(), anyString()))
+        .thenAnswer(inv -> "https://f/apps/" + inv.getArgument(0));
     apps =
         new AppRequests(
             fx.props,
@@ -93,7 +92,7 @@ class AppRequestsTest {
   }
 
   @Test
-  void aRequestBecomesARepoAndAPullRequestPerApp() throws Exception {
+  void aRequestBecomesARepoPerAppOnMaster() throws Exception {
     Files.createDirectories(remotes.toPath());
     File api = localApp("vet-api");
     File web = localApp("vet-app");
@@ -114,89 +113,45 @@ class AppRequestsTest {
         .containsExactly(
             new AppRequests.Request(
                 "react+backend", "", 8190, "A vet clinic: owners, pets, visits."));
-    verify(forgejo).createRepo("vet-api", "Created by git-agent from apps/app-requests#3");
-    verify(forgejo).createRepo("vet-app", "Created by git-agent from apps/app-requests#3");
-    // main is one empty commit; the branch adds the app on top of it.
+    verify(forgejo)
+        .createRepo("vet-api", "Created by git-agent from apps/app-requests#3", "master");
+    verify(forgejo)
+        .createRepo("vet-app", "Created by git-agent from apps/app-requests#3", "master");
+    // The app is master, its history as create_app made it; no pull request.
     File bare = new File(remotes, "vet-api.git");
-    assertThat(fx.git.run(bare, "ls-tree", "-r", "--name-only", "main").strip()).isEmpty();
-    assertThat(fx.git.run(bare, "ls-tree", "-r", "--name-only", "create-app").strip())
+    assertThat(fx.git.run(bare, "ls-tree", "-r", "--name-only", "master").strip())
         .isEqualTo("README.md");
-    assertThat(fx.git.run(bare, "log", "--format=%s", "create-app").strip())
-        .isEqualTo(
-            "chore: initial scaffold — vet-api\n"
-                + "Start vet-api (git-agent create_app, apps/app-requests#3)");
-    ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-    verify(forgejo)
-        .createPullInRepo(
-            eq("vet-api"), eq("create-app"), eq("main"), eq("create_app: vet-api"), body.capture());
-    assertThat(body.getValue())
-        .startsWith("The first version of `vet-api`, created by git-agent for apps/app-requests#3.")
+    assertThat(fx.git.run(bare, "log", "--format=%s", "master").strip())
+        .isEqualTo("chore: initial scaffold — vet-api");
+    verify(forgejo, never())
+        .createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString());
+    ArgumentCaptor<String> comment = ArgumentCaptor.forClass(String.class);
+    verify(forgejo, org.mockito.Mockito.times(2))
+        .comment(eq("app-requests"), eq(3), comment.capture());
+    assertThat(comment.getAllValues().get(1))
+        .startsWith("The app is ready, on `master` in each repo:")
+        .contains("- `vet-api`: https://f/apps/vet-api\n- `vet-app`: https://f/apps/vet-app")
+        .contains("<summary>create_app's report</summary>")
         .doesNotContain("Push to a new remote");
-    verify(forgejo).setLabels("vet-api", 1, List.of("git-agent"));
-    verify(forgejo).requestReview("vet-api", 1, List.of("brian"));
-    verify(forgejo).setLabels("app-requests", 3, List.of("git-agent", "pr-open"));
-    verify(forgejo)
-        .comment(
-            eq("app-requests"), eq(3), contains("- `vet-app`: https://f/apps/vet-app/pulls/1"));
+    verify(forgejo).setLabels("app-requests", 3, List.of("git-agent"));
+    verify(forgejo).closeIssue("app-requests", 3);
     assertThat(tracker.recent()).extracting(r -> r.tool()).containsExactly("create_app");
   }
 
   @Test
-  void aPullRequestIsRetriedUntilForgejoKnowsTheNewBranches() throws Exception {
-    // The first live request: the pull request, asked for a second after the push into a new
-    // repo, got a 404.
-    Files.createDirectories(remotes.toPath());
-    File api = localApp("late-api");
+  void aFailedPushGoesBackToYou() throws Exception {
+    // No stand-in repo on "Forgejo": the push fails.
+    File api = tmp.resolve("new/lost-api").toFile();
+    Files.createDirectories(api.toPath());
+    fx.git.run(api, "init", "-q", "-b", "main");
+    fx.git.run(api, "commit", "-q", "--allow-empty", "-m", "x");
     report = "**Local path:** `" + api + "`\n";
-    when(forgejo.openIssues("app-requests", "git-agent")).thenReturn(List.of(request(7, FORM)));
-    when(forgejo.createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString()))
-        .thenThrow(new ForgejoException("not found", 404, null))
-        .thenThrow(new ForgejoException("not found", 404, null))
-        .thenReturn(new Pull(1, "https://f/apps/late-api/pulls/1"));
-    List<Long> waits = new ArrayList<>();
-    apps.setPause(waits::add);
+    when(forgejo.openIssues("app-requests", "git-agent")).thenReturn(List.of(request(8, FORM)));
 
     assertThat(apps.workNext()).isTrue();
 
-    assertThat(waits).containsExactly(2000L, 4000L);
-    verify(forgejo).setLabels("app-requests", 7, List.of("git-agent", "pr-open"));
-  }
-
-  @Test
-  void otherErrorsAndTooManyTriesGoBackToYou() throws Exception {
-    Files.createDirectories(remotes.toPath());
-    File one = localApp("one-api");
-    File two = localApp("two-api");
-    when(forgejo.openIssues("app-requests", "git-agent"))
-        .thenReturn(List.of(request(8, FORM)))
-        .thenReturn(List.of(request(9, FORM)));
-    when(forgejo.createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString()))
-        .thenThrow(new ForgejoException("forbidden", 403, null))
-        .thenThrow(new ForgejoException("not found", 404, null));
-    List<Long> waits = new ArrayList<>();
-    apps.setPause(waits::add);
-
-    report = "**Local path:** `" + one + "`\n";
-    assertThat(apps.workNext()).isTrue();
-    report = "**Local path:** `" + two + "`\n";
-    assertThat(apps.workNext()).isTrue();
-
-    verify(forgejo).comment(eq("app-requests"), eq(8), contains("forbidden"));
-    verify(forgejo).comment(eq("app-requests"), eq(9), contains("not found"));
-    assertThat(waits).hasSize(AppRequests.PULL_ATTEMPTS - 1);
-  }
-
-  @Test
-  void theDefaultPauseWaitsAndStopsWhenInterrupted() {
-    AppRequests plain = new AppRequests(fx.props, forgejo, tracker, r -> "", fx.git);
-    java.util.function.LongConsumer pause =
-        (java.util.function.LongConsumer)
-            org.springframework.test.util.ReflectionTestUtils.getField(plain, "pause");
-
-    pause.accept(1);
-    Thread.currentThread().interrupt();
-    assertThatThrownBy(() -> pause.accept(1000)).hasMessageContaining("Interrupted");
-    assertThat(Thread.interrupted()).isTrue();
+    verify(forgejo).comment(eq("app-requests"), eq(8), contains("couldn't create the app"));
+    verify(forgejo, never()).closeIssue(anyString(), anyInt());
   }
 
   @Test
@@ -316,23 +271,5 @@ class AppRequestsTest {
     assertThat(AppRequests.localPaths("nothing")).isEmpty();
     assertThat(AppRequests.pullBody("x".repeat(AppRequests.MAX_BODY + 5)))
         .endsWith("_(Cut here: the report is longer.)_");
-  }
-
-  @Test
-  void eachPullRequestCarriesItsOwnRepoSections() {
-    String report =
-        "# App scaffolded: vet\n\nSummary.\n\n"
-            + "## vet-app (React)\n\nweb\n\n"
-            + "## vet-app (React Native)\n\nmobile\n\n"
-            + "## vet-api (Spring Boot)\n\napi\n";
-    assertThat(AppRequests.ownSections(report, "vet-api"))
-        .isEqualTo("# App scaffolded: vet\n\nSummary.\n\n## vet-api (Spring Boot)\n\napi\n");
-    assertThat(AppRequests.ownSections(report, "vet-app"))
-        .contains("web")
-        .contains("mobile")
-        .doesNotContain("api\n");
-    assertThat(AppRequests.ownSections(report, "other")).isEqualTo(report);
-    assertThat(AppRequests.ownSections("no sections", "vet-api")).isEqualTo("no sections");
-    assertThat(AppRequests.ownSections("# T\n## vet-api\nonly\n", "vet-api")).contains("only");
   }
 }

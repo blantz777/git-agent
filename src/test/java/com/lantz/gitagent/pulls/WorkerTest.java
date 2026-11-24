@@ -20,7 +20,8 @@ class WorkerTest {
   private final PullScanner pulls = mock(PullScanner.class);
   private final ReviewIssues reviews = mock(ReviewIssues.class);
   private final AppRequests apps = mock(AppRequests.class);
-  private final Worker worker = new Worker(issues, pulls, reviews, apps);
+  private final AppIssues appIssues = mock(AppIssues.class);
+  private final Worker worker = new Worker(issues, pulls, reviews, apps, appIssues);
 
   @AfterEach
   void stop() {
@@ -47,13 +48,27 @@ class WorkerTest {
   }
 
   @Test
-  void withNoIssueAnAppRequestIsTried() throws Exception {
+  void withNoIssueAnAppRequestThenAnAppIssueThenAnAppPullRequestIsTried() throws Exception {
     when(issues.enabled()).thenReturn(true);
 
     worker.poll();
 
     verify(apps, timeout(2000)).workNext();
+    verify(appIssues, timeout(2000)).workNext();
+    verify(appIssues, timeout(2000)).reviseNext();
     verify(pulls).workNext();
+  }
+
+  @Test
+  void anAppIssueComesBeforeTheAppsPullRequests() throws Exception {
+    when(issues.enabled()).thenReturn(true);
+    when(appIssues.workNext()).thenReturn(true);
+
+    worker.poll();
+
+    verify(appIssues, timeout(2000)).workNext();
+    awaitIdle(worker);
+    verify(appIssues, never()).reviseNext();
   }
 
   @Test

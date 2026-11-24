@@ -176,12 +176,19 @@ class GenerateWithPlanToolTest {
   OllamaChatModel critic2 = GitFixture.model("1. Minor naming nit");
   GitFixture fx;
 
+  private final List<String> lookupPrompts = new java.util.ArrayList<>();
+  private final List<String> lookupAnswers = new java.util.ArrayList<>();
+
   private GenerateWithPlanTool tool(
       String sanity, Function<Integer, String> acceptance, Function<Integer, String> coder) {
     fx = GitFixture.create(tmp);
     OllamaChatModel planner =
         GitFixture.model(
             p -> {
+              if (p.contains("Don't plan yet")) {
+                lookupPrompts.add(p);
+                return lookupAnswers.isEmpty() ? "NONE" : lookupAnswers.remove(0);
+              }
               plannerPrompts.add(p);
               if (p.contains("completeness check")) {
                 return sanity;
@@ -402,6 +409,25 @@ class GenerateWithPlanToolTest {
         .contains("REPO-CONTEXT for demo / [" + NEW_PATH + "]");
     assertThat(plannerPrompts.get(1)).contains("REPO-CONTEXT");
     assertThat(coderPrompts.get(0)).contains("REPO-CONTEXT");
+  }
+
+  @Test
+  void pipeline_plannerAsksForAFileBeforePlanning() {
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+    lookupAnswers.add("READ " + FOO_PATH);
+    GenerateWithPlanTool t =
+        tool("APPROVED", n -> "VERDICT: ACCEPT", GenerateWithPlanToolTest::newThing);
+    fx.props.getContext().setRouterUrl("http://127.0.0.1:1"); // no code search
+    t.setRepoContext(new RepoContext(fx.git, fx.props));
+    t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing like Foo");
+    // Asked once, answered with Foo.java, then NONE.
+    assertThat(lookupPrompts).hasSize(2);
+    assertThat(lookupPrompts.get(0)).contains("Add NewThing like Foo").contains(NEW_PATH);
+    assertThat(lookupPrompts.get(1)).contains("### " + FOO_PATH);
+    assertThat(plannerPrompts.get(0))
+        .contains("Files and code search results the planner asked for")
+        .contains("### " + FOO_PATH);
+    assertThat(coderPrompts.get(0)).contains("### " + FOO_PATH);
   }
 
   @Test

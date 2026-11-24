@@ -105,7 +105,29 @@ public class EnhanceAppTool {
       throw new IllegalArgumentException(
           "Invalid name '" + name + "': give the repo name create_app reported, e.g. todo-demo");
     }
-    List<File> repos = repos(base);
+    return enhance(base, repos(base), change);
+  }
+
+  /**
+   * Enhances the given repos as one app (git-agent#11: clones of an app's repos in the apps
+   * organization), the backend first, then commits on each one's current branch.
+   *
+   * @param name the app's name for the report
+   * @param repos the repos' folders
+   * @param change what to add or redo
+   * @return markdown report, as {@link #enhanceApp}'s
+   */
+  public String enhanceRepos(String name, List<File> repos, String change) {
+    if (change == null || change.isBlank()) {
+      throw new IllegalArgumentException("description is required");
+    }
+    List<File> sorted = new ArrayList<>(repos);
+    sorted.sort(
+        (a, b) -> Boolean.compare(!a.getName().endsWith("-api"), !b.getName().endsWith("-api")));
+    return enhance(name, appFolders(sorted), change);
+  }
+
+  private String enhance(String base, List<File> repos, String change) {
     for (File repo : repos) {
       if (!new File(repoRoot(repo), ".git").exists()) {
         throw new IllegalArgumentException(repo + " is not a git repository");
@@ -240,10 +262,16 @@ public class EnhanceAppTool {
   }
 
   /** The description from create_app's first commit, or the repo name. */
+  // The oldest scaffold commit's description: an app published through a pull request
+  // (git-agent#8, before git-agent#11) starts with an empty "Start …" commit.
   private String appDescription(File repo) {
-    String first = git.run(repo, "log", "--reverse", "--format=%s").lines().findFirst().orElse("");
-    Matcher m = SCAFFOLD_SUBJECT.matcher(first);
-    return m.matches() ? m.group(1) : "the application in repo " + repo.getName();
+    return git.run(repo, "log", "--reverse", "--format=%s")
+        .lines()
+        .map(SCAFFOLD_SUBJECT::matcher)
+        .filter(Matcher::matches)
+        .map(m -> m.group(1))
+        .findFirst()
+        .orElse("the application in repo " + repo.getName());
   }
 
   private void enhanceRepo(

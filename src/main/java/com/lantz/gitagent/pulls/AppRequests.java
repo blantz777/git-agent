@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
-import com.lantz.gitagent.forgejo.ForgejoClient.Pull;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import com.lantz.gitagent.git.GitRunner;
 import com.lantz.gitagent.status.ToolRunTracker;
@@ -27,22 +26,19 @@ import org.springframework.stereotype.Component;
 /**
  * App requests (git-agent#8): an issue in the request repo ({@code apps/app-requests}, labelled
  * {@code git-agent}, from its "New app" form) asks for a new app. git-agent claims it, runs {@code
- * create_app}, and for each repo it made creates the repo in the apps organization, pushes an empty
- * first commit as {@code main} and the app on {@code git-agent.apps.branch}, and opens a pull
- * request into {@code main} with you as reviewer. The request gets the links and {@code pr-open};
- * one that can't be done goes back to you ({@code needs-you}). As with the issue queue, the labels
- * are the only state.
+ * create_app}, and for each repo it made creates the repo in the apps organization and pushes the
+ * app as its default branch, {@code git-agent.apps.branch} ({@code master}; git-agent#11: no first
+ * pull request). The request gets the repos' links and create_app's report and is closed; one that
+ * can't be done goes back to you ({@code needs-you}). Changes to an app are issues in its repos
+ * ({@link AppIssues}). As with the issue queue, the labels are the only state.
  */
 @Component
 public class AppRequests {
 
-  /** Git's empty tree, the first commit of every app's {@code main}. */
-  static final String EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
   /** How the comment claiming a request starts ({@link Attempts}). */
   static final String CLAIM = "git-agent is creating this app";
 
-  /** The longest report a pull request carries, in characters. */
+  /** The longest report a request's comment carries, in characters. */
   static final int MAX_BODY = 50_000;
 
   private static final Logger log = LoggerFactory.getLogger(AppRequests.class);
@@ -188,20 +184,25 @@ public class AppRequests {
       List<String> links = new ArrayList<>();
       for (String path : paths) {
         File dir = new File(path);
-        Pull pull = publish(dir, dir.getName(), issue, report);
-        links.add("- `" + dir.getName() + "`: " + pull.url());
+        links.add("- `" + dir.getName() + "`: " + publish(dir, dir.getName(), issue));
       }
-      forgejo.setLabels(
-          issue.repo(),
-          issue.number(),
-          plus(minus(issue.labels(), IssueQueue.IN_PROGRESS), IssueQueue.PR_OPEN));
       forgejo.comment(
           issue.repo(),
           issue.number(),
-          "The app is ready for review, one pull request per repo:\n\n"
+          "The app is ready, on `"
+              + props.getApps().getBranch()
+              + "` in each repo:\n\n"
               + String.join("\n", links)
-              + "\n\nMerging one makes it that repo's `main`. Close this request when you're done"
-              + " with it.");
+              + "\n\nTo change it, file an issue in one of its repos with the `"
+              + label()
+              + "` label, saying what to change: git-agent changes the whole app and opens a pull"
+              + " request in each repo that changed.\n\n<details><summary>create_app's report"
+              + "</summary>\n\n"
+              + pullBody(report)
+              + "\n\n</details>");
+      forgejo.setLabels(
+          issue.repo(), issue.number(), minus(issue.labels(), IssueQueue.IN_PROGRESS));
+      forgejo.closeIssue(issue.repo(), issue.number());
       log.info("AppRequests: {}#{} → {}", issue.repo(), issue.number(), links);
     } catch (Exception e) {
       log.warn("AppRequests: {}#{} failed", issue.repo(), issue.number(), e);
@@ -209,82 +210,14 @@ public class AppRequests {
     }
   }
 
-  // The app's repo in the organization: an empty first commit as main, the app on its branch.
-  private Pull publish(File dir, String name, Issue issue, String report) {
+  // The app's repo in the organization, the app pushed as its default branch; answers its page.
+  private String publish(File dir, String name, Issue issue) {
     String from = props.getApps().getOrg() + "/" + issue.repo() + "#" + issue.number();
-    forgejo.createRepo(name, "Created by git-agent from " + from);
-    String url = props.getApps().getRepoUrlTemplate().replace("{name}", name);
-    String message = git.run(dir, "log", "-1", "--format=%B").strip();
-    String tree = git.run(dir, "rev-parse", "HEAD^{tree}").strip();
-    String root =
-        git.run(
-                dir,
-                "commit-tree",
-                EMPTY_TREE,
-                "-m",
-                "Start " + name + " (git-agent create_app, " + from + ")")
-            .strip();
-    String app = git.run(dir, "commit-tree", tree, "-p", root, "-m", message).strip();
     String branch = props.getApps().getBranch();
-    git.run(dir, "push", url, root + ":refs/heads/main", app + ":refs/heads/" + branch);
-    Pull pull =
-        openPull(
-            name,
-            branch,
-            "create_app: " + name,
-            "The first version of `"
-                + name
-                + "`, created by git-agent for "
-                + from
-                + ". Merging it makes it the repo's `main`.\n\n"
-                + pullBody(ownSections(report, name)));
-    forgejo.setLabels(name, pull.number(), List.of(label()));
-    forgejo.requestReview(name, pull.number(), props.getPulls().getReviewers());
-    return pull;
-  }
-
-  /**
-   * Opens the pull request, waiting for Forgejo to know the branches: a push into a new, empty repo
-   * is registered in the background, and a pull request asked for right after it got a 404 (the
-   * first live request, 2026-11-21).
-   */
-  private Pull openPull(String name, String branch, String title, String body) {
-    for (int attempt = 1; ; attempt++) {
-      try {
-        return forgejo.createPullInRepo(name, branch, "main", title, body);
-      } catch (ForgejoException e) {
-        if (e.status() != 404 || attempt >= PULL_ATTEMPTS) {
-          throw e;
-        }
-        log.info("AppRequests: {} isn't ready for a pull request yet (try {})", name, attempt);
-        pause.accept(PULL_WAIT_MS * attempt);
-      }
-    }
-  }
-
-  /** How often a pull request into a new repo is tried. */
-  static final int PULL_ATTEMPTS = 6;
-
-  /** The wait before the next try, times the try's number, in milliseconds. */
-  static final long PULL_WAIT_MS = 2000;
-
-  private java.util.function.LongConsumer pause =
-      ms -> {
-        try {
-          Thread.sleep(ms);
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          throw new IllegalStateException("Interrupted while waiting for Forgejo", e);
-        }
-      };
-
-  /**
-   * Replaces how the worker waits between tries (tests don't wait).
-   *
-   * @param pause takes the wait in milliseconds
-   */
-  void setPause(java.util.function.LongConsumer pause) {
-    this.pause = pause;
+    String page = forgejo.createRepo(name, "Created by git-agent from " + from, branch);
+    String url = props.getApps().getRepoUrlTemplate().replace("{name}", name);
+    git.run(dir, "push", "--quiet", url, "HEAD:refs/heads/" + branch);
+    return page;
   }
 
   /**
@@ -354,32 +287,7 @@ public class AppRequests {
   }
 
   /**
-   * The report as one repo's pull request should carry it (git-agent#11): the summary before the
-   * first {@code ## } section, then only that repo's sections ({@code ## <repo> (…)}; a workspace
-   * repo has one per app, web and mobile). A report without such sections is left whole.
-   *
-   * @param report create_app's report
-   * @param repo the repo's name
-   * @return the summary and the repo's own sections
-   */
-  static String ownSections(String report, String repo) {
-    String[] parts = report.split("(?m)^(?=## )");
-    if (parts.length < 2) {
-      return report;
-    }
-    StringBuilder out = new StringBuilder(parts[0]);
-    boolean any = false;
-    for (int i = 1; i < parts.length; i++) {
-      if (parts[i].startsWith("## " + repo + " (") || parts[i].startsWith("## " + repo + "\n")) {
-        out.append(parts[i]);
-        any = true;
-      }
-    }
-    return any ? out.toString() : report;
-  }
-
-  /**
-   * create_app's report as a pull request's description: without the instructions to push it
+   * create_app's report as the request's comment carries it: without the instructions to push it
    * somewhere by hand, cut to {@link #MAX_BODY}.
    *
    * @param report the report

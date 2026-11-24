@@ -1971,7 +1971,7 @@ import java.util.List;
     @Test
     @DisplayName("fixes without a model run once more after the last round")
     void fixedAfterLastRound() throws Exception {
-      String src = "src/main/java/p/A.java";
+      String src = "src/test/java/p/ATest.java";
       Path file = repo.toPath().resolve(src);
       Files.createDirectories(file.getParent());
       Files.writeString(file, "x");
@@ -1980,21 +1980,18 @@ import java.util.List;
       props
           .getCreateApp()
           .setBackendBuildCommand(
-              "grep -q AutoConfigureMockMvc "
-                  + src
-                  + " || { echo '"
-                  + src
-                  + ":1: error: x'; exit 1; }");
+              "grep -q 'value(5.5d)' " + src + " || { echo '" + src + ":1: error: x'; exit 1; }");
       AppGenerator g =
           generator(
               p -> "1. " + src + " — fix",
-              p -> "package p;\n\n@SpringBootTest\nclass A {\n  @Autowired MockMvc mockMvc;\n}\n");
+              p ->
+                  "class ATest {\n  void t() {\n    m.andExpect(jsonPath(\"$.min\", is(5.5d)));\n  }\n}\n");
       BuildOutcome out = g.buildAndRepair(spec(AppType.BACKEND, ""), "plan", repo, files);
       assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
       assertThat(out.rounds()).isEqualTo(1);
-      assertThat(Files.readString(file)).contains("AutoConfigureMockMvc\n@SpringBootTest");
+      assertThat(Files.readString(file)).contains("jsonPath(\"$.min\").value(5.5d)");
       assertThat(out.notes().get(out.notes().size() - 1))
-          .startsWith("after round 1, fixed without a model (" + src + ": @AutoConfigureMockMvc")
+          .startsWith("after round 1, fixed without a model (" + src + ": compares 1 decimal")
           .endsWith("): passes");
     }
 
@@ -2044,31 +2041,6 @@ import java.util.List;
                           + "/classpath.gradle' gitAgentClasspath -PgitAgentCopyTo="
                           + AppGenerator.SANDBOX_CLASSPATH_DIR
                           + "/jars"));
-    }
-
-    @Test
-    @DisplayName("a tsconfig reference to a missing file is dropped without a model")
-    void tsconfigReferenceDropped() throws Exception {
-      Files.writeString(
-          repo.toPath().resolve("tsconfig.json"),
-          "{\"compilerOptions\": {}, \"references\": [{\"path\": \"./tsconfig.node.json\"}]}");
-      files.put(
-          "tsconfig.json",
-          "{\"compilerOptions\": {}, \"references\": [{\"path\": \"./tsconfig.node.json\"}]}");
-      props
-          .getCreateApp()
-          .setWebBuildCommand(
-              "grep -q references tsconfig.json && { echo \"tsconfig.json(1,40): error TS6053: File"
-                  + " '$PWD/tsconfig.node.json' not found.\"; exit 1; }; exit 0");
-      AppGenerator g = generator(p -> "1. src/x.ts — planner must not run", p -> "");
-      BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
-      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
-      assertThat(plannerPrompts).isEmpty();
-      assertThat(files.get("tsconfig.json")).doesNotContain("references");
-      assertThat(out.notes().get(1))
-          .isEqualTo(
-              "round 1, fixed without a model (tsconfig.json: dropped the reference to missing"
-                  + " tsconfig.node.json): passes");
     }
 
     @Test

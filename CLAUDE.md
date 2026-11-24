@@ -109,6 +109,9 @@ src/main/java/com/lantz/gitagent/
 │   │                              from git-agent.forgejo.token-file on each call
 │   └── ForgejoConfig.java         The client bean from git-agent.forgejo.*
 ├── pulls/
+│   ├── AppRequests.java           App requests: create_app, each repo pushed to apps/<repo> master
+│   ├── AppIssues.java             Issues in the apps' repos (enhance_app on the whole app, a PR per
+│   │                              changed repo) and revisions on the apps' PRs (git-agent#11)
 │   ├── IssueForm.java             The job an issue asks for: ### Tool / ### Ref / ### Description
 │   ├── IssueQueue.java            The queue: labelled issues, one at a time; claim, run, open the PR
 │   ├── PullScanner.java           git-agent's open PRs: labels, fork-branch cleanup, the next task
@@ -243,12 +246,10 @@ slices into modules). Models trained on Boot 3 get Boot 4 wrong in known ways, s
   `JacksonException`, annotations still `com.fasterxml.jackson.annotation`), and the app's
   CLAUDE.md gets the same rule (`AppDocs.backendConventions`);
 - `CrudBackend`'s generated tests and the scaffold's `OpenApiDocsTest` use the Boot 4 packages;
-- the model-free repairs read the app's own Boot version from its build file
-  (`AppGenerator.bootVersion`/`isBoot4`): `jackson2Imports` moves `com.fasterxml.jackson.databind`
-  and `.core` imports to `tools.jackson` on Boot 4 (and `tools.jackson` back on Boot 3),
-  `mockitoBeans` turns `@MockBean`/`@SpyBean` into `@MockitoBean`/`@MockitoSpyBean` on Boot 4,
-  `autoConfiguredMockMvc` adds the right package's annotation, and `javaTimeJson` (a Jackson 2
-  mapper) leaves Boot 4 apps alone: Jackson 3 writes `java.time` as ISO strings already.
+- the stack notes read the app's own Boot version from its build file
+  (`AppGenerator.bootVersion`/`isBoot4`). The Boot 4 repairs that used it (`jackson2Imports`,
+  `mockitoBeans`, `autoConfiguredMockMvc`, `javaTimeJson`) never fired in runs 71-78 and were
+  removed (git-agent#20): the notes and templates already get these right.
   `ImportFixer` already finds a moved class (`WebMvcTest`, `DataJpaTest`) on the app's classpath.
 - **enhance_app moves a Boot 3 backend to Boot 4 first** (`EnhanceAppTool.migrateToBoot4`,
   `BootMigration`): before planning, it rewrites the build file (plugin version, `-webmvc`,
@@ -447,7 +448,7 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   may have comments) or the file isn't written. The report lists each build's score and first
   errors under "Repair rounds:". Run 8 added: a top-level file counts as named when a line gives it
   as a compiler location (`tsconfig.json(25,18):`; `AppGenerator.names`); a `tsconfig` reference to
-  a file tsc reports missing (TS6053) is dropped without a model (`BuildRepairs.tsconfigReferences`);
+  a file tsc reports missing (TS6053) was dropped without a model (removed in git-agent#20);
   a TypeScript/JavaScript answer that repeats the file (its first `import` line again after code) is
   cut there (`singleFile`); and when a Gradle app's tests ran and failed, the failed tests (file,
   test, first message line, first app stack frame) are read from `build/test-results` and added to
@@ -455,7 +456,7 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
   (`BuildRepairs.withTestFailures`). Run 9 added: blank lines around a stray tag no longer keep it
   (a test ended `}`, `</thinking>`, blank); a missing `@testing-library/dom` (the peer of React
   Testing Library 16, which `--legacy-peer-deps` doesn't install) is added to `package.json` when tsc
-  says `@testing-library/react` doesn't export `screen`/`waitFor` (`BuildRepairs.testingLibraryDom`),
+  says `@testing-library/react` doesn't export `screen`/`waitFor` (`BuildRepairs.testingLibraryDom`, removed in git-agent#20),
   and the React notes name it; and a round that clears javac syntax errors isn't undone for the
   errors they were hiding (`BuildScore.syntaxOnly`). Run 10 added: any `import` line after code in a TypeScript/JavaScript answer
   starts another file and is cut (a vitest test had been appended to a page); the import fixer moves an
@@ -472,10 +473,17 @@ Why it works the way it does (the 2026-11-12 company-admin run, where neither ap
 whole (the API client, format helpers, styles, the mobile form and list components, their tests)
 are resources under `src/main/resources/templates/web/` and `templates/mobile/`, read by
 `tools/Templates`, so they read and diff as TypeScript and CSS (moved byte for byte, checked
-before the text blocks went). The 55 model-free repairs run before each repair round
+before the text blocks went). The model-free repairs run before each repair round
 (`AppGenerator.modelFreeFixes`) are a named list; each that changes a file is counted in
 `<records.dir>/repair-counts.json` (`status/RepairCounts`: `fired`, `last`, every repair listed
-from 0), so after enough create_app runs the ones still at 0 can be removed.
+from 0). Runs 71-78 (eight apps, web, API and mobile) fired 8 of the 55; the other 44 were removed
+with their helpers and tests, and so was all of `MockitoRepairs` but `unstubbedLookupLines` (a
+repair-plan hint, not a repair). Kept: `ImportFixer`, `missingPackages` and `unknownPackages` (general,
+driven by the classpath and the npm allowlist, not one failure) and the eight that fired:
+`trailingProse`, `cssModuleImports`, `jsxInTs`, `misplacedNamedImports`, `jsonPathNumbers`,
+`routeParamsInTests`, `ambiguousTextQueries`. The run-by-run narrative above still names removed
+repairs; any `BuildRepairs`/`MockitoRepairs` method it names that isn't in this list is gone. A
+failure they used to fix now goes to the model's repair rounds.
 
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's
@@ -674,8 +682,8 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
   the description's first line, cut to 72 characters (`ToolSupport.commitArgs`), then the tags; the
   whole description is the body when the subject doesn't already say all of it.
 - **Two lanes (git-agent#17).** Every `poll-interval` the worker (`Worker`) syncs the review
-  issues and gives git-agent's open PRs a turn on the scheduler's thread. Issues and app requests
-  run one at a time on their own `long-jobs` thread, started only when none is running, so a
+  issues and gives git-agent's open PRs a turn on the scheduler's thread. Issues, app requests,
+  app issues and the apps' pull requests (git-agent#11) run one at a time on their own `long-jobs` thread, started only when none is running, so a
   create_app of hours no longer holds up label sync, review issues or PR answers. A revision can
   now run beside a long job: both wait in the router's node gates at `background`, and each works
   in its own clone.
@@ -706,12 +714,32 @@ pushes to the fork and opens a PR (`PullRequests.open`: label, reviewer) since p
   **New app** form: Type, Base name, Port, Description) asks for a new app. After the issue queue
   and before the pull requests, the worker (`AppRequests`) claims the oldest (`in-progress`), runs
   `create_app` (in the `apps` lane, on the status page), and for each repo it made creates
-  `apps/<repo>` (private; git-agent's token needs `write:organization`), pushes an empty commit as
-  `main` and the app on `create-app` (a commit on top of it, from the local repo under `new/`), and
-  opens a pull request into `main` with you as reviewer. The request gets the links and `pr-open`;
-  a failure goes back with `needs-you`. Generated apps live in the `apps` org (no GitHub mirrors).
-  Direct `create_app` calls still only write `new/` (the run kit uses them); `enhance_app` and the
-  scanner don't cover the `apps` repos yet. Settings: `git-agent.apps.*`.
+  `apps/<repo>` (private, default branch `git-agent.apps.branch`, `master`; git-agent's token needs
+  `write:organization`) and pushes the app there as `master` (since git-agent#11, 2026-11-23; before,
+  an empty `main` and a pull request from `create-app`). The request gets the repos' links and
+  create_app's report (folded) and is closed; a failure goes back with `needs-you`. Generated apps
+  live in the `apps` org (no GitHub mirrors). Direct `create_app` calls still only write `new/` (the
+  run kit uses them). Settings: `git-agent.apps.*`.
+- **App issues and the apps' pull requests (git-agent#11, `AppIssues`).** After app requests, on
+  the same `long-jobs` thread:
+  - An issue labelled `git-agent` in an app's repo (any repo of the `apps` org but the request
+    repo) says what to change: its `### Description` section, else its title and text. git-agent
+    clones every repo of the app from `master` into `work/apps/<run>/` (`x-api` goes with `x`,
+    `x-app`, `x-web`, `x-mobile`; another repo `y` with `y-api`, and `x-app` with `x-api`:
+    `AppIssues.siblings`), on the branch `git-agent/enhance/<repo>-<issue>`, and runs
+    `enhance_app` on them as one app (`EnhanceAppTool.enhanceRepos`: the API first, the contract
+    shared). Each repo that changed gets its branch pushed and a pull request into `master`
+    (labelled, you as reviewer; the issue's own repo's says `Closes #N`); the issue gets the links
+    and `pr-open`. No change, a failure, someone not allowed or a fourth start goes back with
+    `needs-you` (claim comment: "git-agent is changing this app").
+  - git-agent's open pull requests in the apps' repos are triaged as in the `ai` repos
+    (`PullTriage`, no CI: no check repairs): a `/git-agent` comment or a Request changes review
+    runs `enhance_app` on a clone of that PR's branch, in that repo only, and pushes the commit; the
+    reply carries the answered marker and the report, folded. The branch of a closed one is
+    deleted (`ForgejoClient.deleteBranch`). enhance_app waits in the `apps` lane, so a run kit's
+    create_app holds these up.
+  - enhance_app reads the app's description from the oldest scaffold commit, so apps published
+    before 2026-11-23 (an empty "Start …" commit first) work too.
 - **Markers instead of state.** Each reply carries a hidden `<!-- git-agent answered=ci:<sha> -->`,
   `…=review:<id>` or `…=comment:<id>`, and nothing is answered twice. The revision's commits carry
   the same key as a `git-agent-answered: <key>` line (the merge of the base too), and
@@ -856,7 +884,7 @@ under "Sandbox" ("Not covered").
 | `git-agent.pulls.max-rounds` | `5` | Answers (repairs plus revisions) per PR before it stops until asked again |
 | `git-agent.pulls.trigger` | `/git-agent` | The comment prefix that asks for a revision |
 | `git-agent.pulls.ci-logs` | `${user.home}/ai-env/ci/logs` | Where CI saves each check's output; a repair reads the failed one |
-| `git-agent.apps.enabled` / `.org` / `.request-repo` / `.repo-url-template` / `.branch` | `true` / `apps` / `app-requests` / `ssh://…/apps/{name}.git` / `create-app` | App requests (git-agent#8) |
+| `git-agent.apps.enabled` / `.org` / `.request-repo` / `.repo-url-template` / `.branch` | `true` / `apps` / `app-requests` / `ssh://…/apps/{name}.git` / `master` | App requests (git-agent#8) and app issues (git-agent#11); `branch` is each app repo's default branch |
 | `git-agent.pulls.review-issues` / `.review-label` | `true` / `git-agent-review` | Reviews filed as review issues whose findings can be picked for fixing (git-agent#9) |
 
 ### Skills
@@ -932,7 +960,18 @@ path and the existing file) and `PullReviser`'s planner two sections:
   a failed or empty search adds nothing.
 
 About 4k tokens in all, against the planner's and coder's 32k. `git-agent.context.enabled=false`
-turns both off. A model-driven read/search loop (the model asks for files) isn't built yet.
+turns both off.
+
+**The planner asks for what it's missing (git-agent#22).** Before `generate_with_plan` plans,
+`RepoContext.lookups` shows the planner the task, the target and those two sections and asks
+(`prompts/repo-context/lookup.txt`) whether it needs more: it answers `NONE` or up to 4 lines of
+`READ <path>` (a file of the clone, read whole; outside the clone or missing says so) and
+`SEARCH <words>` (the code search, files already shown left out). The answers are added and it is
+asked again, for at most `git-agent.context.lookup-rounds` (2) rounds and `lookup-chars` (12,000)
+characters in all; a repeated request, an answer with none, or a failed call ends it. What was read
+and found goes to the planner, sanity check, revision and coder with the rest. `lookup-rounds=0`
+turns it off. One extra planner call when nothing is needed; whether it is worth it is measured
+by the nightly evals' pipeline tasks (evals#1).
 
 **Long files are changed with edit blocks (git-agent#16).** `fix_issue`, `generate_with_plan` and
 `PullReviser` change an existing file of `git-agent.edit-min-lines` (300) lines or more through

@@ -105,13 +105,15 @@ class ForgejoClientTest {
         201,
         "{\"number\": 1, \"html_url\": \"https://f/ai/vet-api/pulls/1\"}");
 
-    assertThat(client.createRepo("vet-api", "From a request")).isEqualTo("https://f/ai/vet-api");
+    assertThat(client.createRepo("vet-api", "From a request", "master"))
+        .isEqualTo("https://f/ai/vet-api");
     assertThat(client.createPullInRepo("vet-api", "create-app", "main", "t", "b"))
         .isEqualTo(new ForgejoClient.Pull(1, "https://f/ai/vet-api/pulls/1"));
 
     assertThat(seen.get(0).body())
         .contains("\"name\":\"vet-api\"")
         .contains("\"private\":true")
+        .contains("\"default_branch\":\"master\"")
         .contains("\"auto_init\":false");
     assertThat(seen.get(1).body())
         .contains("\"head\":\"create-app\"")
@@ -242,6 +244,26 @@ class ForgejoClientTest {
     assertThat(client.deleteForkBranch("spock", "git-agent/doc/master/2")).isTrue();
     // Gone already: nothing to delete.
     assertThat(client.deleteForkBranch("spock", "git-agent/gone")).isFalse();
+    // An app's branch is in the organization's repo itself.
+    answer("DELETE /api/v1/repos/ai/vet-api/branches/git-agent%2Fenhance%2F3", 204, "");
+    assertThat(client.deleteBranch("vet-api", "git-agent/enhance/3")).isTrue();
+  }
+
+  @Test
+  void theOrganizationsReposPageByPageAndClosingAnIssue() {
+    StringBuilder full = new StringBuilder("[");
+    for (int i = 0; i < ForgejoClient.PAGE; i++) {
+      full.append(i == 0 ? "" : ",").append("{\"name\": \"r").append(i).append("\"}");
+    }
+    answer("GET /api/v1/orgs/ai/repos?limit=50&page=1", 200, full.append(']').toString());
+    answer("GET /api/v1/orgs/ai/repos?limit=50&page=2", 200, "[{\"name\": \"last\"}]");
+    answer("PATCH /api/v1/repos/ai/app-requests/issues/3", 201, "{\"number\": 3}");
+
+    List<String> repos = client.orgRepos();
+    client.closeIssue("app-requests", 3);
+
+    assertThat(repos).hasSize(ForgejoClient.PAGE + 1).startsWith("r0").endsWith("last");
+    assertThat(seen.get(2).body()).isEqualTo("{\"state\":\"closed\"}");
   }
 
   @Test

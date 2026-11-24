@@ -14,10 +14,12 @@ import org.springframework.stereotype.Component;
  * git-agent's worker for the pull-request flow, in two lanes (git-agent#17). Every {@code
  * git-agent.pulls.poll-interval} it reads the review issues for picked findings ({@link
  * ReviewIssues}, no model) and does the first task one of its pull requests needs ({@link
- * PullScanner}) on the scheduler's thread. Your jobs, the next waiting issue ({@link IssueQueue})
- * else the next app request ({@link AppRequests}), run one at a time on their own {@code long-jobs}
- * thread: a create_app of hours no longer holds up label sync, review issues or the answers to pull
- * requests. A turn starts a job only when none is running.
+ * PullScanner}) on the scheduler's thread. Your jobs, the next waiting issue ({@link IssueQueue}),
+ * else the next app request ({@link AppRequests}), else the next issue in an app's repo, else the
+ * next task of a pull request in an app's repo ({@link AppIssues}, git-agent#11: enhance_app, which
+ * waits in the apps lane), run one at a time on their own {@code long-jobs} thread: a create_app of
+ * hours no longer holds up label sync, review issues or the answers to pull requests. A turn starts
+ * a job only when none is running.
  */
 @Component
 public class Worker {
@@ -28,6 +30,7 @@ public class Worker {
   private final PullScanner pulls;
   private final ReviewIssues reviews;
   private final AppRequests apps;
+  private final AppIssues appIssues;
   private final ExecutorService longJobs =
       Executors.newSingleThreadExecutor(
           r -> {
@@ -44,12 +47,19 @@ public class Worker {
    * @param pulls the pull request scanner
    * @param reviews the review issues
    * @param apps the app requests
+   * @param appIssues the issues and pull requests in the apps' repos
    */
-  public Worker(IssueQueue issues, PullScanner pulls, ReviewIssues reviews, AppRequests apps) {
+  public Worker(
+      IssueQueue issues,
+      PullScanner pulls,
+      ReviewIssues reviews,
+      AppRequests apps,
+      AppIssues appIssues) {
     this.issues = issues;
     this.pulls = pulls;
     this.reviews = reviews;
     this.apps = apps;
+    this.appIssues = appIssues;
   }
 
   /** One turn: review issues, a long job if none runs, a pull request's task; nothing while off. */
@@ -87,8 +97,8 @@ public class Worker {
 
   private void runLongJob() {
     try {
-      if (!issues.workNext()) {
-        apps.workNext();
+      if (!issues.workNext() && !apps.workNext() && !appIssues.workNext()) {
+        appIssues.reviseNext();
       }
     } catch (RuntimeException e) {
       log.error("Worker: job failed -- {}", e.toString(), e);

@@ -202,6 +202,17 @@ public class GenerateWithPlanTool {
     String repoSection =
         context(
             treeDir, repo, description + " " + targetFile.getName(), java.util.Set.of(filepath));
+    // The planner may ask for what that left out (git-agent#22); the coder sees it too.
+    if (repoContext != null) {
+      repoSection +=
+          repoContext.lookups(
+              treeDir,
+              repo,
+              description,
+              "Target file: " + filepath + existingContext + repoSection,
+              java.util.Set.of(filepath),
+              p -> ToolSupport.chatProse(plannerModel, p));
+    }
     String target = "\n\nTarget file: " + filepath + existingContext + repoSection;
     String plan =
         ToolSupport.chatProse(

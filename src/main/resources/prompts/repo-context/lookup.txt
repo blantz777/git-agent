@@ -1,0 +1,15 @@
+You are about to plan a change to a repository. Before you plan, you may look at more of it.
+
+Task:
+{{TASK}}
+
+What you have been shown so far:
+{{SHOWN}}
+
+If you need to see a file that is not shown, or to find code you can't place, answer with up to {{MAX}} lines, each one of:
+READ <path of a file in the repository>
+SEARCH <a few words describing the code you are looking for>
+
+If what you have is enough to plan, answer with the single word: NONE
+
+Answer only with those lines or NONE. Don't plan yet.
