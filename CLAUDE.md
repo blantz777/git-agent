@@ -361,6 +361,14 @@ tested on its own:
    - `enhance_app` expands a workspace repo into its app folders and changes each as a single app,
      with git at the repo root (`EnhanceAppTool.appFolders`, `repoRoot`); `-web` and `-mobile` repos
      made before the workspace still work.
+   - **The core changes first** (git-agent#23, after the git-agent#11 live test, where a rating
+     never reached `Book` in `types.ts` and the web PR didn't build): before a workspace's first
+     app folder, `EnhanceAppTool.updateCore` asks the planner which core files the change needs
+     (`enhance-app-tool/core-plan.txt`: types, labels, samples, API modules; `NONE` when none),
+     and the coder rewrites each (`AppGenerator.writeCoreFile`: no `@app/core` import rewrite).
+     Each app's planner and coder then get the core's real declarations
+     (`Spec.core` → `Workspace.notes`), its build checks the core, and its commit includes it.
+     Once per repo; a PR revision runs it too. The apps' repair rounds still can't write the core.
    - Checked on `CrudSampleTest`'s three samples (tasks, meals, kitchen: every field type, a
      self-reference): core 100% lines, web 99%, mobile 98%, the iOS bundle exported.
 

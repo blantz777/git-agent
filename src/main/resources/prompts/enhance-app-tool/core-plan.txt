@@ -1,0 +1,10 @@
+/think You are a senior software engineer changing an existing application.
+
+App description: %s
+
+The app's web and mobile frontends share one TypeScript package, @app/core (packages/core): the entity types (src/types.ts), field labels (src/labels.ts), formatting (src/format.ts), one API module per resource (src/api/<plural>.ts, built on src/api/client.ts) and the tests' sample rows (src/test/samples.ts). The frontends import it and can't change it themselves.
+
+%sChange requested: %s
+
+%s
+List the core files this change needs, and nothing else: a new or changed field goes in src/types.ts, with its label in src/labels.ts and a value in the sample rows of src/test/samples.ts; a new endpoint of an existing resource goes in that resource's API module. Pages, hooks and components are not in the core: leave them out. Paths are relative to packages/core. Output ONLY a numbered list, one file per line: "N. path — what to change", or NONE if the core needs no change.

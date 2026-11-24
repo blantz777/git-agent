@@ -58,6 +58,9 @@ public class EnhanceAppTool {
 
   private static final String CHANGE_PLAN = Prompts.text("enhance-app-tool/change-plan.txt");
 
+  // What a frontend workspace's shared core needs for a change (git-agent#23).
+  private static final String CORE_PLAN = Prompts.text("enhance-app-tool/core-plan.txt");
+
   private static final Pattern APPLICATION_CLASS =
       Pattern.compile("src/main/java/(.+)/\\w+Application\\.java");
 
@@ -153,7 +156,12 @@ public class EnhanceAppTool {
           .append("  \n");
     }
     report.append('\n');
+    java.util.Set<File> coresDone = new java.util.HashSet<>();
     for (File repo : repos) {
+      File root = repoRoot(repo);
+      if (!root.equals(repo) && coresDone.add(root)) {
+        updateCore(root, description, change, contractChanged ? updated : contract, report);
+      }
       Map<String, AppType> others = new LinkedHashMap<>();
       repos.stream()
           .filter(other -> !other.equals(repo))
@@ -285,9 +293,18 @@ public class EnhanceAppTool {
     Map<String, String> files = generator.readFiles(repo);
     AppType type = type(repo, files);
     int port = port(files, contract);
+    File root = repoRoot(repo);
+    Map<String, String> core = root.equals(repo) ? null : coreFiles(root);
     AppGenerator.Spec spec =
         new AppGenerator.Spec(
-            description, repoName(repo), type, port, contract, javaPackage(repo.getName(), files));
+            description,
+            repoName(repo),
+            type,
+            port,
+            contract,
+            javaPackage(repo.getName(), files),
+            null,
+            core);
     String head = git.run(repo, "rev-parse", "--short", "HEAD").strip();
     report.append("## ").append(repoName(repo)).append(" (").append(type.label).append(")\n\n");
     report.append("**Local path:** `").append(repo.getAbsolutePath()).append("`  \n");
@@ -307,10 +324,12 @@ public class EnhanceAppTool {
                 description,
                 repoName(repo),
                 generator.techNotes(
-                    type,
-                    port,
-                    spec.javaPackage(),
-                    AppGenerator.bootVersion(files, props.getCreateApp().getSpringBootVersion())),
+                        type,
+                        port,
+                        spec.javaPackage(),
+                        AppGenerator.bootVersion(
+                            files, props.getCreateApp().getSpringBootVersion()))
+                    + (core == null || core.isEmpty() ? "" : "\n\n" + Workspace.notes(core, type)),
                 contractBlock,
                 change.strip(),
                 AppGenerator.filesContext(files, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
@@ -391,6 +410,93 @@ public class EnhanceAppTool {
     report.append("\nSee or undo it:\n```bash\ncd ").append(repo.getAbsolutePath()).append('\n');
     report.append("git show --stat ").append(commit).append('\n');
     report.append("git reset --hard ").append(head).append("   # undo\n```\n\n");
+  }
+
+  /**
+   * Changes a frontend workspace's shared core for the change, before its apps (git-agent#23): the
+   * apps import {@code @app/core} and can't write it, so a new field has to reach its types (and
+   * labels, samples, API modules) here. The planner lists the core files the change needs, the
+   * coder rewrites each; the apps' builds check the core, and their commits include it.
+   *
+   * @param root the workspace repo
+   * @param description what the app does
+   * @param change what to add or redo
+   * @param contract the API contract the apps will follow (updated if the change updated it)
+   * @param report the report, which gets a section on the core
+   */
+  void updateCore(
+      File root, String description, String change, String contract, StringBuilder report) {
+    Map<String, String> core = coreFiles(root);
+    if (core.isEmpty()) {
+      return;
+    }
+    String contractBlock =
+        contract.isBlank()
+            ? ""
+            : "API contract (" + AppGenerator.CONTRACT_FILE + "):\n" + contract.strip() + "\n\n";
+    String plan =
+        ToolSupport.chatProse(
+            plannerModel,
+            String.format(
+                CORE_PLAN,
+                description,
+                contractBlock,
+                change.strip(),
+                AppGenerator.filesContext(core, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
+    List<String> paths =
+        AppGenerator.parseActions(plan).stream()
+            .filter(a -> !a.delete())
+            .map(a -> a.path().replaceFirst("^" + Workspace.CORE_DIR + "/", ""))
+            .filter(Workspace::inCore)
+            .distinct()
+            .toList();
+    report.append("## ").append(root.getName()).append(": shared core (`");
+    report.append(Workspace.CORE_DIR).append("`)\n\n");
+    if (paths.isEmpty()) {
+      report.append("No changes planned for the core.\n\n");
+      return;
+    }
+    AppGenerator.Spec spec =
+        new AppGenerator.Spec(description, root.getName(), AppType.REACT, 0, contract, null);
+    File coreDir = new File(root, Workspace.CORE_DIR);
+    List<String> written = new ArrayList<>();
+    for (String path : paths) {
+      String current = core.get(path);
+      String task =
+          String.format(
+              CHANGE_TASK,
+              change.strip(),
+              AppGenerator.planLine(plan, path),
+              current == null ? "content of the new file" : "new content of",
+              path);
+      String content = generator.writeCoreFile(spec, plan, core, path, task, current);
+      if (!content.isBlank() && AppGenerator.writeFiles(Map.of(path, content), coreDir) == 1) {
+        core.put(path, content);
+        written.add(path);
+      }
+    }
+    log.info("EnhanceAppTool: {} core — {} file(s) written", root.getName(), written.size());
+    report.append("**Planned:**\n\n").append(plan.strip()).append("\n\n");
+    report.append("**Written:** ");
+    written.forEach(f -> report.append('`').append(f).append("` "));
+    report.append(" \nChecked by each app's build below, and committed with it.\n\n");
+  }
+
+  /** A workspace's core files as they are, paths relative to the core's folder. */
+  private Map<String, String> coreFiles(File root) {
+    File coreDir = new File(root, Workspace.CORE_DIR);
+    Map<String, String> core = new LinkedHashMap<>();
+    if (coreDir.isDirectory()) {
+      generator
+          .readFiles(coreDir)
+          .forEach(
+              (p, t) -> {
+                if (Workspace.inCore(p)) {
+                  core.put(p, t);
+                }
+              });
+    }
+    return core;
   }
 
   /**

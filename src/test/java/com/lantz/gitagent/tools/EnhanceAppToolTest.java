@@ -387,6 +387,87 @@ class EnhanceAppToolTest {
   }
 
   @Test
+  @DisplayName("a workspace's shared core gets the change first, once, and its apps see it")
+  void workspaceCoreChangedFirst() throws Exception {
+    File ws =
+        app(
+            "shop-app",
+            Map.of(
+                "package.json", "{\"workspaces\": [\"packages/*\", \"apps/*\"]}",
+                "packages/core/src/types.ts", "export interface Item { id: number }\n",
+                "packages/core/src/labels.ts", "export const LABELS = { id: 'Id' };\n",
+                "packages/core/package.json", "{}",
+                "apps/web/package.json", "{}",
+                "apps/web/src/a.ts", "export const a = 1;\n",
+                "apps/mobile/package.json", "{\"expo\": \"1\"}",
+                "apps/mobile/app/index.tsx", "export default 1;\n"),
+            scaffold("A shop"));
+    EnhanceAppTool t =
+        tool(
+            p -> {
+              if (p.contains("share one TypeScript package")) {
+                return "1. packages/core/src/types.ts — add rating\n"
+                    + "2. src/pages/ItemPage.tsx — not the core's\n"
+                    + "3. DELETE src/labels.ts — no";
+              }
+              return p.contains("Repo name: shop-app") && p.contains("--- src/a.ts")
+                  ? "1. src/a.ts — show the rating"
+                  : "none";
+            },
+            p ->
+                p.contains("src/types.ts")
+                    ? "export interface Item { id: number; rating?: number }"
+                    : "export const a = 2;");
+
+    String report = t.enhanceRepos("shop", List.of(ws), "add a rating");
+
+    assertThat(Files.readString(ws.toPath().resolve("packages/core/src/types.ts")))
+        .isEqualTo("export interface Item { id: number; rating?: number }\n");
+    assertThat(Files.readString(ws.toPath().resolve("packages/core/src/labels.ts")))
+        .isEqualTo("export const LABELS = { id: 'Id' };\n");
+    assertThat(plannerPrompts.stream().filter(p -> p.contains("share one TypeScript package")))
+        .hasSize(1);
+    assertThat(plannerPrompts)
+        .anyMatch(
+            p ->
+                p.contains("--- src/a.ts")
+                    && p.contains("@app/core/types")
+                    && p.contains("rating"));
+    assertThat(coderPrompts).anyMatch(p -> p.contains("@app/core/types") && p.contains("rating"));
+    assertThat(report)
+        .contains("## shop-app: shared core (`packages/core`)")
+        .contains("**Written:** `src/types.ts`");
+    assertThat(report.indexOf("shared core")).isLessThan(report.indexOf("## shop-app (React"));
+    assertThat(git.run(ws, "status", "--porcelain")).isEmpty();
+    assertThat(git.run(ws, "show", "--stat", "HEAD")).contains("packages/core/src/types.ts");
+  }
+
+  @Test
+  @DisplayName(
+      "a core that needs nothing is left alone, and a workspace with no core files skips it")
+  void workspaceCoreUnchanged() throws Exception {
+    File ws =
+        app(
+            "shop-app",
+            Map.of(
+                "packages/core/src/types.ts", "export interface Item { id: number }\n",
+                "apps/web/package.json", "{}",
+                "apps/web/src/a.ts", "export const a = 1;\n"),
+            scaffold("A shop"));
+    EnhanceAppTool t = tool(p -> "NONE", p -> "x");
+    String report = t.enhanceRepos("shop", List.of(ws), "nothing");
+    assertThat(report).contains("No changes planned for the core.");
+    assertThat(git.run(ws, "status", "--porcelain")).isEmpty();
+
+    File bare = tmp.resolve("bare").toFile();
+    assertThat(new File(bare, Workspace.CORE_DIR).mkdirs()).isTrue();
+    git.run(bare, "init", "--quiet");
+    StringBuilder none = new StringBuilder();
+    t.updateCore(bare, "d", "c", "", none);
+    assertThat(none).isEmpty();
+  }
+
+  @Test
   @DisplayName("port from the contract, else the default")
   void portFromContractOrDefault() throws Exception {
     app(

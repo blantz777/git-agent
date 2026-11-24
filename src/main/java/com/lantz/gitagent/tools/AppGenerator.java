@@ -217,6 +217,10 @@ public class AppGenerator {
    * @param type its stack
    * @param port the backend's port
    * @param contract the shared OpenAPI contract, or {@code ""}
+   * @param javaPackage the backend's package, or {@code null}
+   * @param model the domain model the CRUD templates were written from, or {@code null}
+   * @param core a frontend workspace's core as it is on disk (enhance_app, git-agent#23), paths
+   *     relative to {@link Workspace#CORE_DIR}, or {@code null} for the templates' core
    */
   record Spec(
       String description,
@@ -225,7 +229,8 @@ public class AppGenerator {
       int port,
       String contract,
       String javaPackage,
-      DomainModel model) {
+      DomainModel model,
+      Map<String, String> core) {
 
     /** An app whose CRUD the coder writes too (no domain model). */
     Spec(
@@ -235,7 +240,19 @@ public class AppGenerator {
         int port,
         String contract,
         String javaPackage) {
-      this(description, repoName, type, port, contract, javaPackage, null);
+      this(description, repoName, type, port, contract, javaPackage, null, null);
+    }
+
+    /** An app written from a domain model, its core from the templates. */
+    Spec(
+        String description,
+        String repoName,
+        AppType type,
+        int port,
+        String contract,
+        String javaPackage,
+        DomainModel model) {
+      this(description, repoName, type, port, contract, javaPackage, model, null);
     }
   }
 
@@ -368,7 +385,10 @@ public class AppGenerator {
   String techNotes(Spec spec) {
     String notes = techNotes(spec.type(), spec.port(), spec.javaPackage());
     if (spec.model() == null) {
-      return notes;
+      // enhance_app's frontends: the workspace's core as it is (git-agent#23).
+      return spec.core() == null || spec.core().isEmpty() || !Workspace.isFrontend(spec.type())
+          ? notes
+          : notes + "\n\n" + Workspace.notes(spec.core(), spec.type());
     }
     return notes
         + "\n\n"
@@ -614,6 +634,9 @@ public class AppGenerator {
    * @return path → content; empty without a domain model or for the API
    */
   Map<String, String> coreFiles(Spec spec) {
+    if (spec.core() != null) {
+      return spec.core();
+    }
     if (spec.model() == null || !Workspace.isFrontend(spec.type())) {
       return Map.of();
     }
@@ -858,6 +881,24 @@ public class AppGenerator {
         spec,
         path,
         clean(path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coder, prompt)))));
+  }
+
+  /**
+   * Writes one file of a frontend workspace's core (git-agent#23): as {@link #writeFile}, without
+   * the app's rewriting of core imports to {@code @app/core} (the core imports itself relatively).
+   *
+   * @param spec the core, as an app of the workspace without a core of its own
+   * @param plan the core's change plan
+   * @param core the core's files, paths relative to {@link Workspace#CORE_DIR}
+   * @param path the file to write
+   * @param task what to write
+   * @param current its content, or {@code null} for a new file
+   * @return the new content
+   */
+  String writeCoreFile(
+      Spec spec, String plan, Map<String, String> core, String path, String task, String current) {
+    String prompt = filePrompt(spec, plan, core, path, task, current, WHOLE_FILE);
+    return clean(path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt))));
   }
 
   // What every coder answer gets, without a model: a frontend file's relative imports of the
