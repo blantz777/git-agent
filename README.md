@@ -260,7 +260,7 @@ OpenAPI contract, `openapi.yaml`; git-agent adds the Gradle wrapper itself.
 |------|-------|
 | `react` | Vite 5 + React 18 + TypeScript |
 | `react-native` | Expo (latest) + TypeScript + Expo Router |
-| `backend` | Spring Boot 3.5 + Java 21 + Gradle (Kotlin DSL) |
+| `backend` | Spring Boot 4.2 + Java 21 + Gradle (Kotlin DSL) |
 
 **Repo naming for combinations:** a single type uses `baseName` unchanged; multiple types append
 suffixes — `baseName-web`, `baseName-mobile`, `baseName-api`.
@@ -280,7 +280,7 @@ cd /Users/brian/ai-env/git-agent-workspace/new/todo-app-web
 git remote add origin ssh://git@synology.blantz.net:2222/brian/todo-app-web.git
 git push -u origin main
 
-## todo-app-api (Spring Boot 3 (Java 21 / Gradle))
+## todo-app-api (Spring Boot (Java / Gradle))
 …
 ```
 

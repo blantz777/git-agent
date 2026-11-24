@@ -67,7 +67,7 @@ public class CreateAppTool {
   enum AppType {
     REACT("app", "React (Vite + TypeScript)"),
     REACT_NATIVE("app", "React Native (Expo + TypeScript)"),
-    BACKEND("api", "Spring Boot 3 (Java / Gradle)");
+    BACKEND("api", "Spring Boot (Java / Gradle)");
 
     final String suffix;
     final String label;

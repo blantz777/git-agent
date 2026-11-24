@@ -392,7 +392,7 @@ public class GitAgentMcpTools implements McpToolProvider {
         "Scaffolds a new application from a plain-English description and commits it to a local "
             + "git repository under {workspace}/new/. Supports three component types — "
             + "react (Vite + TypeScript), react-native (Expo + TypeScript), and backend "
-            + "(Spring Boot 3 / Java / Gradle) — or any combination. "
+            + "(Spring Boot 4 / Java / Gradle) — or any combination. "
             + "For combinations, the web and mobile apps share one repo suffixed -app (with a "
             + "shared TypeScript core) and the backend gets its own, suffixed -api; "
             + "a backend with a frontend shares one OpenAPI contract (openapi.yaml). Each app is "
