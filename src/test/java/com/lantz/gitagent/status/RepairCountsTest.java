@@ -18,6 +18,8 @@ class RepairCountsTest {
 
   @TempDir Path dir;
 
+  // Before too: a Spring context test earlier in the run leaves its counter set.
+  @org.junit.jupiter.api.BeforeEach
   @AfterEach
   void forget() {
     RepairCounts.reset();

@@ -46,6 +46,9 @@ class GitAgentApplicationTest {
   @DynamicPropertySource
   static void workspace(DynamicPropertyRegistry registry) {
     registry.add("git-agent.workspace", () -> workspace.toString());
+    // Never the real records folder: the context's RepairCounts would let any later test's repairs
+    // count in the service's repair-counts.json (a test's "a" did, 2026-11-23).
+    registry.add("git-agent.records.dir", () -> workspace.resolve("records").toString());
   }
 
   @Autowired GitAgentMcpTools tools;
