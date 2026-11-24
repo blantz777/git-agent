@@ -17,12 +17,28 @@ import java.util.List;
  */
 public final class RunRecordingListener implements ChatModelListener {
 
-  /** The one listener every model bean shares. */
-  public static final RunRecordingListener INSTANCE = new RunRecordingListener();
+  /** A listener for a model whose role isn't known. */
+  public static final RunRecordingListener INSTANCE = new RunRecordingListener("unknown");
 
   private static final String START = "runRecordStartNanos";
 
-  private RunRecordingListener() {}
+  /** The model bean's role, the {@code role} tag of {@code gitagent.model.*} (Ai-router#1). */
+  private final String role;
+
+  private RunRecordingListener(final String role) {
+    this.role = role;
+  }
+
+  /**
+   * A listener for one model bean.
+   *
+   * @param role its role: {@code planner}, {@code coder}, {@code repair}, {@code escalation},
+   *     {@code critic1}, {@code critic2}
+   * @return the listener
+   */
+  public static RunRecordingListener forRole(final String role) {
+    return new RunRecordingListener(role);
+  }
 
   @Override
   public void onRequest(final ChatModelRequestContext context) {
@@ -33,25 +49,29 @@ public final class RunRecordingListener implements ChatModelListener {
   public void onResponse(final ChatModelResponseContext context) {
     final ChatResponse response = context.chatResponse();
     final TokenUsage usage = response.tokenUsage();
+    final long millis = millis(context.attributes().get(START));
+    AgentMeters.modelCall(role, true, millis);
     RunRecords.call(
         response.modelName() != null ? response.modelName() : context.chatRequest().modelName(),
         prompt(context.chatRequest().messages()),
         response.aiMessage() == null ? "" : response.aiMessage().text(),
         usage == null ? null : usage.inputTokenCount(),
         usage == null ? null : usage.outputTokenCount(),
-        millis(context.attributes().get(START)),
+        millis,
         response.finishReason() == null ? null : response.finishReason().name());
   }
 
   @Override
   public void onError(final ChatModelErrorContext context) {
+    final long millis = millis(context.attributes().get(START));
+    AgentMeters.modelCall(role, false, millis);
     RunRecords.call(
         context.chatRequest().modelName(),
         prompt(context.chatRequest().messages()),
         "ERROR: " + context.error(),
         null,
         null,
-        millis(context.attributes().get(START)),
+        millis,
         "ERROR");
   }
 

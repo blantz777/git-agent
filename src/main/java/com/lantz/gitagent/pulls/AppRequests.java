@@ -6,6 +6,7 @@ import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import com.lantz.gitagent.git.GitRunner;
+import com.lantz.gitagent.status.AgentMeters;
 import com.lantz.gitagent.status.ToolRunTracker;
 import java.io.File;
 import java.util.ArrayList;
@@ -130,6 +131,7 @@ public class AppRequests {
       log.warn("AppRequests: can't list the requests: {}", e.getMessage());
       return false;
     }
+    AgentMeters.queued("app-requests", waiting.size());
     if (waiting.isEmpty()) {
       return false;
     }

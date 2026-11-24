@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.git.GitRef;
 import com.lantz.gitagent.git.GitRunner;
+import com.lantz.gitagent.status.AgentMeters;
 import com.lantz.gitagent.tools.CreateAppTool.AppType;
 import com.lantz.gitagent.util.LlmText;
 import dev.langchain4j.model.ollama.OllamaChatModel;
@@ -2198,6 +2199,16 @@ public class AppGenerator {
    * @return the last build's result, the rounds run and the files they touched
    */
   BuildOutcome buildAndRepair(Spec spec, String plan, File repoDir, Map<String, String> files) {
+    long begun = System.nanoTime();
+    BuildOutcome out = buildAndRepairUnmetered(spec, plan, repoDir, files);
+    // Ai-router#1 phase E: gitagent.app.build.rounds / .duration{type, outcome}.
+    AgentMeters.appBuild(
+        spec.type().name(), out.result().status().name(), out.rounds(), System.nanoTime() - begun);
+    return out;
+  }
+
+  private BuildOutcome buildAndRepairUnmetered(
+      Spec spec, String plan, File repoDir, Map<String, String> files) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     if (!cfg.isBuildEnabled()) {
       return new BuildOutcome(

@@ -118,6 +118,12 @@ public class ToolRunTracker {
     this.lanes = List.copyOf(lanes);
     for (RunLane lane : this.lanes) {
       lane.tools().forEach(tool -> laneOfTool.putIfAbsent(tool, lane));
+      // Ai-router#1 phase E: runs waiting for this lane's slots.
+      io.micrometer.core.instrument.Gauge.builder(
+              "gitagent.lane.waiting", this, t -> t.waitingIn(lane))
+          .description("Tool runs waiting for a lane's slots")
+          .tag("lane", lane.name())
+          .register(io.micrometer.core.instrument.Metrics.globalRegistry);
     }
   }
 
@@ -153,6 +159,9 @@ public class ToolRunTracker {
     }
     try {
       Instant started = clock.instant();
+      if (lane != null) {
+        AgentMeters.laneWait(lane.name(), tool, Duration.between(arrived, started).toMillis());
+      }
       ToolRun run =
           new ToolRun(
               id,
@@ -222,11 +231,16 @@ public class ToolRunTracker {
   public List<LaneStatus> lanes() {
     List<LaneStatus> out = new ArrayList<>();
     for (RunLane lane : lanes) {
-      int waiting =
-          (int) queued.values().stream().filter(r -> lane.equals(laneOfTool.get(r.tool()))).count();
+      int waiting = waitingIn(lane);
       out.add(new LaneStatus(lane.name(), lane.slots(), lane.tools(), lane.running(), waiting));
     }
     return out;
+  }
+
+  /** How many runs wait for a lane's slots. */
+  int waitingIn(final RunLane lane) {
+    return (int)
+        queued.values().stream().filter(r -> lane.equals(laneOfTool.get(r.tool()))).count();
   }
 
   /**

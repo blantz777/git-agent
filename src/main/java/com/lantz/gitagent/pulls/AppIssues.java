@@ -9,6 +9,7 @@ import com.lantz.gitagent.forgejo.ForgejoClient.PullInfo;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import com.lantz.gitagent.git.GitRunner;
 import com.lantz.gitagent.git.GitWorkspace;
+import com.lantz.gitagent.status.AgentMeters;
 import com.lantz.gitagent.status.ToolRunTracker;
 import java.io.File;
 import java.util.ArrayList;
@@ -164,6 +165,7 @@ public class AppIssues {
         log.warn("AppIssues: can't list {}'s issues: {}", repo, e.getMessage());
       }
     }
+    AgentMeters.queued("app-issues", waiting.size());
     if (waiting.isEmpty()) {
       return false;
     }
@@ -336,6 +338,7 @@ public class AppIssues {
           repo,
           pr.number(),
           Allowed.refusal(task.instructions()) + "\n\n" + PullTriage.ignoredMarker(task.answers()));
+      AgentMeters.answer("apps", task.kind().name(), "declined");
       return;
     }
     if (task.kind() == PullTriage.Kind.CAP) {
@@ -348,6 +351,7 @@ public class AppIssues {
               + props.getPulls().getTrigger()
               + " <what to do>` to have it try again.\n\n"
               + PullTriage.CAP_MARKER);
+      AgentMeters.answer("apps", task.kind().name(), "declined");
       return;
     }
     String what = task.answers().replace(':', ' ');
@@ -363,13 +367,16 @@ public class AppIssues {
       if (head(clone).equals(start)) {
         reply(
             pr, task, "git-agent looked at " + what + " and changed nothing.\n\n" + folded(report));
+        AgentMeters.answer("apps", task.kind().name(), "unchanged");
         return;
       }
       git.run(clone, "push", "--quiet", url(repo), "HEAD:refs/heads/" + pr.branch());
       reply(pr, task, "git-agent revised this pull request for " + what + ".\n\n" + folded(report));
+      AgentMeters.answer("apps", task.kind().name(), "revised");
     } catch (Exception e) {
       log.warn("AppIssues: revising {}#{} failed", repo, pr.number(), e);
       reply(pr, task, "git-agent's revision for " + what + " failed: " + e.getMessage());
+      AgentMeters.answer("apps", task.kind().name(), "failed");
     } finally {
       workspace.remove(dir);
     }

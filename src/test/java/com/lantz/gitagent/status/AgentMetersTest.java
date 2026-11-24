@@ -1,0 +1,97 @@
+package com.lantz.gitagent.status;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class AgentMetersTest {
+
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+  @BeforeEach
+  void add() {
+    Metrics.addRegistry(registry);
+  }
+
+  @AfterEach
+  void remove() {
+    Metrics.removeRegistry(registry);
+  }
+
+  private double gauge(final String name, final String tag, final String value) {
+    return registry.find(name).tag(tag, value).gauge().value();
+  }
+
+  @Test
+  void lanesQueuesAndPulls() {
+    AgentMeters.laneWait("apps", "create_app", 1500);
+    assertThat(
+            registry
+                .find("gitagent.lane.wait")
+                .tags("lane", "apps", "tool", "create_app")
+                .timer()
+                .totalTime(TimeUnit.MILLISECONDS))
+        .isEqualTo(1500);
+
+    AgentMeters.queued("ai", 3);
+    AgentMeters.queued("ai", 2);
+    assertThat(gauge("gitagent.issues.queued", "queue", "ai")).isEqualTo(2);
+
+    AgentMeters.openPulls(List.of("needs-you", "open", "needs-you"));
+    assertThat(gauge("gitagent.pulls.open", "state", "needs-you")).isEqualTo(2);
+    assertThat(gauge("gitagent.pulls.open", "state", "open")).isEqualTo(1);
+    assertThat(gauge("gitagent.pulls.open", "state", "ci-failing")).isZero();
+  }
+
+  @Test
+  void pullStates() {
+    assertThat(AgentMeters.pullState(List.of("needs-you", "on-hold"), "failure"))
+        .isEqualTo("on-hold");
+    assertThat(AgentMeters.pullState(List.of("ci-failing", "needs-you"), "failure"))
+        .isEqualTo("needs-you");
+    assertThat(AgentMeters.pullState(List.of("ci-failing"), "failure")).isEqualTo("ci-failing");
+    assertThat(AgentMeters.pullState(List.of(), "pending")).isEqualTo("checks-pending");
+    assertThat(AgentMeters.pullState(List.of("git-agent"), "success")).isEqualTo("open");
+  }
+
+  @Test
+  void answersBuildsAndModels() {
+    AgentMeters.answer("ai", "CI_REPAIR", "revised");
+    assertThat(
+            registry
+                .find("gitagent.pulls.answers")
+                .tags("repos", "ai", "kind", "ci_repair", "outcome", "revised")
+                .counter()
+                .count())
+        .isEqualTo(1);
+
+    AgentMeters.appBuild("REACT_NATIVE", "PASSED", 3, TimeUnit.MINUTES.toNanos(2));
+    assertThat(
+            registry
+                .find("gitagent.app.build.rounds")
+                .tags("type", "react_native", "outcome", "passed")
+                .summary()
+                .totalAmount())
+        .isEqualTo(3);
+    assertThat(registry.find("gitagent.app.build.duration").timer().totalTime(TimeUnit.MINUTES))
+        .isEqualTo(2);
+
+    AgentMeters.modelCall("coder", true, 900);
+    AgentMeters.modelCall("coder", false, 100);
+    assertThat(
+            registry
+                .find("gitagent.model.calls")
+                .tags("role", "coder", "outcome", "error")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(registry.find("gitagent.model.duration").tag("role", "coder").timer().count())
+        .isEqualTo(2);
+  }
+}

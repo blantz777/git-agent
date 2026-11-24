@@ -117,7 +117,8 @@ public class OllamaConfig {
         .numCtx(plannerNumCtx)
         .timeout(timeout)
         .truncate(false)
-        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
+        .listeners(
+            java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.forRole("planner")))
         .build();
   }
 
@@ -140,7 +141,8 @@ public class OllamaConfig {
         .timeout(timeout)
         .think(false)
         .truncate(false)
-        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
+        .listeners(
+            java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.forRole("coder")))
         .build();
   }
 
@@ -170,7 +172,8 @@ public class OllamaConfig {
         .think(coderRepairThink)
         .truncate(false)
         .maxRetries(0)
-        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
+        .listeners(
+            java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.forRole("repair")))
         .build();
   }
 
@@ -190,7 +193,8 @@ public class OllamaConfig {
         .numCtx(escalationNumCtx)
         .timeout(timeout)
         .truncate(false)
-        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
+        .listeners(
+            java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.forRole("escalation")))
         .build();
   }
 
@@ -209,7 +213,8 @@ public class OllamaConfig {
         .numCtx(criticNumCtx)
         .timeout(timeout)
         .truncate(false)
-        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
+        .listeners(
+            java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.forRole("critic1")))
         .build();
   }
 
@@ -228,7 +233,8 @@ public class OllamaConfig {
         .numCtx(criticNumCtx)
         .timeout(timeout)
         .truncate(false)
-        .listeners(java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.INSTANCE))
+        .listeners(
+            java.util.List.of(com.lantz.gitagent.status.RunRecordingListener.forRole("critic2")))
         .build();
   }
 

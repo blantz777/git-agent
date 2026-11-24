@@ -291,6 +291,22 @@ class ToolRunTrackerTest {
   }
 
   @Test
+  void lane_waitingIsAGauge() {
+    io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+    io.micrometer.core.instrument.Metrics.addRegistry(registry);
+    try {
+      ToolRunTracker t =
+          new ToolRunTracker(clock, List.of(new RunLane("gauged", 1, List.of("create_app"))));
+      assertThat(registry.find("gitagent.lane.waiting").tag("lane", "gauged").gauge().value())
+          .isZero();
+      assertThat(t.lanes().get(0).waiting()).isZero();
+    } finally {
+      io.micrometer.core.instrument.Metrics.removeRegistry(registry);
+    }
+  }
+
+  @Test
   void lane_interruptedWhileQueued_recordsAnErrorAndKeepsItsSlots() throws Exception {
     ToolRunTracker t =
         new ToolRunTracker(clock, List.of(new RunLane("apps", 1, List.of("create_app"))));

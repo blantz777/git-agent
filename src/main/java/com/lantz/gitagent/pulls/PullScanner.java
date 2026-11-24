@@ -6,6 +6,7 @@ import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.PullInfo;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import com.lantz.gitagent.forgejo.RepoNames;
+import com.lantz.gitagent.status.AgentMeters;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.PullReviser;
 import java.io.IOException;
@@ -133,6 +134,8 @@ public class PullScanner {
       }
     }
     view.pulls(seen);
+    AgentMeters.openPulls(
+        seen.stream().map(p -> AgentMeters.pullState(p.labels(), p.checks())).toList());
     if (chosen == null) {
       return false;
     }
@@ -180,6 +183,7 @@ public class PullScanner {
           repo,
           pr.number(),
           Allowed.refusal(task.instructions()) + "\n\n" + PullTriage.ignoredMarker(task.answers()));
+      AgentMeters.answer("ai", task.kind().name(), "declined");
       return;
     }
     if (task.kind() == PullTriage.Kind.CAP) {
@@ -192,6 +196,7 @@ public class PullScanner {
               + props.getPulls().getTrigger()
               + " <what to do>` to have it try again.\n\n"
               + PullTriage.CAP_MARKER);
+      AgentMeters.answer("ai", task.kind().name(), "declined");
       return;
     }
     String what =
@@ -209,6 +214,7 @@ public class PullScanner {
                 + pr.sha()
                 + "`, but git-agent can't read its output (no CI log for it), so it changed"
                 + " nothing.");
+        AgentMeters.answer("ai", task.kind().name(), "no-log");
         return;
       }
       request =
@@ -235,6 +241,7 @@ public class PullScanner {
                   ? "git-agent revised this pull request for " + what + ".\n\n"
                   : "git-agent looked at " + what + " and changed nothing.\n\n")
               + outcome[0].summary());
+      AgentMeters.answer("ai", task.kind().name(), outcome[0].pushed() ? "revised" : "unchanged");
       if (outcome[0].needsYou()) {
         // A change git-agent won't make (a protected path): yours now, whatever the checks say.
         List<String> labels = new ArrayList<>(pr.labels());
@@ -249,6 +256,7 @@ public class PullScanner {
     } catch (Exception e) {
       log.warn("PullScanner: revising {}#{} failed", repo, pr.number(), e);
       reply(pr, task, "git-agent's revision for " + what + " failed: " + e.getMessage());
+      AgentMeters.answer("ai", task.kind().name(), "failed");
     }
   }
 

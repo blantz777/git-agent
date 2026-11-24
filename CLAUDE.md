@@ -531,7 +531,16 @@ Every tool run (MCP calls, queued issues, app requests, PR revisions: all go thr
 `/actuator/prometheus` (scraped by mini3's Prometheus since 2026-11-22) has
 `gitagent_runs_total{tool,outcome}`, `gitagent_run_seconds{tool}`,
 `gitagent_tokens_total{model,kind}` and `gitagent_pulls_total{tool,outcome}`, so a success rate
-over time is `merged / (merged + closed)` per tool. Writing never fails a run: an I/O error is
+over time is `merged / (merged + closed)` per tool. Since Ai-router#1 phase E also
+(`status/AgentMeters`): `gitagent_lane_waiting{lane}` and `gitagent_lane_wait_seconds{lane,tool}`;
+`gitagent_issues_queued{queue}` (ai, app-issues, app-requests: what each saw at its last read);
+`gitagent_pulls_open{state}` (the ai repos' PRs at the last scan: on-hold, needs-you, ci-failing,
+checks-pending, open) and `gitagent_pulls_answers_total{repos,kind,outcome}` (revised, unchanged,
+failed, declined, no-log); `gitagent_app_build_rounds{type,outcome}` and
+`gitagent_app_build_duration_seconds{type,outcome}` per app built by create_app or enhance_app
+(`AppGenerator.buildAndRepair`); `gitagent_model_calls_total{role,outcome}` and
+`gitagent_model_duration_seconds{role}`, the role from each model bean's own
+`RunRecordingListener.forRole` (planner, coder, repair, escalation, critic1, critic2). Writing never fails a run: an I/O error is
 logged once and that run isn't recorded.
 
 ## Sandbox (git-agent#12)

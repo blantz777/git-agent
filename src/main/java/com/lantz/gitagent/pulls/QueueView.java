@@ -1,6 +1,7 @@
 package com.lantz.gitagent.pulls;
 
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
+import com.lantz.gitagent.status.AgentMeters;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -87,6 +88,7 @@ public class QueueView {
     }
     issues = List.copyOf(list);
     issuesRead = Instant.now();
+    AgentMeters.queued("ai", issues.size());
   }
 
   /**
