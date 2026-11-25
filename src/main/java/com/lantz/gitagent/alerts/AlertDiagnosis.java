@@ -388,8 +388,9 @@ public class AlertDiagnosis {
           + "\n</details>";
     }
 
-    /** A text block that no backtick run inside can close early. */
+    /** A text block that no backtick run inside can close early; "(none)" for no text. */
     private static String fenced(final String text) {
+      if (text.isBlank()) return "(none)";
       return "````text\n" + text.replaceAll("`{4,}", "```") + "\n````";
     }
   }

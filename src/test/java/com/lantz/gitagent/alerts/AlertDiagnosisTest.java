@@ -196,7 +196,10 @@ class AlertDiagnosisTest {
     final Alert nothing = new Alert(true, "x", Map.of(), "", null, null, "", Map.of(), "");
     final AlertDiagnosis.Evidence none = job.evidence(nothing);
     assertThat(none.logsAbout()).isEqualTo("none shipped for all");
-    assertThat(none.details()).contains("Logs: 0 lines");
+    assertThat(none.details())
+        .contains("Logs: 0 lines")
+        .contains("</summary>\n\n(none)\n</details>")
+        .doesNotContain("````text\n\n````");
   }
 
   @Test
