@@ -219,10 +219,10 @@ final class Workspace {
           "private": true,
           "workspaces": ["packages/*", "apps/*"],
           "dependencies": {
-            "@types/react": "18.3.12",
-            "@types/react-dom": "18.3.1",
-            "react": "18.3.1",
-            "react-dom": "18.3.1"
+            "@types/react": "19.3.3",
+            "@types/react-dom": "19.3.0",
+            "react": "19.3.0",
+            "react-dom": "19.3.0"
           }
         }
         """

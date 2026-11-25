@@ -1,6 +1,6 @@
-// The workspace root keeps the web app's React 18 (its package.json pins it); this app's React 19
-// is in its own node_modules. Every package, those hoisted to the root included, resolves from
-// here first, so the app and React Native share one React.
+// The web and mobile apps share one React 19, hoisted to the workspace root (its package.json pins
+// it). Every package resolves from this app's node_modules first, then the root's, so a package
+// the app pins at another version than the web app still wins here.
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 

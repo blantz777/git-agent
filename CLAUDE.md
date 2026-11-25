@@ -236,7 +236,7 @@ the build output.
 
 | `type` value | Stack scaffolded | Repo suffix (multi-type) | Build check |
 |---|---|---|---|
-| `react` | Vite 5 + React 18 + TypeScript, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
+| `react` | Vite 5 + React 19 + TypeScript, React Router 7, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
 | `react-native` (`reactnative`, `mobile`) | Expo SDK 58 + TypeScript + Expo Router, in the workspace's `apps/mobile` | `-app` (shared with the web app) | root install + core check + `tsc --noEmit` + Jest (coverage gate) + `expo export --platform ios`, on Node 22 |
 | `backend` (`api`, `server`, `spring`) | Spring Boot 4.2.0 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
 
@@ -348,12 +348,13 @@ tested on its own:
      jest-expo + the React Native Testing Library 14 (`render` and `fireEvent` are async: always
      awaited). The coder writes only extra screens, listed in `src/customScreens.ts`. The scaffold's `app/_layout.tsx` makes the header opaque (`headerTransparent: false`): on iOS 27 the glass header covered every screen's first rows (seen in the Simulator on run 70).
    - **Installs run at the workspace root** (`Workspace.inWorkspace`): `npm install` inside an app
-     folder installs only that app. The root `package.json` pins React 18.3.1 and its types for the
-     web app, so whatever is installed first, the root keeps React 18 and the mobile app's React 19
-     sits in `apps/mobile/node_modules`. The mobile app resolves its own React everywhere: Jest maps
-     `react` to it, Metro has `disableHierarchicalLookup` with `apps/mobile/node_modules` first, and
-     tsconfig maps the types (`app.json` sets `experiments.tsconfigPaths: false`, or Metro would map
-     `react` to the types when bundling).
+     folder installs only that app. Since git-agent#24 (2026-11-25) both apps are on React 19.3.0:
+     the root `package.json` pins it and its types, so npm keeps one React at the root, which the
+     web app, the mobile app and React Native share. (Before, the web app was on React 18 at the
+     root and the mobile app's React 19 sat in `apps/mobile/node_modules`, which Jest, Metro and
+     tsconfig were pointed at; apps made then keep that.) Metro still has
+     `disableHierarchicalLookup` with `apps/mobile/node_modules` first, then the root's, and
+     `app.json` keeps `experiments.tsconfigPaths: false`.
    - **Builds:** in a workspace, an app's build installs at the root, then checks the core (`tsc`,
      Vitest; `create-app.core-check`), then the app. The mobile build (`mobile-build-command`) runs
      on Node 22 from nvm (Expo 58 needs 22.13+; the PATH's Node 20 builds the web app):

@@ -36,9 +36,7 @@
   "jest": {
     "preset": "jest-expo",
     "moduleNameMapper": {
-      "^@app/core/(.*)$": "<rootDir>/../../packages/core/src/$1",
-      "^react$": "<rootDir>/node_modules/react",
-      "^react/(.*)$": "<rootDir>/node_modules/react/$1"
+      "^@app/core/(.*)$": "<rootDir>/../../packages/core/src/$1"
     },
     "collectCoverageFrom": ["app/**/*.tsx", "src/**/*.{ts,tsx}"]{{mobileCoverage}}
   }

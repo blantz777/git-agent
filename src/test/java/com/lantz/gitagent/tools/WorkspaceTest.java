@@ -113,8 +113,8 @@ class WorkspaceTest {
         .contains("\"workspaces\": [\"packages/*\", \"apps/*\"]")
         .contains("\"private\": true")
         // The web app's React stays at the root whatever is installed first.
-        .contains("\"react\": \"18.3.1\"")
-        .contains("\"@types/react\": \"18.3.12\"");
+        .contains("\"react\": \"19.3.0\"")
+        .contains("\"@types/react\": \"19.3.3\"");
     assertThat(root.get(".gitignore")).contains("node_modules/").contains("dist/");
     assertThat(root.get("README.md")).startsWith("# tasks-app").contains("packages/core");
     assertThat(root.get("CLAUDE.md")).contains("@app/core/api/<plural>");

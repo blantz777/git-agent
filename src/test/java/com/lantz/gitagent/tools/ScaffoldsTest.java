@@ -105,9 +105,9 @@ class ScaffoldsTest {
         .contains("\"expo\": \"58.0.26\"")
         .contains("\"@app/core\": \"*\"")
         .contains("\"@react-native/jest-preset\"")
-        // No gate at 0; the React mapping keeps Jest on this app's React.
+        // No gate at 0; one React for both apps, at the workspace root: no mapping of its own.
         .doesNotContain("coverageThreshold")
-        .contains("\"^react$\": \"<rootDir>/node_modules/react\"");
+        .doesNotContain("\"^react$\"");
     assertThat(files.get("app.json"))
         .contains("\"bundleIdentifier\": \"com.example.shopapi\"")
         .contains("http://localhost:8180/api")

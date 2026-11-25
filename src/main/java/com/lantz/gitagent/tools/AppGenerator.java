@@ -474,7 +474,7 @@ public class AppGenerator {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     return switch (type) {
       case REACT ->
-          "Vite 5 + React 18 + TypeScript (strict). Functional components and React hooks. Import"
+          "Vite 5 + React 19 + TypeScript (strict). Functional components and React hooks. Import"
               + " src/ modules with the @/ alias or relative paths. Use named exports (export"
               + " function Name) and import them by name. Every package you import is in package.json,"
               + " and every local module you import is a file in the plan. Style with CSS modules"
@@ -488,7 +488,13 @@ public class AppGenerator {
               + " 16 also list its peer @testing-library/dom (screen, waitFor and within come from"
               + " it). Interfaces and type aliases exist only at compile time: never use one as a"
               + " value (no instanceof, no new); a catch variable is unknown, so narrow it before"
-              + " reading a field. A custom hook keeps a function argument (a fetcher, a"
+              + " reading a field. React 19's types: there is no global JSX namespace, so write"
+              + " no JSX.Element return types (leave them out, or import type { ReactNode } from"
+              + " 'react'); useRef takes an argument (useRef<HTMLInputElement>(null)); a ref is"
+              + " an ordinary prop, so no forwardRef; function components have no defaultProps"
+              + " (use default parameter values). React Router 7: import from react-router-dom"
+              + " as in version 6 (BrowserRouter, Routes, Route, Link, NavLink, useNavigate,"
+              + " useParams). A custom hook keeps a function argument (a fetcher, a"
               + " callback) in a useRef, never in a dependency array: callers pass a new arrow each"
               + " render. A test of a page that reads useParams renders it on its route: <MemoryRouter"
               + " initialEntries={['/items/1']}><Routes><Route path=\"/items/:id\" element={<Page"
