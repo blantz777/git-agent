@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>{@code gitagent.app.build.rounds{type, outcome}} and {@code
  *       gitagent.app.build.duration{type, outcome}}: create_app's and enhance_app's
  *       build-and-repair per app;
- *   <li>{@code gitagent.model.calls{role, outcome}} and {@code gitagent.model.duration{role}}.
+ *   <li>{@code gitagent.model.calls{role, outcome}} and {@code gitagent.model.duration{role}};
+ *   <li>{@code gitagent.alerts{rule, outcome}}: Grafana's alerts handled (cluster-build#13).
  * </ul>
  */
 public final class AgentMeters {
@@ -148,6 +149,17 @@ public final class AgentMeters {
         .tag("role", role)
         .register(Metrics.globalRegistry)
         .record(millis, TimeUnit.MILLISECONDS);
+  }
+
+  /**
+   * An alert handled (cluster-build#13).
+   *
+   * @param rule the alert rule's title
+   * @param outcome {@code diagnosed}, {@code commented}, {@code resolved}, {@code skipped} or
+   *     {@code failed}
+   */
+  public static void alert(final String rule, final String outcome) {
+    Metrics.counter("gitagent.alerts", "rule", rule, "outcome", outcome).increment();
   }
 
   private static AtomicInteger gauge(

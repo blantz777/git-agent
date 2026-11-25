@@ -1,0 +1,112 @@
+package com.lantz.gitagent.alerts;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class TelemetryTest {
+
+  private HttpServer server;
+  private Telemetry telemetry;
+  private final AtomicReference<String> answer = new AtomicReference<>("{}");
+  private final AtomicReference<Integer> status = new AtomicReference<>(200);
+  private final List<String> queries = new ArrayList<>();
+
+  @BeforeEach
+  void start() throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        ex -> {
+          queries.add(ex.getRequestURI().getRawQuery());
+          final byte[] body = answer.get().getBytes(StandardCharsets.UTF_8);
+          ex.sendResponseHeaders(status.get(), body.length);
+          ex.getResponseBody().write(body);
+          ex.close();
+        });
+    server.start();
+    final String url = "http://127.0.0.1:" + server.getAddress().getPort();
+    telemetry = new Telemetry(url + "/", url);
+  }
+
+  @AfterEach
+  void stop() {
+    server.stop(0);
+  }
+
+  @Test
+  void logsOldestFirstFoldedMaskedAndCut() throws IOException {
+    final String longLine = "x".repeat(600);
+    answer.set(
+        """
+        {"data":{"result":[
+          {"values":[["3000000000","same"],["2000000000","same"],["1000000000","first Bearer abcdefgh123"]]},
+          {"values":[["4000000000","password=hunter22secret"],["5000000000","%s"],["6000000000","last"],["7000000000","last"]]}
+        ]}}
+        """
+            .formatted(longLine));
+    final List<String> lines =
+        telemetry.logs(
+            "{service=\"ai-router\"}", Instant.ofEpochSecond(0), Instant.ofEpochSecond(9), 50);
+    assertThat(lines).hasSize(5);
+    assertThat(lines.get(0)).endsWith("  first Bearer ***");
+    assertThat(lines.get(1)).endsWith("  same  (×2)");
+    assertThat(lines.get(2)).endsWith("  password=***");
+    assertThat(lines.get(3)).hasSize(10 + Telemetry.MAX_LINE + 2).endsWith(" …");
+    assertThat(lines.get(4)).endsWith("  last  (×2)");
+    assertThat(queries.getFirst())
+        .contains("direction=backward", "limit=50", "start=0000000000", "end=9000000000")
+        .contains("query=%7Bservice%3D%22ai-router%22%7D");
+  }
+
+  @Test
+  void seriesAsText() throws IOException {
+    answer.set(
+        """
+        {"data":{"result":[
+          {"metric":{"job":"spock"},"values":[[1,"1"],[2,"0.98712345"],[3,"NaN"],[4,"text"]]}
+        ]}}
+        """);
+    final String text =
+        telemetry.series(
+            "up", Instant.ofEpochSecond(0), Instant.ofEpochSecond(3600), Duration.ofMinutes(5));
+    assertThat(text).isEqualTo("{job=spock}: 1 0.987 NaN text");
+    assertThat(queries.getFirst()).contains("query=up", "start=0", "end=3600", "step=300");
+    answer.set("{\"data\":{\"result\":[]}}");
+    assertThat(telemetry.series("up", Instant.EPOCH, Instant.EPOCH, Duration.ofMinutes(1)))
+        .isEqualTo("(no data)");
+    assertThat(Telemetry.number("1e20")).isEqualTo("1.00e+20");
+  }
+
+  @Test
+  void aFailedReadIsAnIoException() {
+    status.set(500);
+    assertThatThrownBy(() -> telemetry.logs("{x=\"y\"}", Instant.EPOCH, Instant.EPOCH, 1))
+        .isInstanceOf(IOException.class)
+        .hasMessage("HTTP 500 from /loki/api/v1/query_range");
+  }
+
+  @Test
+  void anInterruptedReadIsAnIoException() {
+    Thread.currentThread().interrupt();
+    try {
+      assertThatThrownBy(
+              () -> telemetry.series("up", Instant.EPOCH, Instant.EPOCH, Duration.ofMinutes(1)))
+          .isInstanceOf(IOException.class);
+    } finally {
+      Thread.interrupted();
+    }
+  }
+}

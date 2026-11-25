@@ -8,7 +8,7 @@ import java.util.Map;
  * that includes a value shared with code (the critics' answer format, a test cap, the icon list)
  * names it as {@code {{NAME}}}, filled in here; {@code %s} placeholders stay for {@code formatted}.
  */
-final class Prompts {
+public final class Prompts {
 
   private Prompts() {}
 
@@ -19,7 +19,7 @@ final class Prompts {
    * @return the text
    * @throws IllegalStateException when there is no such prompt
    */
-  static String text(final String path) {
+  public static String text(final String path) {
     return text(path, Map.of());
   }
 
@@ -31,7 +31,7 @@ final class Prompts {
    * @return the text
    * @throws IllegalStateException when there is no such prompt, or a name isn't in it
    */
-  static String text(final String path, final Map<String, String> values) {
+  public static String text(final String path, final Map<String, String> values) {
     String text = Templates.resource("/prompts/" + path);
     for (final Map.Entry<String, String> e : values.entrySet()) {
       final String token = "{{" + e.getKey() + "}}";

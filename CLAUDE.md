@@ -122,6 +122,9 @@ src/main/java/com/lantz/gitagent/
 │   │                              issues and app requests one at a time on the long-jobs thread
 │   └── WriteBackRunner.java       Runs a job with fix_issue / document_file / add_unit_tests /
 │                                  generate_with_plan
+├── alerts/                        Grafana alerts → explained issues (cluster-build#13): AlertController
+│                                  (POST /api/alerts), Alert, AlertScope, AlertDiagnosis, Telemetry
+│                                  (Loki, Prometheus), AlertSettings (git-agent.alerts.*)
 ├── status/
 │   ├── ToolRunTracker.java        In-memory in-flight map + last 50 finished runs; track() wraps a
 │   │                              call, passes result/exception through; parses the report's
@@ -542,6 +545,40 @@ failed, declined, no-log); `gitagent_app_build_rounds{type,outcome}` and
 `gitagent_model_duration_seconds{role}`, the role from each model bean's own
 `RunRecordingListener.forRole` (planner, coder, repair, escalation, critic1, critic2). Writing never fails a run: an I/O error is
 logged once and that run isn't recorded.
+
+## Alerts into issues (cluster-build#13)
+
+Grafana's webhook contact point `diagnose` (cluster-build `ops/monitoring/grafana/alerts.py`) posts
+every alert to `POST /api/alerts` with `Authorization: Bearer <token>`, the token in
+`git-agent.alerts.token-file` (`~/ai-env/git-agent/alerts-token`, written by alerts.py). Package
+`alerts`; plan: cluster-build `docs/Alert_Diagnosis_Plan.md`.
+
+- `AlertController` answers 202 at once (404 while `git-agent.alerts.enabled=false`, 503 without a
+  token file, 401 for a wrong token, 400 for a body that isn't JSON; the body is read as a String
+  and parsed with Jackson 2, since Spring MVC here is on Jackson 3). `Alert.of` reads the webhook's
+  alerts; a repeated one (same series, start, status) is dropped.
+- `AlertDiagnosis` works them on its own `alerts` thread, one at a time, each a run of tool
+  `diagnose_alert` (status page, run records):
+  - **Repo** (`AlertScope.repo`): the rule's own `repo` label, else
+    `git-agent.alerts.repos.<service>`, else `default-repo` (cluster-build). The service is the
+    first of the labels `service`, `node`, `application`, `job` (`router` read as `ai-router`).
+  - **Its issue:** an open issue labelled `git-agent.alerts.label` (`bug`) whose text has
+    `<!-- alert=<rule>/<scope> -->`.
+  - **Resolved:** a comment on that issue ("Resolved at …, after N minutes"); nothing else.
+  - **Firing:** the logs (`Telemetry.logs`, Loki: the service's warnings and errors from
+    `log-window` (30 min) before the start, or all its lines when fewer than 50; at most
+    `max-log-lines`; repeats folded, secrets masked, lines cut to 500 characters, the newest 30,000
+    characters kept), a few series (`Telemetry.series`, Prometheus, the last hour every 5 minutes:
+    probe, `up`, restarts, heap, `ollama_up`, the host's memory pressure and disk), then one call to
+    `escalationChatModel` (gpt-oss, background) with `prompts/alert-diagnosis/diagnose.txt`. The
+    data is fenced as data; the model has no tools. The answer (What happened, Likely cause,
+    Evidence, What to check next, Confidence) becomes a new issue with the evidence folded under
+    it, or a "Fired again" comment on the open one.
+  - **Limits:** within `quiet-period` (12 h) after a diagnosis, the same alert only gets a short
+    "Fired again" comment; past `max-per-hour` (6) model calls in an hour, a new alert is filed
+    without a diagnosis. Nothing is fixed: the issue isn't labelled `git-agent`.
+- `gitagent_alerts_total{rule, outcome}` (diagnosed, commented, resolved, skipped, failed).
+- Not built: a catch-up at startup for alerts that fired while git-agent was down.
 
 ## Sandbox (git-agent#12)
 
