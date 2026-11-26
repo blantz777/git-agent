@@ -28,7 +28,7 @@ class BootMigrationTest {
     assertThat(BootMigration.buildFile(BUILD, "4.2.0"))
         .contains("id(\"org.springframework.boot\") version \"4.2.0\"")
         .contains("\"org.springframework.boot:spring-boot-starter-webmvc\"")
-        .contains("springdoc-openapi-starter-webmvc-ui:3.2.0\"")
+        .contains("springdoc-openapi-starter-webmvc-ui:3.2.1\"")
         .contains(
             "    testImplementation(\"org.springframework.boot:spring-boot-starter-webmvc-test\")\n"
                 + "    testImplementation(\"org.springframework.boot:"

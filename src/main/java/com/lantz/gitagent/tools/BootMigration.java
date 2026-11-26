@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 final class BootMigration {
 
   /** springdoc's line for Boot 4 (3.x; 2.x is built on Boot 3). */
-  static final String SPRINGDOC_VERSION = "3.2.0";
+  static final String SPRINGDOC_VERSION = "3.2.1";
 
   private static final Pattern BOOT_PLUGIN =
       Pattern.compile("(id\\(\"org\\.springframework\\.boot\"\\)\\s*version\\s*\")[^\"]+(\")");

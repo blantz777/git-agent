@@ -1765,7 +1765,7 @@ public class GitAgentProperties {
             + "react-icons@5.4.0,lucide-react@0.468.0,clsx@2.1.1,uuid@11.0.3,"
             + "@vitejs/plugin-react@6.3.0,@testing-library/dom@10.4.2,"
             + "@testing-library/jest-dom@8.0.0,@testing-library/react@16.3.3,"
-            + "@testing-library/user-event@14.5.2,@types/node@22.20.7,@vitest/ui@5.1.2,"
+            + "@testing-library/user-event@14.6.13,@types/node@22.20.7,@vitest/ui@5.1.2,"
             + "@vitest/coverage-v8@5.1.2";
 
     /**

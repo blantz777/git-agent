@@ -2,7 +2,7 @@ plugins {
     java
     id("org.springframework.boot") version "{{springBootVersion}}"
     id("io.spring.dependency-management") version "{{dependencyManagementVersion}}"
-    id("com.diffplug.spotless") version "8.10.4"{{jacocoPlugin}}
+    id("com.diffplug.spotless") version "8.12.0"{{jacocoPlugin}}
 }
 
 group = "com.example"
@@ -23,7 +23,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 3.x is the Boot 4 line.
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0")
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
     compileOnly("org.projectlombok:lombok")
     annotationProcessor("org.projectlombok:lombok")
     testCompileOnly("org.projectlombok:lombok")

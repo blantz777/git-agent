@@ -75,7 +75,10 @@ class ScaffoldsTest {
     assertThat(pkg.path("devDependencies").has("@types/node")).isTrue();
     pkg.path("dependencies").forEach(v -> assertThat(v.asText()).doesNotContain("latest"));
     JsonNode tsconfig = new ObjectMapper().readTree(files.get("tsconfig.json"));
-    assertThat(tsconfig.path("compilerOptions").path("baseUrl").asText()).isEqualTo(".");
+    // TypeScript 7 removed baseUrl; paths are relative to the tsconfig (git-agent#24 step 3).
+    assertThat(tsconfig.path("compilerOptions").has("baseUrl")).isFalse();
+    assertThat(tsconfig.path("compilerOptions").path("paths").path("@/*").get(0).asText())
+        .isEqualTo("./src/*");
     assertThat(files.get("vite.config.ts"))
         .contains("http://localhost:8180")
         .contains("setupFiles: './src/setupTests.ts'");
@@ -153,7 +156,7 @@ class ScaffoldsTest {
         .containsKey("src/main/java/com/example/shopapi/config/OpenApiConfig.java")
         .containsKey("src/test/java/com/example/shopapi/OpenApiDocsTest.java");
     assertThat(Scaffolds.files(AppType.BACKEND, VALUES).get("build.gradle.kts"))
-        .contains("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0")
+        .contains("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
         // Run 67: a file google-java-format can't parse is left to javac, which says what's wrong.
         .contains("suppressLintsFor { step = \"google-java-format\" }");
     assertThat(Scaffolds.notes(AppType.BACKEND, VALUES)).contains("/swagger-ui.html");

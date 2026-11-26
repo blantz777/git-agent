@@ -237,11 +237,11 @@ the build output.
 | `type` value | Stack scaffolded | Repo suffix (multi-type) | Build check |
 |---|---|---|---|
 | `react` | Vite 8 + React 19 + TypeScript, React Router 7, Vitest 5, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
-| `react-native` (`reactnative`, `mobile`) | Expo SDK 58 + TypeScript + Expo Router, in the workspace's `apps/mobile` | `-app` (shared with the web app) | root install + core check + `tsc --noEmit` + Jest (coverage gate) + `expo export --platform ios`, on Node 22 |
+| `react-native` (`reactnative`, `mobile`) | Expo SDK 58 + TypeScript + Expo Router, in the workspace's `apps/mobile` | `-app` (shared with the web app) | root install + core check + `tsc --noEmit` + Jest (coverage gate) + `expo export --platform ios --no-bytecode`, on Node 22 |
 | `backend` (`api`, `server`, `spring`) | Spring Boot 4.2.0 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
 
 **Generated apps on Spring Boot 4 (since 2026-11-22; before: 3.5.16).** The backend scaffold has
-`spring-boot-starter-webmvc`, `-validation`, `-data-jpa`, springdoc 3.2.0, and the test starters
+`spring-boot-starter-webmvc`, `-validation`, `-data-jpa`, springdoc 3.2.1, and the test starters
 `spring-boot-starter-webmvc-test` and `spring-boot-starter-data-jpa-test` (Boot 4 split the test
 slices into modules). Models trained on Boot 3 get Boot 4 wrong in known ways, so:
 - the backend's stack notes add `AppGenerator.BOOT4_NOTES` (test-slice packages, MockMvc's own
@@ -258,7 +258,7 @@ slices into modules). Models trained on Boot 3 get Boot 4 wrong in known ways, s
   `ImportFixer` already finds a moved class (`WebMvcTest`, `DataJpaTest`) on the app's classpath.
 - **enhance_app moves a Boot 3 backend to Boot 4 first** (`EnhanceAppTool.migrateToBoot4`,
   `BootMigration`): before planning, it rewrites the build file (plugin version, `-webmvc`,
-  springdoc 3.2.0, the two test starters) and the Java files (test-slice packages, `@MockitoBean`,
+  springdoc 3.2.1, the two test starters) and the Java files (test-slice packages, `@MockitoBean`,
   Jackson 3 imports, `JacksonException`, the Jackson 2 `JavaTimeModule`/`WRITE_DATES_AS_TIMESTAMPS`
   setup dropped), then builds with only the model-free fixes (`AppGenerator.buildWithoutModel`).
   A passing build is committed on its own (`build: Spring Boot 3.5.16 → 4.2.0 [git-agent]`), so
@@ -283,7 +283,12 @@ Istanbul, so a change handler or a `.map` callback that never runs now counts, w
 counted the whole JSX block as covered (the kitchen sample read 99% on Vitest 2, 84% on Vitest 5,
 with the same tests). The templates' tests were raised to match: each form page's test changes every
 field by its type (`CrudWeb.CHANGE_FIELD`: checkbox clicked, select moved, date/number/text
-typed), and the App test routes one custom page (kitchen 97%, tasks 98%).
+typed), and the App test routes one custom page (kitchen 97%, tasks 98%). Step 3: TypeScript 7.0.2 (the native
+compiler; per-platform binaries as optional dependencies, so it installs with `--ignore-scripts`)
+in the web app and the mobile app; TypeScript 7 removed `baseUrl`, so the web tsconfig's `paths`
+start with `./` (`"@/*": ["./src/*"]`) and the React notes say so; `@testing-library/user-event`
+14.6.13; the backend's Spotless 8.12.0 and springdoc 3.2.1 (`BootMigration` too). React stays
+19.3.0, the mobile app's React Native version, so both apps share one React.
 
 **create_app's flow (since 2026-11-16).** Each step is its own small class, so it can be read and
 tested on its own:
@@ -373,8 +378,9 @@ tested on its own:
    - **Builds:** in a workspace, an app's build installs at the root, then checks the core (`tsc`,
      Vitest; `create-app.core-check`), then the app. The mobile build (`mobile-build-command`) runs
      on Node 22 from nvm (Expo 58 needs 22.13+; the PATH's Node 20 builds the web app):
-     type-check, Jest with the coverage gate, and `expo export --platform ios`, which bundles the app
-     without a simulator.
+     type-check, Jest with the coverage gate, and `expo export --platform ios --no-bytecode`, which
+     bundles the app without a simulator (no Hermes bytecode: the sandbox VM is arm64 Linux, and
+     hermes-compiler ships only an x86-64 Linux `hermesc`, so runs 78 and 80 failed there).
    - **One commit per repo:** apps sharing a repo are scaffolded one after the other and committed
      together; repos still run in parallel (`scaffoldAll`).
    - `enhance_app` expands a workspace repo into its app folders and changes each as a single app,
@@ -392,7 +398,7 @@ tested on its own:
      self-reference): core 100% lines, web 99%, mobile 98%, the iOS bundle exported.
 
 9. **The API documents itself** (git-agent#3, 2026-11-20). The backend scaffold adds springdoc
-   (`springdoc-openapi-starter-webmvc-ui` 3.2.0, the Boot 4 line; 2.9.1 for Boot 3.5 apps) and `config/OpenApiConfig`:
+   (`springdoc-openapi-starter-webmvc-ui` 3.2.1, the Boot 4 line; 2.9.1 for Boot 3.5 apps) and `config/OpenApiConfig`:
    Swagger UI at `/swagger-ui.html`, the spec at `/v3/api-docs`, checked by the scaffold's
    `OpenApiDocsTest`. `OpenApiAnnotations.annotate` gives a `@RestController` its `@Tag` and each
    mapping method its `@Operation` (a summary from the method: "List meal plans", "Get a meal plan";
