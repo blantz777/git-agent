@@ -164,7 +164,7 @@ class BuildRepairsTest {
         "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@vitejs/plugin-react' imported from"
             + " /x/vite.config.ts.timestamp-1.mjs\n";
     BuildRepairs.missingPackages(out, files);
-    assertThat(files.get("package.json")).contains("\"@vitejs/plugin-react\" : \"4.3.4\"");
+    assertThat(files.get("package.json")).contains("\"@vitejs/plugin-react\" : \"6.3.0\"");
   }
 
   @Test
@@ -381,7 +381,7 @@ class BuildRepairsTest {
     ImportFixer.Fixes fixes = BuildRepairs.unknownPackages(out, files);
     assertThat(fixes.changed()).containsOnlyKeys("package.json");
     assertThat(files.get("package.json"))
-        .contains("\"@vitest/ui\" : \"2.1.8\"")
+        .contains("\"@vitest/ui\" : \"5.1.2\"")
         .contains("\"vite\" : \"^9.9.9\"")
         .contains("\"react-router-dom\" : \"^6\"")
         .doesNotContain("latest")
@@ -389,7 +389,7 @@ class BuildRepairsTest {
         .doesNotContain("vitest-ui")
         .doesNotContain("\"react-router\"");
     assertThat(fixes.notes()).hasSize(2);
-    assertThat(fixes.notes().get(0)).contains("removed nope-pkg").contains("@vitest/ui 2.1.8");
+    assertThat(fixes.notes().get(0)).contains("removed nope-pkg").contains("@vitest/ui 5.1.2");
     assertThat(fixes.notes().get(1))
         .startsWith(BuildRepairs.NOT_ADDED + "vite@^9.9.9 (npm couldn't install");
     assertThat(BuildRepairs.unknownPackages(out, files).changed()).isEmpty();
@@ -448,7 +448,7 @@ class BuildRepairsTest {
         new LinkedHashMap<>(
             Map.of("package.json", "{\"devDependencies\": {\"testing-library-react\": \"next\"}}"));
     BuildRepairs.unknownPackages(out, custom);
-    assertThat(custom.get("package.json")).contains("\"@testing-library/react\" : \"16.1.0\"");
+    assertThat(custom.get("package.json")).contains("\"@testing-library/react\" : \"16.3.3\"");
     assertThat(BuildRepairs.unknownPackages(out, new LinkedHashMap<>()).changed()).isEmpty();
     Map<String, String> ok = new LinkedHashMap<>(Map.of("package.json", "{}"));
     assertThat(BuildRepairs.unknownPackages(null, ok).changed()).isEmpty();

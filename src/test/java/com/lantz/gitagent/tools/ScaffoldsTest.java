@@ -226,7 +226,7 @@ class ScaffoldsTest {
         .doesNotContain("coverage:")
         .doesNotContain("{{")
         .contains("css: { modules: { classNameStrategy: 'non-scoped' } },");
-    assertThat(plain.get("package.json")).contains("\"@vitest/coverage-v8\": \"2.1.8\"");
+    assertThat(plain.get("package.json")).contains("\"@vitest/coverage-v8\": \"5.1.2\"");
     Scaffolds.Values gated =
         new Scaffolds.Values("shop-web", 8180, "", "4.2.0", "1.1.7", 21, 0.0, 0.6);
     assertThat(Scaffolds.files(AppType.REACT, gated).get("vite.config.ts"))

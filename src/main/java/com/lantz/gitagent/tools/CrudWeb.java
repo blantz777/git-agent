@@ -959,6 +959,46 @@ final class CrudWeb {
       };
     }
 
+    /**
+     * Changes one form control by its type (a checkbox clicked, a select moved to another option, a
+     * date, number or text typed), so a test can run every field's change handler (git-agent#24:
+     * Vitest 4+ counts each handler that never runs, and a form with a field of every type left the
+     * web app under its coverage gate).
+     */
+    static final String CHANGE_FIELD =
+        """
+        function sampleValue(type: string): string {
+          switch (type) {
+            case 'number':
+              return '3';
+            case 'date':
+              return '2026-01-02';
+            case 'datetime-local':
+              return '2026-01-02T03:04';
+            case 'time':
+              return '03:04';
+            case 'email':
+              return 'someone@example.com';
+            case 'url':
+              return 'https://example.com';
+            default:
+              return 'Changed';
+          }
+        }
+
+        function changeField(field: Element) {
+          if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+            fireEvent.click(field);
+          } else if (field instanceof HTMLSelectElement) {
+            const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+            if (other) fireEvent.change(field, { target: { value: other.value } });
+          } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+            const type = field instanceof HTMLInputElement ? field.type : 'text';
+            fireEvent.change(field, { target: { value: sampleValue(type) } });
+          }
+        }
+        """;
+
     String formPageTest() {
       Set<String> refs = refEntities();
       StringBuilder mocks = new StringBuilder();
@@ -1043,7 +1083,9 @@ final class CrudWeb {
           + path
           + "\" element={<p>Back to the list</p>} />\n      </Routes>\n    </MemoryRouter>,\n"
           + "  );\n}\n\nfunction submit() {\n  fireEvent.submit(document.querySelector('form')!);\n"
-          + "}\n\ndescribe('"
+          + "}\n\n"
+          + CHANGE_FIELD
+          + "\ndescribe('"
           + name
           + "FormPage', () => {\n  beforeEach(() => {\n    vi.resetAllMocks();\n"
           + ready
@@ -1079,6 +1121,22 @@ final class CrudWeb {
           + "    submit();\n\n    await waitFor(() => expect(update"
           + name
           + ").toHaveBeenCalledWith(1, expect.anything()));\n  });\n\n"
+          + "  it('takes a change to every field', async () => {\n    vi.mocked(get"
+          + name
+          + ").mockResolvedValue(sample"
+          + name
+          + "(1));\n    vi.mocked(update"
+          + name
+          + ").mockResolvedValue(sample"
+          + name
+          + "(1));\n    renderAt('"
+          + path
+          + "/1/edit');\n\n"
+          + shown
+          + "    document.querySelectorAll('form input, form select, form textarea')"
+          + ".forEach(changeField);\n    submit();\n\n    await waitFor(() => expect(update"
+          + name
+          + ").toHaveBeenCalled());\n  });\n\n"
           + "  it('shows why saving failed', async () => {\n    vi.mocked(create"
           + name
           + ").mockRejectedValue(new Error('Not valid'));\n    renderAt('"
@@ -1739,6 +1797,7 @@ final class CrudWeb {
         + "import { MemoryRouter } from 'react-router-dom';\nimport { afterEach, beforeEach,"
         + " describe, expect, it, vi } from 'vitest';\nimport { App, AppRoutes } from './App';\n"
         + "import { dashboardCards } from './customDashboard';\n"
+        + "import { customRoutes } from './customRoutes';\n"
         + imports
         + "\n"
         + mocks
@@ -1760,7 +1819,14 @@ final class CrudWeb {
                         + DomainModel.words(e.plural())
                         + "' })).toBeInTheDocument();\n")
             .collect(Collectors.joining())
-        + "  });\n});\n";
+        + "  });\n\n  it('routes the app\\'s own pages, with a menu entry when labelled', () => {\n"
+        + "    customRoutes.push(\n      { path: '/extra-test-page', element: <p>Extra test page</p>,"
+        + " label: 'Extra test page' },\n      { path: '/hidden-test-page', element: <p>Hidden</p> },\n"
+        + "    );\n    try {\n      render(\n        <MemoryRouter initialEntries={['/extra-test-page']}>\n"
+        + "          <AppRoutes />\n        </MemoryRouter>,\n      );\n\n"
+        + "      expect(screen.getByRole('link', { name: 'Extra test page' })).toBeInTheDocument();\n"
+        + "      expect(screen.getByText('Extra test page', { selector: 'p' })).toBeInTheDocument();\n"
+        + "    } finally {\n      customRoutes.splice(customRoutes.length - 2, 2);\n    }\n  });\n});\n";
   }
 
   // ── Icons and dashboard ───────────────────────────────────────────────────

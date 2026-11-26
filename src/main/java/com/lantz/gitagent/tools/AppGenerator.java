@@ -462,7 +462,10 @@ public class AppGenerator {
   static final String BOOT4_NOTES =
       " This is Spring Boot 4, not 3: @WebMvcTest and @AutoConfigureMockMvc are in"
           + " org.springframework.boot.webmvc.test.autoconfigure, @DataJpaTest is in"
-          + " org.springframework.boot.data.jpa.test.autoconfigure; mock a bean with @MockitoBean"
+          + " org.springframework.boot.data.jpa.test.autoconfigure, but MockMvc itself did not"
+          + " move: MockMvcRequestBuilders (get, post, put, delete) is still in"
+          + " org.springframework.test.web.servlet.request and MockMvcResultMatchers (status,"
+          + " jsonPath) in org.springframework.test.web.servlet.result; mock a bean with @MockitoBean"
           + " (org.springframework.test.context.bean.override.mockito.MockitoBean), never"
           + " @MockBean; test the API with MockMvc, not TestRestTemplate. JSON is Jackson 3:"
           + " ObjectMapper is tools.jackson.databind.ObjectMapper and its exceptions are"
@@ -474,7 +477,7 @@ public class AppGenerator {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     return switch (type) {
       case REACT ->
-          "Vite 5 + React 19 + TypeScript (strict). Functional components and React hooks. Import"
+          "Vite 8 + React 19 + TypeScript (strict). Functional components and React hooks. Import"
               + " src/ modules with the @/ alias or relative paths. Use named exports (export"
               + " function Name) and import them by name. Every package you import is in package.json,"
               + " and every local module you import is a file in the plan. Style with CSS modules"

@@ -676,7 +676,9 @@ final class AppDocs {
       rules.add(
           "Spring Boot 4: `@WebMvcTest`/`@AutoConfigureMockMvc` are in"
               + " `org.springframework.boot.webmvc.test.autoconfigure`, `@DataJpaTest` in"
-              + " `org.springframework.boot.data.jpa.test.autoconfigure`; there is no `@MockBean`"
+              + " `org.springframework.boot.data.jpa.test.autoconfigure`, but `MockMvcRequestBuilders`"
+              + " and `MockMvcResultMatchers` stay in `org.springframework.test.web.servlet.request`"
+              + " and `.result`; there is no `@MockBean`"
               + " or `TestRestTemplate`. JSON is Jackson 3: `tools.jackson.databind.ObjectMapper`,"
               + " `JacksonException` (unchecked); the annotations stay in"
               + " `com.fasterxml.jackson.annotation`.");

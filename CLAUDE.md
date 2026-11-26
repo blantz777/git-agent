@@ -236,7 +236,7 @@ the build output.
 
 | `type` value | Stack scaffolded | Repo suffix (multi-type) | Build check |
 |---|---|---|---|
-| `react` | Vite 5 + React 19 + TypeScript, React Router 7, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
+| `react` | Vite 8 + React 19 + TypeScript, React Router 7, Vitest 5, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
 | `react-native` (`reactnative`, `mobile`) | Expo SDK 58 + TypeScript + Expo Router, in the workspace's `apps/mobile` | `-app` (shared with the web app) | root install + core check + `tsc --noEmit` + Jest (coverage gate) + `expo export --platform ios`, on Node 22 |
 | `backend` (`api`, `server`, `spring`) | Spring Boot 4.2.0 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
 
@@ -244,7 +244,9 @@ the build output.
 `spring-boot-starter-webmvc`, `-validation`, `-data-jpa`, springdoc 3.2.0, and the test starters
 `spring-boot-starter-webmvc-test` and `spring-boot-starter-data-jpa-test` (Boot 4 split the test
 slices into modules). Models trained on Boot 3 get Boot 4 wrong in known ways, so:
-- the backend's stack notes add `AppGenerator.BOOT4_NOTES` (test-slice packages, `@MockitoBean`
+- the backend's stack notes add `AppGenerator.BOOT4_NOTES` (test-slice packages, MockMvc's own
+  `MockMvcRequestBuilders`/`MockMvcResultMatchers` unmoved (run 79 imported them from a package that
+  doesn't exist), `@MockitoBean`
   not `@MockBean`, MockMvc not `TestRestTemplate`, Jackson 3: `tools.jackson.databind.ObjectMapper`,
   `JacksonException`, annotations still `com.fasterxml.jackson.annotation`), and the app's
   CLAUDE.md gets the same rule (`AppDocs.backendConventions`);
@@ -269,6 +271,19 @@ Checked: `CrudSampleTest`'s four sample APIs (clinic, kitchen, meals, tasks) bui
 of an app>`) migrated copies of herb-garden-api and vet-clinic-app-api (both 3.5.16), which built
 on 4.2.0 with all 60 and 122 tests passing and no fix needed. A full create_app or enhance_app run
 with the models on Boot 4 is still to do.
+
+**Scaffold versions (git-agent#24, 2026-11-25).** Renovate leaves the scaffolds alone; they move
+on purpose, a step at a time, each checked by building `CrudSampleTest`'s samples and a create_app
+run. Step 1: React 19.3.0 (web and mobile share one React at the workspace root) and React Router 7
+(`react-router-dom` 7.18.7). Step 2: Vite 8.3.8 with `@vitejs/plugin-react` 6.3.0, Vitest 5.1.2
+with `@vitest/coverage-v8`, jsdom 31.0.1, jest-dom 8.0.0, `@types/node` 22.20.7; they need Node
+22.12+, so `create-app.extra-path` puts nvm's Node 22 first (the sandbox VM has 22.23.2). **Vitest
+4+ measures coverage differently:** V8 coverage is mapped through the source's AST and agrees with
+Istanbul, so a change handler or a `.map` callback that never runs now counts, where Vitest 2
+counted the whole JSX block as covered (the kitchen sample read 99% on Vitest 2, 84% on Vitest 5,
+with the same tests). The templates' tests were raised to match: each form page's test changes every
+field by its type (`CrudWeb.CHANGE_FIELD`: checkbox clicked, select moved, date/number/text
+typed), and the App test routes one custom page (kitchen 97%, tasks 98%).
 
 **create_app's flow (since 2026-11-16).** Each step is its own small class, so it can be read and
 tested on its own:

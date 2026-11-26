@@ -644,7 +644,7 @@ class CreateAppToolTest {
           .contains("Declarations of the other files")
           .contains("--- package.json")
           .contains("=== FILE: package.json ===")
-          .contains("Tech stack: Vite 5 + React 19")
+          .contains("Tech stack: Vite 8 + React 19")
           .contains("proxies /api to the backend at http://localhost:8180")
           .contains("Already written for you")
           .doesNotContain("API contract");
