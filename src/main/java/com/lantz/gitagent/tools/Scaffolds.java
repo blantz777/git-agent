@@ -158,7 +158,7 @@ final class Scaffolds {
               + " (io.swagger.v3.oas.annotations), added for you if you leave them out.";
       case REACT ->
           "Already written for you (do not list or rewrite them): package.json (react, react-dom,"
-              + " React 19, react-router-dom 7, vite, vitest, Testing Library with jest-dom, jsdom),"
+              + " React 19, react-router 8 (not react-router-dom), vite, vitest, Testing Library with jest-dom, jsdom),"
               + " tsconfig.json (strict, the @/ alias for src/, Vitest globals), vite.config.ts"
               + " (the /api proxy, Vitest with jsdom and src/setupTests.ts), index.html,"
               + " src/vite-env.d.ts, src/setupTests.ts (jest-dom matchers; stubs for jsdom's"

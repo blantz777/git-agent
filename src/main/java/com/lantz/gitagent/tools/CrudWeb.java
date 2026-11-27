@@ -320,7 +320,7 @@ final class CrudWeb {
       List<Field> columns = e.fields().stream().filter(f -> f.type() != Type.TEXT).toList();
       StringBuilder imports = new StringBuilder();
       imports.append("import { useEffect, useState } from 'react';\n");
-      imports.append("import { Link } from 'react-router-dom';\n");
+      imports.append("import { Link } from 'react-router';\n");
       imports
           .append("import { delete")
           .append(name)
@@ -554,7 +554,7 @@ final class CrudWeb {
       }
       String rowText = labelText(model, e, 1);
       return "import { fireEvent, render, screen, waitFor } from '@testing-library/react';\n"
-          + "import { MemoryRouter } from 'react-router-dom';\nimport { beforeEach, describe,"
+          + "import { MemoryRouter } from 'react-router';\nimport { beforeEach, describe,"
           + " expect, it, vi } from 'vitest';\n"
           + imports
           + "import { "
@@ -621,7 +621,7 @@ final class CrudWeb {
       Set<String> refs = refEntities();
       StringBuilder imports = new StringBuilder();
       imports.append("import { useEffect, useState, type FormEvent } from 'react';\n");
-      imports.append("import { Link, useNavigate, useParams } from 'react-router-dom';\n");
+      imports.append("import { Link, useNavigate, useParams } from 'react-router';\n");
       imports
           .append("import { create")
           .append(name)
@@ -645,7 +645,7 @@ final class CrudWeb {
           // A reference to its own kind: the list comes from the same module.
           imports.setLength(0);
           imports.append("import { useEffect, useState, type FormEvent } from 'react';\n");
-          imports.append("import { Link, useNavigate, useParams } from 'react-router-dom';\n");
+          imports.append("import { Link, useNavigate, useParams } from 'react-router';\n");
           imports
               .append("import { create")
               .append(name)
@@ -1059,7 +1059,7 @@ final class CrudWeb {
                   + labelText(model, e, 1)
                   + "')).length).toBeGreaterThan(0);\n";
       return "import { fireEvent, render, screen, waitFor } from '@testing-library/react';\n"
-          + "import { MemoryRouter, Route, Routes } from 'react-router-dom';\nimport {"
+          + "import { MemoryRouter, Route, Routes } from 'react-router';\nimport {"
           + " beforeEach, describe, expect, it, vi } from 'vitest';\n"
           + imports
           + "import { "
@@ -1158,7 +1158,7 @@ final class CrudWeb {
       children.forEach(c -> childEntities.add(c.get(0)));
       StringBuilder imports = new StringBuilder();
       imports.append("import { useEffect, useState } from 'react';\n");
-      imports.append("import { Link, useParams } from 'react-router-dom';\n");
+      imports.append("import { Link, useParams } from 'react-router';\n");
       boolean selfChild = childEntities.contains(name);
       imports
           .append("import { get")
@@ -1345,7 +1345,7 @@ final class CrudWeb {
       }
       String firstChild = children.get(0).get(0);
       return "import { render, screen } from '@testing-library/react';\n"
-          + "import { MemoryRouter, Route, Routes } from 'react-router-dom';\nimport {"
+          + "import { MemoryRouter, Route, Routes } from 'react-router';\nimport {"
           + " beforeEach, describe, expect, it, vi } from 'vitest';\n"
           + imports
           + "import { "
@@ -1679,8 +1679,7 @@ final class CrudWeb {
   }
 
   private static String app(DomainModel model, String title) {
-    String firstImport =
-        "import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';\n";
+    String firstImport = "import { BrowserRouter, NavLink, Route, Routes } from 'react-router';\n";
     StringBuilder imports = new StringBuilder(firstImport);
     imports.append("import { customRoutes } from './customRoutes';\n");
     imports.append("import { Icon } from './icons';\n");
@@ -1794,7 +1793,7 @@ final class CrudWeb {
           .append(").mockResolvedValue([]);\n");
     }
     return "import { render, screen } from '@testing-library/react';\n"
-        + "import { MemoryRouter } from 'react-router-dom';\nimport { afterEach, beforeEach,"
+        + "import { MemoryRouter } from 'react-router';\nimport { afterEach, beforeEach,"
         + " describe, expect, it, vi } from 'vitest';\nimport { App, AppRoutes } from './App';\n"
         + "import { dashboardCards } from './customDashboard';\n"
         + "import { customRoutes } from './customRoutes';\n"
@@ -1917,7 +1916,7 @@ final class CrudWeb {
     String recentWords = DomainModel.words(recentPlural).toLowerCase(Locale.ROOT);
     boolean recentDetail = !model.children(recent.name()).isEmpty();
     StringBuilder imports = new StringBuilder("import { useEffect, useState } from 'react';\n");
-    imports.append("import { Link } from 'react-router-dom';\n");
+    imports.append("import { Link } from 'react-router';\n");
     StringBuilder counts = new StringBuilder();
     StringBuilder calls = new StringBuilder();
     StringBuilder results = new StringBuilder();
@@ -2053,7 +2052,7 @@ final class CrudWeb {
     }
     String recentWords = DomainModel.words(recent.plural()).toLowerCase(Locale.ROOT);
     return "import { render, screen } from '@testing-library/react';\n"
-        + "import { MemoryRouter } from 'react-router-dom';\nimport { afterEach, beforeEach,"
+        + "import { MemoryRouter } from 'react-router';\nimport { afterEach, beforeEach,"
         + " describe, expect, it, vi } from 'vitest';\n"
         + imports
         + "import { dashboardCards } from '../customDashboard';\nimport { "

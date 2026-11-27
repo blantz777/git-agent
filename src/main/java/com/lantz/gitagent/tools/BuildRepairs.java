@@ -300,12 +300,18 @@ final class BuildRepairs {
       m.appendTail(out);
       if (!fileNotes.isEmpty()) {
         String next = out.toString();
+        // An app made before git-agent#26 imports from react-router-dom (React Router 7).
+        String module = next.contains("'react-router-dom'") ? "react-router-dom" : "react-router";
         for (String name : List.of("Routes", "Route")) {
           if (!Pattern.compile(
-                  "import[^;]*\\b" + name + "\\b[^;]*from\\s+['\"]react-router-dom['\"]")
+                  "import[^;]*\\b"
+                      + name
+                      + "\\b[^;]*from\\s+['\"]"
+                      + Pattern.quote(module)
+                      + "['\"]")
               .matcher(next)
               .find()) {
-            next = withNamedImport(next, name, "react-router-dom");
+            next = withNamedImport(next, name, module);
           }
         }
         changed.put(path, next);
@@ -314,6 +320,81 @@ final class BuildRepairs {
     }
     files.putAll(changed);
     return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // An import from react-router-dom, and which names it imports.
+  private static final Pattern ROUTER_DOM_IMPORT =
+      Pattern.compile("import\\s*\\{([^}]*)\\}\\s*from\\s*(['\"])react-router-dom\\2;?");
+
+  /** The two names React Router 8 exports from react-router/dom, not react-router. */
+  private static final List<String> DOM_ONLY = List.of("RouterProvider", "HydratedRouter");
+
+  /**
+   * In an app on React Router 8 ({@code package.json} lists {@code react-router}), imports from
+   * {@code react-router-dom}, which v8 no longer has, come from {@code react-router} ({@code
+   * RouterProvider} and {@code HydratedRouter} from {@code react-router/dom}), and a {@code
+   * react-router-dom} entry in {@code package.json} is removed (git-agent#26). Models trained on
+   * React Router 6 and 7 write {@code react-router-dom} by habit; npm still installs its v7
+   * package, whose second router breaks the app at run time. An app on React Router 7 (no {@code
+   * react-router} entry) is left alone.
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes routerDomImports(Map<String, String> files) {
+    String pkg = files.get("package.json");
+    if (pkg == null || !pkg.contains("\"react-router\""))
+      return new ImportFixer.Fixes(Map.of(), List.of());
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      if (!e.getKey().matches(".*\\.(ts|tsx|js|jsx)$")) continue;
+      Matcher m = ROUTER_DOM_IMPORT.matcher(e.getValue());
+      StringBuilder out = new StringBuilder();
+      boolean any = false;
+      while (m.find()) {
+        any = true;
+        List<String> names =
+            java.util.Arrays.stream(m.group(1).split(","))
+                .map(String::strip)
+                .filter(n -> !n.isEmpty())
+                .toList();
+        List<String> dom =
+            names.stream().filter(n -> DOM_ONLY.contains(n.split("\\s")[0])).toList();
+        List<String> rest = names.stream().filter(n -> !dom.contains(n)).toList();
+        String q = m.group(2);
+        List<String> lines = new ArrayList<>();
+        if (!rest.isEmpty()) {
+          lines.add(
+              "import { " + String.join(", ", rest) + " } from " + q + "react-router" + q + ";");
+        }
+        if (!dom.isEmpty()) {
+          lines.add(
+              "import { " + String.join(", ", dom) + " } from " + q + "react-router/dom" + q + ";");
+        }
+        m.appendReplacement(out, Matcher.quoteReplacement(String.join("\n", lines)));
+      }
+      if (any) {
+        m.appendTail(out);
+        changed.put(e.getKey(), out.toString());
+        notes.add(
+            e.getKey() + ": imports from react-router, not react-router-dom (React Router 8)");
+      }
+    }
+    String withoutDom = withoutDependency(pkg, "react-router-dom");
+    if (!withoutDom.equals(pkg)) {
+      changed.put("package.json", withoutDom);
+      notes.add("package.json: removed react-router-dom (React Router 8 is react-router alone)");
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
+  // A dependency's line in package.json, with the comma that joins it to the next or previous one.
+  private static String withoutDependency(String pkg, String name) {
+    String entry = "\"" + Pattern.quote(name) + "\"\\s*:\\s*\"[^\"]*\"";
+    String next = pkg.replaceAll(entry + "\\s*,\\s*", "");
+    return next.equals(pkg) ? pkg.replaceAll("\\s*,\\s*" + entry, "") : next;
   }
 
   // Each component that reads useParams, and the parameterized route the app renders it on.
@@ -877,8 +958,7 @@ final class BuildRepairs {
       Map.of(
           "vitest-ui", "@vitest/ui",
           "testing-library-react", "@testing-library/react",
-          "testing-library-jest-dom", "@testing-library/jest-dom",
-          "react-router", "react-router-dom");
+          "testing-library-jest-dom", "@testing-library/jest-dom");
 
   /**
    * Fixes {@code package.json} entries npm can't install: a package that doesn't exist (404) is

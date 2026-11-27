@@ -13,10 +13,13 @@ for app in $D/*; do
     cov=$(grep -o '<tfoot>.*</tfoot>' $app/build/reports/jacoco/test/html/index.html 2>/dev/null | sed 's/<[^>]*>/ /g' | tr -s ' ' | awk '{print "instr="$5" branch="$9" lines-missed="$12"/"$13}')
     echo "$name: $(tail -1 $D/$name.build.log) $cov"
   elif [ -f $app/package.json ]; then
-    (cd $app && npm install --silent --no-audit --no-fund > ../$name.build.log 2>&1 \
-      && npx --no-install tsc --noEmit -p . >> ../$name.build.log 2>&1 \
-      && npx --no-install vite build --logLevel error >> ../$name.build.log 2>&1 \
-      && NO_COLOR=1 npx --no-install vitest run >> ../$name.build.log 2>&1; echo "rc=$?" >> ../$name.build.log)
+    # A workspace app (apps/web, packages/*) installs at its root and builds in apps/web.
+    web=$app; [ -f $app/apps/web/package.json ] && web=$app/apps/web
+    log=$PWD/$D/$name.build.log; web=$PWD/$web
+    (cd $app && npm install --silent --no-audit --no-fund > $log 2>&1 && cd $web \
+      && npx --no-install tsc --noEmit -p . >> $log 2>&1 \
+      && npx --no-install vite build --logLevel error >> $log 2>&1 \
+      && NO_COLOR=1 npx --no-install vitest run >> $log 2>&1; echo "rc=$?" >> $log)
     echo "$name: $(tail -1 $D/$name.build.log) $(grep -E 'Tests +[0-9]|^All files|Coverage for' $D/$name.build.log | tr -s ' ' | tr '\n' ' ')"
   fi
 done

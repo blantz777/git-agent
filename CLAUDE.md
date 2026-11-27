@@ -236,7 +236,7 @@ the build output.
 
 | `type` value | Stack scaffolded | Repo suffix (multi-type) | Build check |
 |---|---|---|---|
-| `react` | Vite 8 + React 19 + TypeScript, React Router 7, Vitest 5, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
+| `react` | Vite 8 + React 19 + TypeScript, React Router 8 (`react-router`), Vitest 5, in the workspace's `apps/web` | `-app` | root install + core check + `tsc --noEmit` + `vite build` + `vitest run` |
 | `react-native` (`reactnative`, `mobile`) | Expo SDK 58 + TypeScript + Expo Router, in the workspace's `apps/mobile` | `-app` (shared with the web app) | root install + core check + `tsc --noEmit` + Jest (coverage gate) + `expo export --platform ios --no-bytecode`, on Node 22 |
 | `backend` (`api`, `server`, `spring`) | Spring Boot 4.2.0 + Java 21 toolchain + Gradle (Kotlin DSL) | `-api` | `./gradlew build` (compile + tests) |
 
@@ -275,7 +275,15 @@ with the models on Boot 4 is still to do.
 **Scaffold versions (git-agent#24, 2026-11-25).** Renovate leaves the scaffolds alone; they move
 on purpose, a step at a time, each checked by building `CrudSampleTest`'s samples and a create_app
 run. Step 1: React 19.3.0 (web and mobile share one React at the workspace root) and React Router 7
-(`react-router-dom` 7.18.7). Step 2: Vite 8.3.8 with `@vitejs/plugin-react` 6.3.0, Vitest 5.1.2
+(`react-router-dom` 7.18.7), since git-agent#26 (2026-11-27) React Router 8 (`react-router`
+8.5.2: v8 has no `react-router-dom`; everything the templates use comes from `react-router`, and
+the React notes say never to import or list `react-router-dom`). The model-free repair
+`BuildRepairs.routerDomImports` rewrites a stray `react-router-dom` import in a v8 app to
+`react-router` (`RouterProvider`/`HydratedRouter` to `react-router/dom`) and drops it from
+`package.json`; npm would otherwise install v7's package and a second router. Apps made before
+stay on React Router 7 (`enhance_app` doesn't move them; the repair leaves an app without a
+`react-router` entry alone, and `react-router` resolves there too, as `react-router-dom` 7's
+dependency). Step 2: Vite 8.3.8 with `@vitejs/plugin-react` 6.3.0, Vitest 5.1.2
 with `@vitest/coverage-v8`, jsdom 31.0.1, jest-dom 8.0.0, `@types/node` 22.20.7; they need Node
 22.12+, so `create-app.extra-path` puts nvm's Node 22 first (the sandbox VM has 22.23.2). **Vitest
 4+ measures coverage differently:** V8 coverage is mapped through the source's AST and agrees with
@@ -710,7 +718,7 @@ and are exempt; Spock's Apply (`git_apply_files`) writes what you reviewed and i
 comma-separated). The model-free repairs add a package tsc or Node can't find, the real name of a
 misspelt one, or a version for one npm can't match only when it is on the list, at the pinned
 version; any other is left out and the report says "did not add … not on
-git-agent.create-app.npm-allowlist". Seeded with what the repairs added before: react-router-dom,
+git-agent.create-app.npm-allowlist". Seeded with what the repairs added before: react-router (react-router-dom until git-agent#26),
 axios, @tanstack/react-query, date-fns, react-icons, lucide-react, clsx, uuid,
 @vitejs/plugin-react, the Testing Library packages, @types/node and @vitest/ui/coverage-v8, at
 the scaffold's versions. A coder that writes `package.json` itself (a repair round may) is not

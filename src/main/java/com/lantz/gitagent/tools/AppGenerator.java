@@ -495,9 +495,10 @@ public class AppGenerator {
               + " no JSX.Element return types (leave them out, or import type { ReactNode } from"
               + " 'react'); useRef takes an argument (useRef<HTMLInputElement>(null)); a ref is"
               + " an ordinary prop, so no forwardRef; function components have no defaultProps"
-              + " (use default parameter values). React Router 7: import from react-router-dom"
-              + " as in version 6 (BrowserRouter, Routes, Route, Link, NavLink, useNavigate,"
-              + " useParams). TypeScript 7: a tsconfig has no baseUrl (removed) and its paths"
+              + " (use default parameter values). React Router 8: import everything from"
+              + " react-router (BrowserRouter, Routes, Route, Link, NavLink, useNavigate,"
+              + " useParams, MemoryRouter); there is no react-router-dom package, never import"
+              + " or list it. TypeScript 7: a tsconfig has no baseUrl (removed) and its paths"
               + " start with ./ (\"@/*\": [\"./src/*\"]). A custom hook keeps a function argument (a fetcher, a"
               + " callback) in a useRef, never in a dependency array: callers pass a new arrow each"
               + " render. A test of a page that reads useParams renders it on its route: <MemoryRouter"
@@ -2642,6 +2643,7 @@ public class AppGenerator {
                 () -> BuildRepairs.misplacedNamedImports(buildOutput, files)),
             new Repair("jsonPathNumbers", () -> BuildRepairs.jsonPathNumbers(files)),
             new Repair("routeParamsInTests", () -> BuildRepairs.routeParamsInTests(files)),
+            new Repair("routerDomImports", () -> BuildRepairs.routerDomImports(files)),
             new Repair(
                 "ambiguousTextQueries",
                 () -> BuildRepairs.ambiguousTextQueries(buildOutput, files)),

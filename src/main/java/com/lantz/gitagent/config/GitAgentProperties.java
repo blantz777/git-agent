@@ -1761,7 +1761,7 @@ public class GitAgentProperties {
      * version (git-agent#12): {@code name@version}, comma-separated.
      */
     public static final String DEFAULT_NPM_ALLOWLIST =
-        "react-router-dom@7.18.7,axios@1.7.9,@tanstack/react-query@5.62.0,date-fns@4.1.0,"
+        "react-router@8.5.2,axios@1.7.9,@tanstack/react-query@5.62.0,date-fns@4.1.0,"
             + "react-icons@5.4.0,lucide-react@0.468.0,clsx@2.1.1,uuid@11.0.3,"
             + "@vitejs/plugin-react@6.3.0,@testing-library/dom@10.4.2,"
             + "@testing-library/jest-dom@8.0.0,@testing-library/react@16.3.3,"

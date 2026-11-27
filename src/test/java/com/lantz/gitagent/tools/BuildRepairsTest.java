@@ -370,12 +370,10 @@ class BuildRepairsTest {
     files.put(
         "package.json",
         "{\"dependencies\": {\"react\": \"^18\", \"nope-pkg\": \"^1\", \"vite\": \"^9.9.9\"},"
-            + " \"devDependencies\": {\"vitest-ui\": \"^1.6.0\", \"react-router\": \"next\","
-            + " \"react-router-dom\": \"^6\"}}");
+            + " \"devDependencies\": {\"vitest-ui\": \"^1.6.0\", \"react-router-dom\": \"^6\"}}");
     String out =
         "npm error 404 Not Found - GET https://registry.npmjs.org/vitest-ui - Not found\n"
             + "npm error 404 Not Found - GET https://registry.npmjs.org/nope-pkg - Not found\n"
-            + "npm error 404 Not Found - GET https://registry.npmjs.org/react-router - Not found\n"
             + "npm error 404 Not Found - GET https://registry.npmjs.org/@x%2fgone - Not found\n"
             + "npm error notarget No matching version found for vite@^9.9.9.\n";
     ImportFixer.Fixes fixes = BuildRepairs.unknownPackages(out, files);
@@ -513,6 +511,62 @@ class BuildRepairsTest {
   }
 
   @Test
+  void routerDomImports_inAReactRouter8App() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "package.json",
+        "{\"dependencies\": {\"react\": \"19.3.0\", \"react-router\": \"8.5.2\","
+            + " \"react-router-dom\": \"7.18.7\"}}");
+    files.put(
+        "src/App.tsx",
+        "import { BrowserRouter, Routes, Route } from 'react-router-dom';\nexport const A = 1;\n");
+    files.put(
+        "src/main.tsx",
+        "import { RouterProvider, createBrowserRouter } from \"react-router-dom\"\nx();\n");
+    files.put("src/ok.tsx", "import { Link } from 'react-router';\n");
+    files.put("src/styles.css", "import { Link } from 'react-router-dom';\n");
+
+    ImportFixer.Fixes fixes = BuildRepairs.routerDomImports(files);
+
+    assertThat(fixes.changed()).containsOnlyKeys("src/App.tsx", "src/main.tsx", "package.json");
+    assertThat(files.get("src/App.tsx"))
+        .startsWith("import { BrowserRouter, Routes, Route } from 'react-router';\n");
+    assertThat(files.get("src/main.tsx"))
+        .startsWith(
+            "import { createBrowserRouter } from \"react-router\";\n"
+                + "import { RouterProvider } from \"react-router/dom\";\n");
+    assertThat(files.get("package.json"))
+        .contains("\"react-router\": \"8.5.2\"}")
+        .doesNotContain("react-router-dom");
+    assertThat(fixes.notes()).hasSize(3);
+    assertThat(BuildRepairs.routerDomImports(files).changed()).isEmpty();
+  }
+
+  @Test
+  void routerDomImports_dependencyOnlyAndDomOnly() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "package.json",
+        "{\"dependencies\": {\"react-router-dom\": \"7.18.7\", \"react-router\": \"8.5.2\"}}");
+    files.put("src/main.tsx", "import { HydratedRouter } from 'react-router-dom';\n");
+    ImportFixer.Fixes fixes = BuildRepairs.routerDomImports(files);
+    assertThat(files.get("package.json"))
+        .isEqualTo("{\"dependencies\": {\"react-router\": \"8.5.2\"}}");
+    assertThat(files.get("src/main.tsx"))
+        .isEqualTo("import { HydratedRouter } from 'react-router/dom';\n");
+    assertThat(fixes.changed()).hasSize(2);
+  }
+
+  @Test
+  void routerDomImports_leavesAReactRouter7AppAlone() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("package.json", "{\"dependencies\": {\"react-router-dom\": \"7.18.7\"}}");
+    files.put("src/App.tsx", "import { Routes } from 'react-router-dom';\n");
+    assertThat(BuildRepairs.routerDomImports(files).changed()).isEmpty();
+    assertThat(BuildRepairs.routerDomImports(new LinkedHashMap<>()).changed()).isEmpty();
+  }
+
+  @Test
   void routeParamsInTests() {
     Map<String, String> files = new LinkedHashMap<>();
     files.put(
@@ -582,7 +636,7 @@ class BuildRepairsTest {
                 + "      </Routes>\n"
                 + "    </MemoryRouter>,");
     assertThat(files.get(role))
-        .startsWith("import { Routes, Route } from 'react-router-dom';\n")
+        .startsWith("import { Routes, Route } from 'react-router';\n")
         .contains(
             "<MemoryRouter initialEntries={['/roles/3/edit']}><Routes>"
                 + "<Route path=\"/roles/:roleId/edit\" element={<RoleEditPage mode=\"x\" />} />"
