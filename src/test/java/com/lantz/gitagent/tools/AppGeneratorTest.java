@@ -1401,6 +1401,89 @@ import java.util.List;
       assertThat(plannerPrompts).isEmpty();
     }
 
+    private static final String OPTIONAL_BUILD =
+        "dependencies {\n"
+            + "    implementation(\"org.springframework.boot:spring-boot-starter-webmvc\")\n"
+            + "    // git-agent:optional start — just in case\n"
+            + "    implementation(\"org.springframework.boot:spring-boot-starter-restclient\")\n"
+            + "    implementation(\"org.springframework.boot:spring-boot-starter-cache\")\n"
+            + "    implementation(\"org.springframework.boot:spring-boot-starter-mail\")\n"
+            + "    // git-agent:optional end\n"
+            + "}\n";
+
+    private void optionalBuild(String command) throws Exception {
+      Files.writeString(repo.toPath().resolve("build.gradle.kts"), OPTIONAL_BUILD);
+      files.put("build.gradle.kts", OPTIONAL_BUILD);
+      files.put("src/main/java/p/Llm.java", "class Llm { RestClient client; }");
+      props.getCreateApp().setBackendBuildCommand(command);
+    }
+
+    @Test
+    @DisplayName("git-agent#28: a passing backend loses the optional dependencies it doesn't use")
+    void prunesUnusedOptionalDependencies() throws Exception {
+      optionalBuild("true");
+      BuildOutcome out =
+          generator(p -> "", p -> "").buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
+      String build = Files.readString(repo.toPath().resolve("build.gradle.kts"));
+      assertThat(build).isEqualTo(files.get("build.gradle.kts"));
+      assertThat(build)
+          .contains("starter-restclient")
+          .doesNotContain("starter-cache")
+          .doesNotContain("starter-mail")
+          .contains("git-agent:optional start");
+      assertThat(out.report())
+          .isEqualTo(
+              "**Build check:** passed  \n\n**Optional dependencies:** kept"
+                  + " spring-boot-starter-restclient (the code uses them); removed"
+                  + " spring-boot-starter-cache, spring-boot-starter-mail (unused; the build passes"
+                  + " without them)\n");
+    }
+
+    @Test
+    @DisplayName("git-agent#28: one the build needs after all is kept, the others go one at a time")
+    void keepsWhatTheBuildNeeds() throws Exception {
+      optionalBuild("grep -q starter-cache build.gradle.kts");
+      BuildOutcome out =
+          generator(p -> "", p -> "").buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
+      assertThat(files.get("build.gradle.kts")).contains("starter-cache").doesNotContain("mail");
+      assertThat(Files.readString(repo.toPath().resolve("build.gradle.kts")))
+          .isEqualTo(files.get("build.gradle.kts"));
+      assertThat(out.dependencies())
+          .contains("kept spring-boot-starter-cache (the build fails without them)")
+          .contains("removed spring-boot-starter-mail");
+    }
+
+    @Test
+    @DisplayName("git-agent#28: a lone unused one the build needs stays; a web app isn't pruned")
+    void loneNeededAndWebApps() throws Exception {
+      optionalBuild("grep -q starter-mail build.gradle.kts");
+      files.put("src/main/java/p/Cached.java", "@EnableCaching class Cached {}");
+      BuildOutcome out =
+          generator(p -> "", p -> "").buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files);
+      assertThat(files.get("build.gradle.kts")).isEqualTo(OPTIONAL_BUILD);
+      assertThat(out.dependencies())
+          .isEqualTo(
+              "kept spring-boot-starter-restclient, spring-boot-starter-cache (the code uses"
+                  + " them); kept spring-boot-starter-mail (the build fails without them)");
+      props.getCreateApp().setWebBuildCommand("true");
+      BuildOutcome web =
+          generator(p -> "", p -> "").buildAndRepair(spec(AppType.REACT, ""), "", repo, files);
+      assertThat(web.dependencies()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("git-agent#28: a build file without the block, or none at all, is left alone")
+    void noBlock() throws Exception {
+      props.getCreateApp().setBackendBuildCommand("true");
+      files.put("build.gradle.kts", "dependencies {\n}\n");
+      AppGenerator g = generator(p -> "", p -> "");
+      assertThat(g.buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files).dependencies())
+          .isEmpty();
+      files.remove("build.gradle.kts");
+      assertThat(g.buildAndRepair(spec(AppType.BACKEND, ""), "", repo, files).dependencies())
+          .isEmpty();
+    }
+
     @Test
     @DisplayName("fails, then the planner's fixes (write and delete) make it pass")
     void repaired() throws Exception {

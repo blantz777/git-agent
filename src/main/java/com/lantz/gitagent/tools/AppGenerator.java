@@ -274,7 +274,24 @@ public class AppGenerator {
    * @param notes one line per build: what it reached, and what each round did
    */
   record BuildOutcome(
-      BuildVerifier.Result result, int rounds, List<String> touched, List<String> notes) {
+      BuildVerifier.Result result,
+      int rounds,
+      List<String> touched,
+      List<String> notes,
+      String dependencies) {
+
+    /**
+     * An outcome without a dependencies line.
+     *
+     * @param result the last build's result
+     * @param rounds repair rounds run
+     * @param touched files the repairs touched
+     * @param notes one line per build
+     */
+    BuildOutcome(
+        BuildVerifier.Result result, int rounds, List<String> touched, List<String> notes) {
+      this(result, rounds, touched, notes, "");
+    }
 
     /**
      * Returns the report lines: the build summary, the repairs, and the build output on failure.
@@ -298,6 +315,9 @@ public class AppGenerator {
       if (rounds > 0 && !notes.isEmpty()) {
         sb.append("\nRepair rounds:\n");
         notes.forEach(n -> sb.append("- ").append(n).append('\n'));
+      }
+      if (!dependencies.isEmpty()) {
+        sb.append("\n**Optional dependencies:** ").append(dependencies).append('\n');
       }
       return sb.toString();
     }
@@ -541,8 +561,12 @@ public class AppGenerator {
               + " wrapper are added for you; the build has only spring-boot-starter-webmvc,"
               + " spring-boot-starter-validation, spring-boot-starter-data-jpa, H2 (runtime),"
               + " springdoc-openapi and the test starters spring-boot-starter-webmvc-test and"
-              + " spring-boot-starter-data-jpa-test, plus Lombok (main and tests), so use no other"
-              + " library."
+              + " spring-boot-starter-data-jpa-test, plus Lombok (main and tests). Also there, for"
+              + " when the app needs them: spring-boot-starter-restclient (inject RestClient.Builder"
+              + " for HTTP calls to another service), spring-boot-starter-cache (@EnableCaching,"
+              + " @Cacheable), spring-boot-starter-aspectj (@Aspect), spring-boot-starter-mail"
+              + " (JavaMailSender) and commons-lang3; the ones the app doesn't use are removed"
+              + " after the build. Use no other library."
               + (isBoot4(bootVersion) ? BOOT4_NOTES : "")
               + " Use Lombok wherever it fits: @Data on entities, @RequiredArgsConstructor for"
               + " injected final fields, @Getter/@Setter, @Builder, @Slf4j; DTOs stay records."
@@ -914,14 +938,16 @@ public class AppGenerator {
   }
 
   // What every coder answer gets, without a model: a frontend file's relative imports of the
-  // core's modules go to @app/core (git-agent#5); a backend controller gets its OpenAPI annotations
-  // (git-agent#3).
+  // core's modules go to @app/core (git-agent#5) and its client paths lose a doubled /api
+  // (git-agent#29); a backend controller gets its OpenAPI annotations (git-agent#3).
   private String toCore(Spec spec, String path, String content) {
     if (spec.type() == AppType.BACKEND) {
       return path.endsWith(".java") ? OpenApiAnnotations.annotate(content) : content;
     }
     Map<String, String> core = coreFiles(spec);
-    return core.isEmpty() ? content : Workspace.coreImports(path, content, core.keySet());
+    return core.isEmpty()
+        ? content
+        : Workspace.undoubledApiPaths(path, Workspace.coreImports(path, content, core.keySet()));
   }
 
   private String filePrompt(
@@ -2404,7 +2430,89 @@ public class AppGenerator {
           withoutModel(
               spec, repoDir, command, files, result, touched, notes, "after round " + round);
     }
-    return new BuildOutcome(result, round, touched, notes);
+    BuildOutcome out = new BuildOutcome(result, round, touched, notes);
+    return spec.type() == AppType.BACKEND && result.status() == BuildVerifier.Status.PASSED
+        ? pruneOptional(spec, repoDir, command, files, out)
+        : out;
+  }
+
+  /**
+   * Takes the scaffold's optional dependencies the app doesn't use out of its build file
+   * (git-agent#28): one a source names is kept; the rest are tried out together, and when the build
+   * (tests included) fails without them, one at a time. A dependency is left out only when the app
+   * still builds and passes without it.
+   *
+   * @param spec the app
+   * @param repoDir the repo root
+   * @param command the build command
+   * @param files the project's files, updated
+   * @param out the passing build's outcome
+   * @return the outcome with a line naming what was kept and what was removed
+   */
+  BuildOutcome pruneOptional(
+      Spec spec, File repoDir, String command, Map<String, String> files, BuildOutcome out) {
+    String build = files.get("build.gradle.kts");
+    Map<String, String> listed = build == null ? Map.of() : OptionalDependencies.listed(build);
+    if (listed.isEmpty()) {
+      return out;
+    }
+    List<String> used = new ArrayList<>();
+    List<String> candidates = new ArrayList<>();
+    for (String a : listed.keySet()) {
+      if (OptionalDependencies.used(a, files)) {
+        used.add(a);
+      } else {
+        candidates.add(a);
+      }
+    }
+    List<String> removed = new ArrayList<>();
+    List<String> needed = new ArrayList<>();
+    if (!candidates.isEmpty()) {
+      if (passesWithout(spec, repoDir, command, files, candidates, listed)) {
+        removed.addAll(candidates);
+      } else if (candidates.size() > 1) {
+        for (String a : candidates) {
+          (passesWithout(spec, repoDir, command, files, List.of(a), listed) ? removed : needed)
+              .add(a);
+        }
+      } else {
+        needed.addAll(candidates);
+      }
+    }
+    List<String> parts = new ArrayList<>();
+    if (!used.isEmpty()) {
+      parts.add("kept " + String.join(", ", used) + " (the code uses them)");
+    }
+    if (!needed.isEmpty()) {
+      parts.add("kept " + String.join(", ", needed) + " (the build fails without them)");
+    }
+    if (!removed.isEmpty()) {
+      parts.add(
+          "removed " + String.join(", ", removed) + " (unused; the build passes without them)");
+    }
+    return new BuildOutcome(
+        out.result(), out.rounds(), out.touched(), out.notes(), String.join("; ", parts));
+  }
+
+  // Builds without the given optional dependencies; keeps the change only if the build passes.
+  private boolean passesWithout(
+      Spec spec,
+      File repoDir,
+      String command,
+      Map<String, String> files,
+      List<String> artifacts,
+      Map<String, String> listed) {
+    String before = files.get("build.gradle.kts");
+    String after =
+        OptionalDependencies.without(before, artifacts.stream().map(listed::get).toList());
+    files.put("build.gradle.kts", after);
+    writeFiles(Map.of("build.gradle.kts", after), repoDir);
+    if (appBuild(spec, repoDir, command, files).status() == BuildVerifier.Status.PASSED) {
+      return true;
+    }
+    files.put("build.gradle.kts", before);
+    writeFiles(Map.of("build.gradle.kts", before), repoDir);
+    return false;
   }
 
   /**
@@ -2636,6 +2744,8 @@ public class AppGenerator {
                         ? NO_FIXES
                         : importFixer.fix(buildOutput, files, repoDir, spec.javaPackage())),
             new Repair("trailingProse", () -> BuildRepairs.trailingProse(files)),
+            new Repair(
+                "missingStarters", () -> OptionalDependencies.missingStarters(buildOutput, files)),
             new Repair("cssModuleImports", () -> BuildRepairs.cssModuleImports(files)),
             new Repair("jsxInTs", () -> BuildRepairs.jsxInTs(buildOutput, files)),
             new Repair(

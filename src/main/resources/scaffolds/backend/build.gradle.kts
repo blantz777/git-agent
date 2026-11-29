@@ -24,6 +24,14 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 3.x is the Boot 4 line.
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+    // git-agent:optional start — there just in case; git-agent removes the ones the app doesn't
+    // use once it builds (git-agent#28). Only starters that do nothing until code uses them.
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-cache")
+    implementation("org.springframework.boot:spring-boot-starter-aspectj")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
+    implementation("org.apache.commons:commons-lang3")
+    // git-agent:optional end
     compileOnly("org.projectlombok:lombok")
     annotationProcessor("org.projectlombok:lombok")
     testCompileOnly("org.projectlombok:lombok")

@@ -148,6 +148,27 @@ final class Workspace {
     return out.toString();
   }
 
+  // request<T>('/api/…' — the core client's path argument, starting with the base it already adds.
+  private static final Pattern DOUBLED_API =
+      Pattern.compile("(\\brequest\\s*(?:<[^()]*>)?\\s*\\(\\s*)(['\"`])/api(?=[/'\"`?])");
+
+  /**
+   * A file that calls the core client with paths starting with {@code /api} gets them without it:
+   * the client already puts its base ({@code /api}, or a URL ending in {@code /api} on a phone) in
+   * front, so {@code request('/api/resumes')} went to {@code /api/api/resumes} (git-agent#29; run
+   * 83's tailor call 404'd and its tests, which mock the client, never saw it).
+   *
+   * @param path the file's path in the app
+   * @param text its content
+   * @return the content with each such path's {@code /api} removed
+   */
+  static String undoubledApiPaths(String path, String text) {
+    if (!path.matches(".*\\.[cm]?[jt]sx?") || !text.contains(CORE_PACKAGE + "/api/client")) {
+      return text;
+    }
+    return DOUBLED_API.matcher(text).replaceAll("$1$2");
+  }
+
   /**
    * What the planner and coder are told about the core: where the app's logic is, how to import it,
    * and the declarations of each of its modules (tests and samples left out).
@@ -184,7 +205,9 @@ final class Workspace {
             + " "
             + mock
             + "('@app/core/api/<plural>'). A new API call goes in a new module in this"
-            + " app's src/api/ that imports request from '@app/core/api/client'. What "
+            + " app's src/api/ that imports request from '@app/core/api/client'. request's path"
+            + " is relative to the API base, which already ends in /api: request('/items/1'),"
+            + " never request('/api/items/1'). What "
             + CORE_PACKAGE
             + " exports:\n";
     StringBuilder note = new StringBuilder(intro);

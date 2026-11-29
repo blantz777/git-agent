@@ -34,6 +34,18 @@ describe('client', () => {
     expect(fetch.mock.calls.map((c) => c[0])).toEqual(['http://localhost:8180/api/x', '/api/y']);
   });
 
+  it('refuses a path that repeats the base', async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response('{}', { status: 200 })));
+    vi.stubGlobal('fetch', fetch);
+    await expect(request('/api/x')).rejects.toThrow("give the path without /api");
+    await expect(request('/api')).rejects.toThrow('which the client adds');
+    setApiBase('http://localhost:8180/api');
+    await expect(request('/api/x')).rejects.toThrow('without /api');
+    setApiBase('/api');
+    await expect(request('/apiary')).resolves.toEqual({});
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('builds a query string from the set values', () => {
     expect(query({ a: 1, b: undefined, c: null, d: '' })).toBe('?a=1');
     expect(query({})).toBe('');

@@ -522,9 +522,33 @@ with their helpers and tests, and so was all of `MockitoRepairs` but `unstubbedL
 repair-plan hint, not a repair). Kept: `ImportFixer`, `missingPackages` and `unknownPackages` (general,
 driven by the classpath and the npm allowlist, not one failure) and the eight that fired:
 `trailingProse`, `cssModuleImports`, `jsxInTs`, `misplacedNamedImports`, `jsonPathNumbers`,
-`routeParamsInTests`, `ambiguousTextQueries`. The run-by-run narrative above still names removed
+`routeParamsInTests`, `ambiguousTextQueries`; since git-agent#28 also `missingStarters`. The run-by-run narrative above still names removed
 repairs; any `BuildRepairs`/`MockitoRepairs` method it names that isn't in this list is gone. A
 failure they used to fix now goes to the model's repair rounds.
+
+**Optional dependencies (git-agent#28, 2026-11-29).** A missing Spring Boot starter isn't a
+compile error: run 83's API compiled and every context test failed on "No qualifying bean of type
+RestClient$Builder" (Boot 4 moved it to `spring-boot-starter-restclient`); the repair rounds rewrote
+tests. So the backend scaffold's `build.gradle.kts` has a block between `// git-agent:optional start`
+and `// git-agent:optional end` with starters that stay inert until code uses them (`restclient`,
+`cache`, `aspectj`, `mail`) and `commons-lang3`; the stack notes say they're there. Not security,
+data-redis/mongo, kafka, batch or quartz: they change behaviour (or connect) just by being present.
+Once a backend's build passes (`AppGenerator.pruneOptional`, so create_app and enhance_app), the ones
+its main Java sources don't name (`OptionalDependencies.used`: `RestClient`, `@Cacheable`, `@Aspect`,
+`JavaMailSender`, `org.apache.commons.lang3.`) are tried out together, and when the build (tests
+included: the scaffold's `ApplicationTests` loads the context) fails, one at a time; one is left out
+only if the build still passes. The report's **Optional dependencies:** line says what was kept and
+removed. The model-free repair `missingStarters` adds the starter a "No qualifying bean of type X"
+needs (RestClient/RestTemplate builders, WebClient, mail, cache), for an app pruned earlier or a bean
+outside the block. Checked: `CrudSampleTest`'s tasks API builds with the whole block (62 tests).
+
+**Client paths (git-agent#29, 2026-11-29).** Run 83's web module called the core client with
+`'/api/resumes/tailor'`; the client adds its base, so the request went to `/api/api/…` and 404'd,
+and the tests (which mock the client) never saw it. Every coder answer for a workspace app now has
+the leading `/api` of a path passed to the core client's `request` removed (`AppGenerator.toCore` →
+`Workspace.undoubledApiPaths`), the core notes say paths are relative to the base, and the core
+client (`templates/web/client.ts`) throws on a path that repeats its base, so a test with the real
+client fails loudly.
 
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's

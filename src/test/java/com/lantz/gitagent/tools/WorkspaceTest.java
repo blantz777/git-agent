@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.lantz.gitagent.tools.CreateAppTool.AppType;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceTest {
@@ -176,5 +177,34 @@ class WorkspaceTest {
     assertThat(Workspace.inWorkspace("npx tsc", true))
         .isEqualTo(Workspace.coreCheck() + " && npx tsc");
     assertThat(Workspace.inWorkspace("npx tsc", false)).isEqualTo("npx tsc");
+  }
+
+  @Test
+  @DisplayName("git-agent#29: paths given to the core client lose a doubled /api")
+  void undoubledApiPaths() {
+    String api =
+        "import { request } from '@app/core/api/client';\n"
+            + "export const a = () => request<Resume>('/api/resumes/tailor', { method: 'POST' });\n"
+            + "export const b = (id: number) => request<Page<Resume>>(`/api/resumes/${id}`);\n"
+            + "export const c = () => request(\"/api\");\n"
+            + "export const d = () => request('/apiary');\n"
+            + "export const e = () => fetch('/api/raw');\n";
+    assertThat(Workspace.undoubledApiPaths("src/api/tailorApi.ts", api))
+        .contains("request<Resume>('/resumes/tailor'")
+        .contains("request<Page<Resume>>(`/resumes/${id}`)")
+        .contains("request(\"\")")
+        .contains("request('/apiary')")
+        .contains("fetch('/api/raw')");
+    // Not a script, or not the core client: left alone.
+    assertThat(Workspace.undoubledApiPaths("README.md", api)).isEqualTo(api);
+    String own = "import { request } from './myClient';\nrequest('/api/x');\n";
+    assertThat(Workspace.undoubledApiPaths("src/api/x.ts", own)).isEqualTo(own);
+  }
+
+  @Test
+  @DisplayName("git-agent#29: the core notes say request's path is relative to the base")
+  void notesSayRelativePaths() {
+    assertThat(Workspace.notes(Map.of("src/types.ts", "export interface A { id: number }")))
+        .contains("never request('/api/items/1')");
   }
 }
