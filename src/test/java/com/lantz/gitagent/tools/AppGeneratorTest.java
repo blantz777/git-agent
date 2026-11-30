@@ -1018,6 +1018,25 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("packagePath moves a Java source to its package's folder (run 85's misspelling)")
+    void packagePath() {
+      String source = "package com.example.resumecustomizer.service;\n\nclass ResumeRules {}\n";
+      assertThat(
+              AppGenerator.packagePath(
+                  "src/main/java/com/example/resomizer/service/ResumeRules.java", source))
+          .isEqualTo("src/main/java/com/example/resumecustomizer/service/ResumeRules.java");
+      assertThat(
+              AppGenerator.packagePath(
+                  "api/src/test/java/com/x/FooTest.java", "package com.y;\nclass FooTest {}"))
+          .isEqualTo("api/src/test/java/com/y/FooTest.java");
+      String right = "src/main/java/com/example/resumecustomizer/service/ResumeRules.java";
+      assertThat(AppGenerator.packagePath(right, source)).isEqualTo(right);
+      assertThat(AppGenerator.packagePath("src/main/java/a/Foo.java", "class Foo {}"))
+          .isEqualTo("src/main/java/a/Foo.java");
+      assertThat(AppGenerator.packagePath("src/App.tsx", source)).isEqualTo("src/App.tsx");
+    }
+
+    @Test
     @DisplayName("slug")
     void slug() {
       assertThat(AppGenerator.slug("  Pet Store!! App ", 30)).isEqualTo("pet-store-app");

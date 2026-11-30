@@ -563,7 +563,9 @@ public class AppGenerator {
               + " springdoc-openapi and the test starters spring-boot-starter-webmvc-test and"
               + " spring-boot-starter-data-jpa-test, plus Lombok (main and tests). Also there, for"
               + " when the app needs them: spring-boot-starter-restclient (inject RestClient.Builder"
-              + " for HTTP calls to another service), spring-boot-starter-cache (@EnableCaching,"
+              + " for HTTP calls to another service; RestClient.Builder has no timeout method, so"
+              + " set one on a JdkClientHttpRequestFactory (setReadTimeout(Duration)) and pass it"
+              + " to builder.requestFactory(...)), spring-boot-starter-cache (@EnableCaching,"
               + " @Cacheable), spring-boot-starter-aspectj (@Aspect), spring-boot-starter-mail"
               + " (JavaMailSender) and commons-lang3; the ones the app doesn't use are removed"
               + " after the build. Use no other library."
@@ -3635,10 +3637,43 @@ public class AppGenerator {
               ? writeFile(spec, plan, files, path, task, files.get(path), coderModel)
               : fixFile(spec, plan, files, path, task);
       if (!content.isBlank()) {
-        changes.put(path, content);
+        changes.put(packagePath(path, content), content);
       }
     }
     return changes;
+  }
+
+  // A Java source's package, and the folders under src/<set>/java/ it belongs in.
+  private static final Pattern PACKAGE_LINE = Pattern.compile("(?m)^package\\s+([\\w.]+)\\s*;");
+
+  private static final Pattern JAVA_SOURCE =
+      Pattern.compile("^(.*?src/(?:main|test)/java/)(.+)/([^/]+\\.java)$");
+
+  /**
+   * The path a Java source belongs at by its {@code package} line. Run 85's repair round wrote six
+   * files of {@code com.example.resumecustomizer.service} under {@code com/example/resomizer/}, a
+   * misspelled folder: every class was a duplicate and the round was undone. A file whose folder
+   * doesn't match its package goes to the package's folder (replacing the file there), so a typo in
+   * a path costs nothing.
+   *
+   * @param path the path the model was asked to write
+   * @param content what it wrote
+   * @return the package's path for a Java source under {@code src/main/java} or {@code
+   *     src/test/java}; otherwise {@code path}
+   */
+  static String packagePath(String path, String content) {
+    Matcher file = JAVA_SOURCE.matcher(path);
+    Matcher pkg = PACKAGE_LINE.matcher(content);
+    if (!file.matches() || !pkg.find()) {
+      return path;
+    }
+    String folder = pkg.group(1).replace('.', '/');
+    if (folder.equals(file.group(2))) {
+      return path;
+    }
+    String target = file.group(1) + folder + "/" + file.group(3);
+    log.info("AppGenerator: {} declares package {}; written to {}", path, pkg.group(1), target);
+    return target;
   }
 
   // Builds the app with one repair applied, then puts the files back; null if it changes nothing.
