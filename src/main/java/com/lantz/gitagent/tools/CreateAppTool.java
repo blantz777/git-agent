@@ -220,7 +220,11 @@ public class CreateAppTool {
               AppGenerator.javaPackage(repoName),
               // Run 68: the mobile app was given no model (left from before CrudMobile), so the
               // coder wrote all of it, with its own copies of the core's types and services.
-              model));
+              model,
+              null,
+              // Run 86: the coder's own chat completions call parsed the response envelope as
+              // the answer, and its tests mocked RestClient's chain on the wrong overload.
+              type == AppType.BACKEND && LlmClient.wanted(description)));
     }
     List<ScaffoldResult> scaffolded = scaffoldAll(specs);
     for (int i = 0; i < specs.size(); i++) {

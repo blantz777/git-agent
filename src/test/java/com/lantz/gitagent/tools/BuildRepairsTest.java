@@ -189,6 +189,41 @@ class BuildRepairsTest {
   }
 
   @Test
+  void overloadedBodyStubs() {
+    String test = "src/test/java/p/TailorServiceTest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        test,
+        "RestClient.RequestBodySpec bodySpec;\n"
+            + "when(bodySpec.body(any())).thenReturn(bodySpec);\n"
+            + "when(bodySpec.body( any() )).thenReturn(bodySpec);\n"
+            + "when(bodySpec.body(any(Map.class))).thenReturn(bodySpec);\n");
+    files.put("src/test/java/p/OtherTest.java", "when(x.body(any())).thenReturn(x);");
+    files.put("README.md", "RestClient .body(any())");
+    files.put("src/test/java/p/Empty.java", null);
+    String output =
+        "Strict stubbing argument mismatch. Please check:\n - this invocation of 'body' method:";
+
+    assertThat(BuildRepairs.overloadedBodyStubs("AssertionFailedError", files).changed()).isEmpty();
+    ImportFixer.Fixes fixes = BuildRepairs.overloadedBodyStubs(output, files);
+    assertThat(fixes.changed()).containsOnlyKeys(test);
+    files.remove("src/test/java/p/Empty.java");
+    assertThat(files.get(test))
+        .isEqualTo(
+            "RestClient.RequestBodySpec bodySpec;\n"
+                + "when(bodySpec.body(any(Object.class))).thenReturn(bodySpec);\n"
+                + "when(bodySpec.body(any(Object.class))).thenReturn(bodySpec);\n"
+                + "when(bodySpec.body(any(Map.class))).thenReturn(bodySpec);\n");
+    assertThat(fixes.notes())
+        .containsExactly(test + ": stubs RestClient's body(Object) with any(Object.class) (2)");
+    assertThat(
+            BuildRepairs.overloadedBodyStubs(
+                    "Strict stubbing argument mismatch, 'get' method", files)
+                .changed())
+        .isEmpty();
+  }
+
+  @Test
   void jsonPathNumbers() {
     String test = "src/test/java/p/ATest.java";
     Map<String, String> files = new LinkedHashMap<>();

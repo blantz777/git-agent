@@ -522,7 +522,8 @@ with their helpers and tests, and so was all of `MockitoRepairs` but `unstubbedL
 repair-plan hint, not a repair). Kept: `ImportFixer`, `missingPackages` and `unknownPackages` (general,
 driven by the classpath and the npm allowlist, not one failure) and the eight that fired:
 `trailingProse`, `cssModuleImports`, `jsxInTs`, `misplacedNamedImports`, `jsonPathNumbers`,
-`routeParamsInTests`, `ambiguousTextQueries`; since git-agent#28 also `missingStarters`. The run-by-run narrative above still names removed
+`routeParamsInTests`, `ambiguousTextQueries`; since git-agent#28 also `missingStarters`, and since
+run 86 `overloadedBodyStubs`. The run-by-run narrative above still names removed
 repairs; any `BuildRepairs`/`MockitoRepairs` method it names that isn't in this list is gone. A
 failure they used to fix now goes to the model's repair rounds.
 
@@ -549,6 +550,27 @@ the leading `/api` of a path passed to the core client's `request` removed (`App
 `Workspace.undoubledApiPaths`), the core notes say paths are relative to the base, and the core
 client (`templates/web/client.ts`) throws on a path that repeats its base, so a test with the real
 client fails loudly.
+
+**LLM calls and stalled test repairs (run 86, 2026-11-30).** Run 86's résumé API failed 2 of 38
+tests when the repair budget ran out. Its tests stubbed `RestClient`'s `body(any())`, which binds
+to another overload than the service's `body(map)`, so Mockito's strict stubs threw and the
+service's catch-all reported a 502. Behind that, the service read the résumé's fields from the
+chat-completions envelope instead of `choices[0].message.content`, which the test-only rounds
+could never fix. Now:
+- a backend whose description calls a chat completions API or an LLM (`LlmClient.wanted`) gets
+  `<package>.llm.ChatCompletionsClient` and its `MockRestServiceServer` test from
+  `templates/backend/llm/` (`Spec.llmClient`, set by create_app). The notes tell the coder to
+  make it a `@Bean`, call it for every completion, parse the text it returns, and mock it, never
+  `RestClient`, in tests. enhance_app doesn't add it;
+- after a tests-only round that didn't improve the build, the next one also gets a repair line
+  for each main source file a failed test's first app frame is in (`codeFrameLines`): fix the
+  code if the tests are right about it;
+- a test repair whose output has Mockito's "Strict stubbing argument mismatch" gets a hint
+  (`stubbingHint`), and the model-free `overloadedBodyStubs` rewrites `.body(any())` to
+  `.body(any(Object.class))` on that mismatch.
+
+On a copy of run 86's API, the stub fix and unwrapping the content passed all 38 tests and the
+coverage gate.
 
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's

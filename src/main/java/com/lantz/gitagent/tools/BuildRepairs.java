@@ -608,6 +608,51 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  // A RestClient body stub with a bare any(), on its own line or in a when(…)/doReturn(…) chain.
+  private static final Pattern BARE_BODY_STUB =
+      Pattern.compile("\\.body\\(\\s*any\\(\\s*\\)\\s*\\)");
+
+  /**
+   * Stubs RestClient's {@code body(Object)} with {@code any(Object.class)} where a test wrote
+   * {@code body(any())}, when Mockito reports a strict-stubbing mismatch on {@code body}: {@code
+   * RequestBodySpec.body} is overloaded, and a bare {@code any()} binds to {@code
+   * body(StreamingHttpOutputMessage.Body)}, so the code's {@code body(map)} never matches (run 86:
+   * every service test, through three repair rounds).
+   *
+   * @param buildOutput the failed build's output
+   * @param files the project's files; changed tests are updated here
+   * @return the changed tests and a note each
+   */
+  static ImportFixer.Fixes overloadedBodyStubs(String buildOutput, Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    if (!buildOutput.contains("Strict stubbing argument mismatch")
+        || !buildOutput.contains("'body' method")) {
+      return new ImportFixer.Fixes(changed, notes);
+    }
+    for (Map.Entry<String, String> e : files.entrySet()) {
+      String content = e.getValue();
+      if (!e.getKey().endsWith(".java") || content == null || !content.contains("RestClient")) {
+        continue;
+      }
+      Matcher m = BARE_BODY_STUB.matcher(content);
+      int n = 0;
+      StringBuilder sb = new StringBuilder();
+      while (m.find()) {
+        m.appendReplacement(sb, Matcher.quoteReplacement(".body(any(Object.class))"));
+        n++;
+      }
+      if (n > 0) {
+        m.appendTail(sb);
+        changed.put(e.getKey(), sb.toString());
+        notes.add(
+            e.getKey() + ": stubs RestClient's body(Object) with any(Object.class) (" + n + ")");
+      }
+    }
+    files.putAll(changed);
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   // tsc: "src/r.tsx(2,25): error TS2305: Module '"@/pages/List"' has no exported member 'Create'."
   // (TS2614, TS2724 "… named 'Edit'. Did you mean …?" alike).
   private static final Pattern NO_EXPORTED_MEMBER =

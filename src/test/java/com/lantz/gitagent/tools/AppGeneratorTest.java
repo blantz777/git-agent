@@ -1213,6 +1213,61 @@ import java.util.List;
     }
 
     @Test
+    void anLlmBackendGetsTheChatCompletionsClientAndItsNotes() {
+      AppGenerator g = generator(p -> "", p -> "");
+      Spec llm =
+          new Spec(
+              "Calls a chat completions API",
+              "shop-api",
+              AppType.BACKEND,
+              8180,
+              "",
+              "com.example.shop",
+              null,
+              null,
+              true);
+      String client = "src/main/java/com/example/shop/llm/ChatCompletionsClient.java";
+      assertThat(g.starterFiles(llm))
+          .containsKeys(
+              client, "src/test/java/com/example/shop/llm/ChatCompletionsClientTest.java");
+      assertThat(g.starterFiles(llm).get(client)).startsWith("package com.example.shop.llm;");
+      assertThat(g.starterFiles(spec(AppType.BACKEND, ""))).doesNotContainKey(client);
+      assertThat(g.techNotes(llm)).contains("com.example.shop.llm.ChatCompletionsClient");
+      assertThat(g.techNotes(spec(AppType.BACKEND, ""))).doesNotContain("ChatCompletionsClient");
+      assertThat(
+              g.scaffolded(llm, "src/main/java/com/example/shop/client/ChatCompletionsClient.java"))
+          .isTrue();
+      assertThat(
+              g.scaffolded(
+                  spec(AppType.BACKEND, ""),
+                  "src/main/java/com/example/shop/ChatCompletionsClient.java"))
+          .isFalse();
+    }
+
+    @Test
+    void codeFrameLinesNameTheMainFilesFailedTestsStopIn() {
+      String service = "src/main/java/p/service/TailorService.java";
+      Map<String, String> files = Map.of(service, "class TailorService {}", "README.md", "");
+      String output =
+          "FAILED src/test/java/p/service/TailorServiceTest.java TailorServiceTest.ok(): x (at"
+              + " p.service.TailorService.tailor(TailorService.java:144))\n"
+              + "FAILED … (at p.service.TailorService$Inner.run(TailorService.java:150))\n"
+              + "FAILED … (at p.service.TailorServiceTest.ok(TailorServiceTest.java:20))\n"
+              + "FAILED … (at p.web.Gone.run(Gone.java:3))\n"
+              + "FAILED … (at p.service.TailorService.run(Lambda.java:9))";
+      assertThat(AppGenerator.codeFrameLines(output, files, 2))
+          .isEqualTo(
+              "\n3. "
+                  + service
+                  + " — the failing tests stop in this code (TailorService.java:144); if what they"
+                  + " expect is what the app should do, fix this code, else leave it as it is");
+      assertThat(AppGenerator.codeFrameLines("no frames", files, 0)).isEmpty();
+      assertThat(AppGenerator.stubbingHint("Strict stubbing argument mismatch. Please check"))
+          .contains("any(Object.class)");
+      assertThat(AppGenerator.stubbingHint("AssertionFailedError")).isEmpty();
+    }
+
+    @Test
     @DisplayName("techNotes and buildCommand per type")
     void stack() {
       AppGenerator g = generator(p -> "", p -> "");
@@ -1556,6 +1611,48 @@ import java.util.List;
           .contains("every error is in a test")
           .contains("interface FooService { int listAll(); }")
           .contains("Write the complete corrected content of: src/test/java/p/FooTest.java");
+    }
+
+    @Test
+    @DisplayName(
+        "a tests-only round that didn't help → the next may fix the code the tests stop in")
+    void testsOnly_stalledOpensTheCodeUnderTest() throws Exception {
+      String test = "src/test/java/p/FooTest.java";
+      String service = "src/main/java/p/FooService.java";
+      Files.createDirectories(repo.toPath().resolve("src/test/java/p"));
+      Files.createDirectories(repo.toPath().resolve("src/main/java/p"));
+      Files.writeString(repo.toPath().resolve(test), "bad");
+      Files.writeString(repo.toPath().resolve(service), "broken");
+      files.put(test, "class FooTest { FooService s; }");
+      files.put(service, "class FooService { int run() { return 0; } }");
+      props
+          .getCreateApp()
+          .setBackendBuildCommand(
+              "grep -q fixed src/main/java/p/FooService.java || { echo \"$PWD/"
+                  + test
+                  + ":3: error: Strict stubbing argument mismatch (at p.FooService.run(FooService.java:7))\";"
+                  + " exit 1; }");
+      AppGenerator g =
+          generator(
+              p -> "1. bad.txt — planner must not run",
+              p ->
+                  p.contains("Write the complete corrected content of: " + service)
+                      ? "class FooService { int run() { return 1; } } // fixed"
+                      : "class FooTest { FooService s; }");
+      BuildOutcome out = g.buildAndRepair(spec(AppType.BACKEND, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(plannerPrompts).isEmpty();
+      assertThat(coderPrompts.get(0))
+          .contains("every error is in a test")
+          .contains("means a stub's arguments don't match")
+          .doesNotContain("the failing tests stop in this code");
+      assertThat(coderPrompts)
+          .anySatisfy(
+              p ->
+                  assertThat(p)
+                      .contains("the failing tests stop in this code (FooService.java:7)")
+                      .contains("Write the complete corrected content of: " + service));
+      assertThat(files.get(service)).contains("// fixed");
     }
 
     @Test

@@ -222,6 +222,8 @@ public class AppGenerator {
    * @param model the domain model the CRUD templates were written from, or {@code null}
    * @param core a frontend workspace's core as it is on disk (enhance_app, git-agent#23), paths
    *     relative to {@link Workspace#CORE_DIR}, or {@code null} for the templates' core
+   * @param llmClient whether git-agent writes the backend's {@link LlmClient} (a new API whose
+   *     description calls a chat completions API)
    */
   record Spec(
       String description,
@@ -231,7 +233,21 @@ public class AppGenerator {
       String contract,
       String javaPackage,
       DomainModel model,
-      Map<String, String> core) {
+      Map<String, String> core,
+      boolean llmClient) {
+
+    /** An app without git-agent's LLM client. */
+    Spec(
+        String description,
+        String repoName,
+        AppType type,
+        int port,
+        String contract,
+        String javaPackage,
+        DomainModel model,
+        Map<String, String> core) {
+      this(description, repoName, type, port, contract, javaPackage, model, core, false);
+    }
 
     /** An app whose CRUD the coder writes too (no domain model). */
     Spec(
@@ -404,7 +420,9 @@ public class AppGenerator {
    * @return the notes
    */
   String techNotes(Spec spec) {
-    String notes = techNotes(spec.type(), spec.port(), spec.javaPackage());
+    String notes =
+        techNotes(spec.type(), spec.port(), spec.javaPackage())
+            + (spec.llmClient() ? " " + LlmClient.notes(spec.javaPackage()) : "");
     if (spec.model() == null) {
       // enhance_app's frontends: the workspace's core as it is (git-agent#23).
       return spec.core() == null || spec.core().isEmpty() || !Workspace.isFrontend(spec.type())
@@ -631,6 +649,9 @@ public class AppGenerator {
             Scaffolds.files(
                 spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage())));
     files.putAll(crudFiles(spec));
+    if (spec.llmClient()) {
+      files.putAll(LlmClient.files(spec.javaPackage()));
+    }
     return files;
   }
 
@@ -712,6 +733,7 @@ public class AppGenerator {
   boolean scaffolded(Spec spec, String path) {
     return Scaffolds.covers(
             spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()), path)
+        || spec.llmClient() && LlmClient.covers(path)
         || crudCovers(templatedPaths(spec), path);
   }
 
@@ -2321,6 +2343,9 @@ public class AppGenerator {
               ? CoverageGate.repairLines(files, result.output())
               : testsOnly
                   ? testRepairLines(failing)
+                      // After a round that didn't help, the code the failing tests stop in may be
+                      // the fault (run 86: the service parsed the response envelope as the answer).
+                      + (stalled > 0 ? codeFrameLines(result.output(), files, failing.size()) : "")
                   : ToolSupport.chatProse(
                           escalated ? escalationModel : plannerModel,
                           String.format(
@@ -2754,6 +2779,8 @@ public class AppGenerator {
                 "misplacedNamedImports",
                 () -> BuildRepairs.misplacedNamedImports(buildOutput, files)),
             new Repair("jsonPathNumbers", () -> BuildRepairs.jsonPathNumbers(files)),
+            new Repair(
+                "overloadedBodyStubs", () -> BuildRepairs.overloadedBodyStubs(buildOutput, files)),
             new Repair("routeParamsInTests", () -> BuildRepairs.routeParamsInTests(files)),
             new Repair("routerDomImports", () -> BuildRepairs.routerDomImports(files)),
             new Repair(
@@ -3382,6 +3409,67 @@ public class AppGenerator {
    * @param tests the test files with errors
    * @return lines {@code "N. path — fix this test to match the code"}, each on a new line
    */
+  // A failed test's first app frame, as BuildRepairs.testFailures writes it:
+  // "(at com.example.x.service.FooService.tailor(FooService.java:144))".
+  private static final Pattern APP_FRAME =
+      Pattern.compile("\\(at ([\\w$.]+)\\.[\\w$<>]+\\((\\w+)\\.java:(\\d+)\\)\\)");
+
+  /**
+   * Repair lines for the app's main source files the failed tests stop in (their first app frame),
+   * numbered after the test lines. A tests-only round may change the tests alone; after one that
+   * didn't help, the fault may be in the code the tests run, which the tests may be right about
+   * (run 86: three rounds rewrote the tests of a service that read its fields from the response
+   * envelope instead of the answer).
+   *
+   * @param output the failed build's output
+   * @param files the project's files
+   * @param numbered how many repair lines come before these
+   * @return the lines, or empty when no frame is in a main source file
+   */
+  static String codeFrameLines(String output, Map<String, String> files, int numbered) {
+    Map<String, String> frames = new LinkedHashMap<>();
+    Matcher m = APP_FRAME.matcher(output);
+    while (m.find()) {
+      String type = m.group(1).replaceFirst("\\$.*$", "");
+      String path = "src/main/java/" + type.replace('.', '/') + ".java";
+      if (files.containsKey(path) && path.endsWith("/" + m.group(2) + ".java")) {
+        frames.putIfAbsent(path, m.group(2) + ".java:" + m.group(3));
+      }
+    }
+    StringBuilder sb = new StringBuilder();
+    int n = numbered + 1;
+    for (Map.Entry<String, String> e : frames.entrySet()) {
+      sb.append('\n')
+          .append(n++)
+          .append(". ")
+          .append(e.getKey())
+          .append(" — the failing tests stop in this code (")
+          .append(e.getValue())
+          .append(
+              "); if what they expect is what the app should do, fix this code, else leave it"
+                  + " as it is");
+    }
+    return sb.toString();
+  }
+
+  /**
+   * A hint for a test repair whose output has Mockito's strict-stubbing mismatch: the stub's
+   * arguments don't match the call (run 86: an overloaded method stubbed with a bare {@code
+   * any()}), and a catch-all in the code may have rewrapped the test's own exception.
+   *
+   * @param output the failed build's output
+   * @return the hint, or empty
+   */
+  static String stubbingHint(String output) {
+    return output.contains("Strict stubbing argument mismatch")
+        ? "\n\nMockito's \"Strict stubbing argument mismatch\" means a stub's arguments don't"
+            + " match the call the code makes: compare them with the invocation Mockito shows. For"
+            + " an overloaded method stub with a typed matcher (any(Object.class), any(Foo.class)),"
+            + " never a bare any(). A catch-all in the code may have rewrapped this as another"
+            + " error (a 502, \"service unavailable\"): the stub is still the cause."
+        : "";
+  }
+
   static String testRepairLines(Set<String> tests) {
     StringBuilder sb = new StringBuilder();
     int n = 1;
@@ -3628,9 +3716,16 @@ public class AppGenerator {
           !testsOnly
               ? String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path)
               // A test that doesn't exist yet (the coverage gate's) is written from its subject.
-              : files.containsKey(path)
-                  ? String.format(TEST_REPAIR_TASK, buildOutput, codeUnderTest(path, files), path)
-                  : testTask(path, files);
+              : !isTestFile(path)
+                  // A main file a stalled tests-only round names (codeFrameLines).
+                  ? String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path)
+                  : files.containsKey(path)
+                      ? String.format(
+                          TEST_REPAIR_TASK,
+                          buildOutput + stubbingHint(buildOutput),
+                          codeUnderTest(path, files),
+                          path)
+                      : testTask(path, files);
       // Repairs reason first and edit long files (fixFile); the plain coder rewrites them whole.
       String content =
           plain
