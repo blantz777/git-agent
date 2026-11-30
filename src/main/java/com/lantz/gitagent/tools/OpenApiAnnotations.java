@@ -115,9 +115,12 @@ final class OpenApiAnnotations {
     return withImports(text);
   }
 
-  // Whether the method's annotations, above this mapping, already have an @Operation.
+  // Whether the method's annotations, above this mapping, already have an @Operation. An
+  // annotation can span lines (run 84's "@Operation(summary = ..., responses = {...})" ended in
+  // "})"), so the walk goes up to the previous member's end, a comment's end or a blank line,
+  // not just through lines that start with "@".
   private static boolean annotatedAbove(List<String> lines, int mapping) {
-    for (int j = mapping - 1; j >= 0 && lines.get(j).strip().startsWith("@"); j--) {
+    for (int j = mapping - 1; j >= 0 && !endsMember(lines.get(j).strip()); j--) {
       if (lines.get(j).strip().startsWith("@Operation")) {
         return true;
       }
@@ -128,6 +131,17 @@ final class OpenApiAnnotations {
       }
     }
     return false;
+  }
+
+  // A line above a method's annotations that ends what comes before them: a blank line, a
+  // statement or field, a member's closing brace (alone, or a one-line method's), or a comment.
+  private static boolean endsMember(String line) {
+    return line.isEmpty()
+        || line.endsWith(";")
+        || "}".equals(line)
+        || line.endsWith("}") && !line.startsWith("@") && line.contains(")")
+        || line.endsWith("*/")
+        || line.startsWith("//");
   }
 
   // The method a mapping annotates: the first line after its annotations.

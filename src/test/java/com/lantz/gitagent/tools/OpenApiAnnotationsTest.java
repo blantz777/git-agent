@@ -91,6 +91,37 @@ class OpenApiAnnotationsTest {
   }
 
   @Test
+  void aMultiLineOperationAboveTheMappingCounts() {
+    // Run 84: the coder's @Operation ended in "})", and a second one made it uncompilable.
+    String own =
+        CONTROLLER.replace(
+            "    @PostMapping\n",
+            "    @Operation(\n"
+                + "        summary = \"Create one\",\n"
+                + "        responses = {\n"
+                + "          @ApiResponse(responseCode = \"201\", description = \"Created\")\n"
+                + "        })\n"
+                + "    @PostMapping\n");
+
+    String out = OpenApiAnnotations.annotate(own);
+
+    assertThat(out).contains("summary = \"Create one\"").doesNotContain("Create an owner");
+    assertThat(out).contains("@Operation(summary = \"Get an owner\")");
+    assertThat(OpenApiAnnotations.annotate(out)).isEqualTo(out);
+  }
+
+  @Test
+  void aCommentOrFieldAboveTheMappingEndsTheWalk() {
+    String source =
+        "@RestController\npublic class T {\n    // the list\n    @GetMapping\n    void a() {}\n"
+            + "    private int n;\n    @PostMapping\n    void b() {}\n}\n";
+
+    String out = OpenApiAnnotations.annotate(source);
+
+    assertThat(out).contains("@Operation(summary = \"A\")").contains("@Operation(summary = \"B\")");
+  }
+
+  @Test
   void theOtherVerbsArticlesAndShapes() {
     String src =
         "package a;\n\nimport io.swagger.v3.oas.annotations.Operation;\n"
