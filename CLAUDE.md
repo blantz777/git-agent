@@ -590,6 +590,12 @@ tests-only rounds couldn't fix it. Now, once the rounds stop with only test file
 `dropUnfixedCases` drops the failing cases (`FailingCases`) and keeps that only if the build then
 passes, coverage gate included; the report says which ("after round N: dropped …").
 `git-agent.create-app.drop-failing-tests` (default true) turns it off.
+Run 90 (web passed through this, dropping 2 cases): the mobile suite failed to run, naming no
+case, so a failing test file that can't be pruned is deleted, again kept only if the build passes.
+That suite had mocked all of react-native to stub Share (run 87's broken Share mock too): the
+mobile notes (`CrudMobile`) say never `jest.mock('react-native')`, spy on the one API, and a test
+repair whose output has `TurboModuleRegistry.getEnforcing` or "mockResolvedValue is not a
+function" gets `RN_MOCK_HINT` (`stubbingHint`).
 
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's

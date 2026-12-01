@@ -2497,34 +2497,47 @@ public class AppGenerator {
       return result;
     }
     Set<String> failing = errorFiles(result.output(), files);
-    Set<String> names = FailingCases.failing(result.output());
-    if (failing.isEmpty()
-        || names.isEmpty()
-        || !failing.stream().allMatch(AppGenerator::isTestFile)) {
+    if (failing.isEmpty() || !failing.stream().allMatch(AppGenerator::isTestFile)) {
       return result;
     }
+    Set<String> names = FailingCases.failing(result.output());
     Map<String, String> tests = new LinkedHashMap<>();
     failing.forEach(p -> tests.put(p, files.get(p)));
     Map<String, String> pruned = FailingCases.withoutFailing(tests, names);
-    if (!pruned.keySet().equals(tests.keySet()) || pruned.equals(tests)) {
+    // Run 90: a suite that failed to run names no case; the file goes (its tests never ran).
+    Map<String, String> change = new LinkedHashMap<>();
+    tests.forEach(
+        (p, content) -> {
+          String kept = pruned.get(p);
+          change.put(p, kept == null || kept.equals(content) ? null : kept);
+        });
+    List<String> deleted =
+        change.entrySet().stream()
+            .filter(e -> e.getValue() == null)
+            .map(Map.Entry::getKey)
+            .toList();
+    Trial trial = trial(0, change, spec, repoDir, command, files);
+    if (trial.result().status() != BuildVerifier.Status.PASSED) {
       return result;
     }
-    Trial trial = trial(0, pruned, spec, repoDir, command, files);
-    if (trial == null || trial.result().status() != BuildVerifier.Status.PASSED) {
-      return result;
-    }
-    applyCandidate(pruned, files, repoDir);
-    pruned.keySet().forEach(p -> touchedAdd(touched, p));
+    applyCandidate(change, files, repoDir);
+    change.keySet().forEach(p -> touchedAdd(touched, p));
     notes.add(
         "after round "
             + round
             + ": dropped "
-            + names.size()
-            + " failing test case(s) the rounds couldn't fix ("
-            + String.join(", ", names.stream().sorted().toList())
-            + "): passes");
-    log.info(
-        "AppGenerator: {} passes without {} failing test case(s)", spec.repoName(), names.size());
+            + (deleted.size() < change.size()
+                ? names.size()
+                    + " failing test case(s) the rounds couldn't fix ("
+                    + String.join(", ", names.stream().sorted().toList())
+                    + ")"
+                : "")
+            + (deleted.isEmpty() || deleted.size() == change.size() ? "" : " and ")
+            + (deleted.isEmpty()
+                ? ""
+                : "the test file(s) that still failed (" + String.join(", ", deleted) + ")")
+            + ": passes");
+    log.info("AppGenerator: {} passes without its unfixed tests", spec.repoName());
     return trial.result();
   }
 
@@ -3526,14 +3539,30 @@ public class AppGenerator {
    * @return the hint, or empty
    */
   static String stubbingHint(String output) {
-    return output.contains("Strict stubbing argument mismatch")
-        ? "\n\nMockito's \"Strict stubbing argument mismatch\" means a stub's arguments don't"
-            + " match the call the code makes: compare them with the invocation Mockito shows. For"
-            + " an overloaded method stub with a typed matcher (any(Object.class), any(Foo.class)),"
-            + " never a bare any(). A catch-all in the code may have rewrapped this as another"
-            + " error (a 502, \"service unavailable\"): the stub is still the cause."
-        : "";
+    return (output.contains("Strict stubbing argument mismatch")
+            ? "\n\nMockito's \"Strict stubbing argument mismatch\" means a stub's arguments don't"
+                + " match the call the code makes: compare them with the invocation Mockito shows. For"
+                + " an overloaded method stub with a typed matcher (any(Object.class), any(Foo.class)),"
+                + " never a bare any(). A catch-all in the code may have rewrapped this as another"
+                + " error (a 502, \"service unavailable\"): the stub is still the cause."
+            : "")
+        + (output.contains("TurboModuleRegistry.getEnforcing")
+                || output.contains("mockResolvedValue is not a function")
+            ? "\n\n" + RN_MOCK_HINT
+            : "");
   }
+
+  /**
+   * Runs 87 and 90: a mobile test mocked all of react-native to stub Share; the spread of {@code
+   * requireActual('react-native')} loaded DevMenu, which Jest lacks, or the mock wasn't a jest.fn.
+   */
+  static final String RN_MOCK_HINT =
+      "Never jest.mock('react-native', ...): spreading jest.requireActual('react-native') loads"
+          + " native modules Jest doesn't have (\"TurboModuleRegistry.getEnforcing(...): 'DevMenu'"
+          + " could not be found\"). To stub one React Native API, spy on it in the test: `import"
+          + " { Share } from 'react-native'; jest.spyOn(Share, 'share').mockResolvedValue({"
+          + " action: Share.sharedAction });`, and restore it with jest.restoreAllMocks() in"
+          + " afterEach.";
 
   static String testRepairLines(Set<String> tests) {
     StringBuilder sb = new StringBuilder();

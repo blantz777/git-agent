@@ -84,7 +84,8 @@ final class CrudMobile {
         + " of @app/core, with a Jest test in test/<name>.test.tsx (React Native Testing Library:"
         + " `await render(...)`, screen.findByText; mock the API module with"
         + " jest.mock('@app/core/api/<plural>') and expo-router with jest.mock('expo-router', ...)"
-        + " as the other tests do), plus a rewrite of "
+        + " as the other tests do; never jest.mock('react-native'), spy on the one API instead:"
+        + " jest.spyOn(Share, 'share')), plus a rewrite of "
         + CUSTOM_SCREENS
         + ", which lists them for the home menu: `export const customScreens: CustomScreen[] = ["
         + "{ href: '/<name>', label: '<Label>' }]`.";

@@ -1265,6 +1265,12 @@ import java.util.List;
       assertThat(AppGenerator.stubbingHint("Strict stubbing argument mismatch. Please check"))
           .contains("any(Object.class)");
       assertThat(AppGenerator.stubbingHint("AssertionFailedError")).isEmpty();
+      assertThat(
+              AppGenerator.stubbingHint(
+                  "Invariant Violation: TurboModuleRegistry.getEnforcing(...): 'DevMenu'"))
+          .contains("jest.spyOn(Share, 'share')");
+      assertThat(AppGenerator.stubbingHint("mockShare.mockResolvedValue is not a function"))
+          .contains("Never jest.mock('react-native'");
     }
 
     @Test
@@ -1781,6 +1787,35 @@ import java.util.List;
               .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
       assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.FAILED);
       assertThat(files.get(test)).contains("hangs");
+    }
+
+    @Test
+    @DisplayName("a test suite that fails to run names no case → its file goes if then passes")
+    void dropsSuiteThatFailsToRun() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("test"));
+      files.remove("bad.txt");
+      String test = "test/tailor.test.tsx";
+      String content = "jest.mock('react-native', () => ({}));\nit('renders', () => {});\n";
+      files.put(test, content);
+      Files.writeString(repo.toPath().resolve(test), content);
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "if test -f "
+                  + test
+                  + "; then echo 'FAIL "
+                  + test
+                  + "';"
+                  + " echo '  ● Test suite failed to run'; exit 1; fi");
+      BuildOutcome out =
+          generator(p -> "planner must not run", p -> content)
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(files).doesNotContainKey(test);
+      assertThat(out.report())
+          .contains(
+              "- after round 1: dropped the test file(s) that still failed (" + test + "): passes");
     }
 
     @Test
