@@ -1819,6 +1819,61 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("a test file named only in a warning keeps its passing cases (run 91)")
+    void dropKeepsFilesNamedOnlyInWarnings() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src/pages"));
+      files.remove("bad.txt");
+      String a = "src/pages/A.test.tsx";
+      String b = "src/pages/B.test.tsx";
+      String content = "it('renders', () => {});\nit('breaks', () => { f(); });\n";
+      String other = "it('works', () => {});\n";
+      files.put(a, content);
+      files.put(b, other);
+      Files.writeString(repo.toPath().resolve(a), content);
+      Files.writeString(repo.toPath().resolve(b), other);
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "test -f "
+                  + b
+                  + " || exit 1; if grep -q breaks "
+                  + a
+                  + "; then"
+                  + " echo 'stderr | "
+                  + b
+                  + " > B > works'; echo ' FAIL  "
+                  + a
+                  + " > A > breaks';"
+                  + " exit 1; fi");
+      BuildOutcome out =
+          generator(p -> "planner must not run", p -> content)
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(files.get(b)).isEqualTo(other);
+      assertThat(files.get(a)).doesNotContain("breaks");
+    }
+
+    @Test
+    @DisplayName("failing names that match no case in the files → nothing is dropped")
+    void dropFindsNoCase() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src/pages"));
+      files.remove("bad.txt");
+      String a = "src/pages/A.test.tsx";
+      String content = "it('renders', () => {});\n";
+      files.put(a, content);
+      Files.writeString(repo.toPath().resolve(a), content);
+      props.getCreateApp().setRepairRounds(1);
+      props.getCreateApp().setWebBuildCommand("echo ' FAIL  " + a + " > A > ghost'; exit 1");
+      BuildOutcome out =
+          generator(p -> "planner must not run", p -> content)
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.FAILED);
+      assertThat(files).containsKey(a);
+      assertThat(out.report()).doesNotContain("dropped");
+    }
+
+    @Test
     @DisplayName("dropping the failing cases doesn't make the build pass → they stay")
     void keepsCasesWhenDropDoesNotPass() throws Exception {
       Files.createDirectories(repo.toPath().resolve("src/pages"));

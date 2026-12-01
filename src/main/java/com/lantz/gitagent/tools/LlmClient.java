@@ -2,6 +2,7 @@ package com.lantz.gitagent.tools;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -21,6 +22,17 @@ final class LlmClient {
 
   private static final String DIR = "backend/llm/";
   private static final String CLIENT = "ChatCompletionsClient";
+  private static final String CONFIG = "LlmClientConfig";
+
+  // Run 91: the coder never made the client a bean. Its properties come from the description:
+  // "base URL from the property meetings.llm.base-url (default http://…/v1), model from
+  // meetings.llm.model (default brainiac), a request timeout of 3 minutes".
+  private static final Pattern PREFIX = Pattern.compile("([\\w.-]+)\\.base-url\\b");
+  private static final Pattern BASE_URL =
+      Pattern.compile("\\.base-url\\W{0,3}\\(default:? (https?://[^\\s)]+)\\)");
+  private static final Pattern MODEL =
+      Pattern.compile("\\.model\\W{0,3}\\(default:? ([^\\s)]+)\\)");
+  private static final Pattern TIMEOUT = Pattern.compile("(?i)timeout of (\\d+) (second|minute)s?");
 
   private LlmClient() {}
 
@@ -35,18 +47,50 @@ final class LlmClient {
   }
 
   /**
-   * The client and its test, in the app's package.
+   * The client, its config (a bean from the properties the description names) and its test, in the
+   * app's package.
    *
    * @param javaPackage the app's base package
+   * @param description the app's description
    * @return path → content
    */
-  static Map<String, String> files(String javaPackage) {
+  static Map<String, String> files(String javaPackage, String description) {
     String dir = javaPackage.replace('.', '/') + "/llm/";
     Map<String, String> files = new LinkedHashMap<>();
     files.put("src/main/java/" + dir + CLIENT + ".java", fill(CLIENT + ".java", javaPackage));
     files.put(
+        "src/main/java/" + dir + CONFIG + ".java",
+        fill(CONFIG + ".java", javaPackage)
+            .replace("{{prefix}}", group(PREFIX, description, "app.llm"))
+            .replace("{{baseUrl}}", group(BASE_URL, description, "http://localhost:8080/v1"))
+            .replace("{{model}}", group(MODEL, description, "default"))
+            .replace("{{timeout}}", timeout(description)));
+    files.put(
         "src/test/java/" + dir + CLIENT + "Test.java", fill(CLIENT + "Test.java", javaPackage));
     return files;
+  }
+
+  /**
+   * The properties the config reads, under the description's prefix.
+   *
+   * @param description the app's description
+   * @return e.g. {@code meetings.llm}
+   */
+  static String prefix(String description) {
+    return group(PREFIX, description, "app.llm");
+  }
+
+  private static String group(Pattern p, String text, String fallback) {
+    Matcher m = p.matcher(text == null ? "" : text);
+    return m.find() ? m.group(1).replaceAll("[.,;:]+$", "") : fallback;
+  }
+
+  private static String timeout(String description) {
+    Matcher m = TIMEOUT.matcher(description == null ? "" : description);
+    if (!m.find()) {
+      return "PT2M";
+    }
+    return "PT" + m.group(1) + ("second".equalsIgnoreCase(m.group(2)) ? "S" : "M");
   }
 
   private static String fill(String template, String javaPackage) {
@@ -61,7 +105,9 @@ final class LlmClient {
    */
   static boolean covers(String path) {
     String name = path.substring(path.lastIndexOf('/') + 1);
-    return (CLIENT + ".java").equals(name) || (CLIENT + "Test.java").equals(name);
+    return (CLIENT + ".java").equals(name)
+        || (CLIENT + "Test.java").equals(name)
+        || (CONFIG + ".java").equals(name);
   }
 
   /**
@@ -70,14 +116,24 @@ final class LlmClient {
    * @param javaPackage the app's base package
    * @return the note
    */
-  static String notes(String javaPackage) {
+  static String notes(String javaPackage, String description) {
     String type = javaPackage + ".llm." + CLIENT;
+    String p = prefix(description);
     return "The app calls a chat completions API, so git-agent wrote "
         + type
-        + " and its test (do not list or rewrite them): new "
+        + ", its test, and "
+        + javaPackage
+        + ".llm."
+        + CONFIG
+        + ", which makes it the app's one bean from the properties "
+        + p
+        + ".base-url, "
+        + p
+        + ".model and "
+        + p
+        + ".timeout (do not list or rewrite them, and declare no other "
         + CLIENT
-        + "(RestClient.Builder builder, String baseUrl, String model, Duration timeout) applies"
-        + " the timeout; String complete(String system, String user) and String complete(String"
+        + " bean): String complete(String system, String user) and String complete(String"
         + " system, String user, Map<String, Object> responseFormat) return the answer's message"
         + " content (choices[0].message.content) already taken out of the response, so parse"
         + " that text (for a JSON format, the JSON itself) and never the whole response; static"
@@ -85,9 +141,8 @@ final class LlmClient {
         + " json_schema response_format; a failed call or an answer without text throws the"
         + " unchecked "
         + CLIENT
-        + ".ChatCompletionsException. Make it a @Bean in a @Configuration class from the app's own"
-        + " properties, and make every chat completions call through it, never with RestClient"
-        + " yourself. In tests, mock "
+        + ".ChatCompletionsException. Inject it by constructor and make every chat completions"
+        + " call through it, never with RestClient yourself. In tests, mock "
         + CLIENT
         + " (@Mock in a service test, @MockitoBean in a web test) and stub complete(...) to return"
         + " the answer's text; never mock RestClient.";

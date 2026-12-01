@@ -422,7 +422,9 @@ public class AppGenerator {
   String techNotes(Spec spec) {
     String notes =
         techNotes(spec.type(), spec.port(), spec.javaPackage())
-            + (spec.llmClient() ? " " + LlmClient.notes(spec.javaPackage()) : "");
+            + (spec.llmClient()
+                ? " " + LlmClient.notes(spec.javaPackage(), spec.description())
+                : "");
     if (spec.model() == null) {
       // enhance_app's frontends: the workspace's core as it is (git-agent#23).
       return spec.core() == null || spec.core().isEmpty() || !Workspace.isFrontend(spec.type())
@@ -650,7 +652,7 @@ public class AppGenerator {
                 spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage())));
     files.putAll(crudFiles(spec));
     if (spec.llmClient()) {
-      files.putAll(LlmClient.files(spec.javaPackage()));
+      files.putAll(LlmClient.files(spec.javaPackage(), spec.description()));
     }
     return files;
   }
@@ -2505,12 +2507,20 @@ public class AppGenerator {
     failing.forEach(p -> tests.put(p, files.get(p)));
     Map<String, String> pruned = FailingCases.withoutFailing(tests, names);
     // Run 90: a suite that failed to run names no case; the file goes (its tests never ran).
+    // Run 91: a file the output names only in a warning, its cases all passing, stays as it is.
     Map<String, String> change = new LinkedHashMap<>();
     tests.forEach(
         (p, content) -> {
           String kept = pruned.get(p);
-          change.put(p, kept == null || kept.equals(content) ? null : kept);
+          if (names.isEmpty() || kept == null) {
+            change.put(p, null);
+          } else if (!kept.equals(content)) {
+            change.put(p, kept);
+          }
         });
+    if (change.isEmpty()) {
+      return result;
+    }
     List<String> deleted =
         change.entrySet().stream()
             .filter(e -> e.getValue() == null)

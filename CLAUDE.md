@@ -596,6 +596,15 @@ That suite had mocked all of react-native to stub Share (run 87's broken Share m
 mobile notes (`CrudMobile`) say never `jest.mock('react-native')`, spy on the one API, and a test
 repair whose output has `TurboModuleRegistry.getEnforcing` or "mockResolvedValue is not a
 function" gets `RN_MOCK_HINT` (`stubbingHint`).
+Run 91 (meeting notes, a new spec): the web app's one failing case wasn't dropped, because the
+output also named two passing test files in stderr `act(...)` warnings and the run-90 rule deleted
+them, so coverage fell and the trial failed. A file is now deleted only when no failing case is
+named at all; a file whose cases all pass is left alone. The API never declared the client a bean
+(`NoSuchBeanDefinitionException` in every context test, four tests-only rounds): `LlmClient` now
+also writes `<package>.llm.LlmClientConfig`, a `@Bean` from `@Value("${<prefix>.base-url:…}")`,
+`.model`, `.timeout`, with the prefix and defaults read from the description ("property
+meetings.llm.base-url (default …)", "a request timeout of 3 minutes"; else `app.llm`, localhost,
+`default`, PT2M), and the notes tell the coder to declare no other.
 
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's
