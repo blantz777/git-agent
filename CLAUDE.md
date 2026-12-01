@@ -572,6 +572,18 @@ could never fix. Now:
 On a copy of run 86's API, the stub fix and unwrapping the content passed all 38 tests and the
 coverage gate.
 
+**Failing test cases (run 87, 2026-11-30).** Run 87's API passed with the LLM client, but both
+frontends failed. The web app was 19 coverage points short: twice a coverage round's one new
+test file had a few failing cases among passing ones, and the whole file was undone. The mobile
+app's tests looked for text the components don't show ("Résumé exceeds…" against "Résumé text
+exceeds ${MAX_RESUME}…"). Now (`tools/FailingCases`):
+- a coverage round that made the build worse, and that dropping whole failing files didn't save,
+  drops just the failing cases (Vitest `×`/`FAIL … >`, Jest `●`/`✕`, JUnit `Foo.bar()`) from its
+  new test files and tries again; a file left with no test is left out;
+- a repair's build output gets a hint for each "Unable to find an element with (the) text" (up
+  to 5): the closest string, template or JSX text in the app's non-test JS/TS files
+  (`missingTextHint`).
+
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's
 planner/coder preambles, contract, data model, repair plan and test tasks, enhance_app's change

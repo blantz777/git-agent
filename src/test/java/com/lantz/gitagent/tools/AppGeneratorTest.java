@@ -1714,6 +1714,37 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("a coverage round's one new test file keeps its passing cases (run 87)")
+    void coverageGate_dropsFailingCases() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src/pages"));
+      files.remove("bad.txt");
+      files.put("src/pages/RolesPage.tsx", "export function RolesPage() { return 1; }");
+      files.put("src/pages/HomePage.test.tsx", "import { HomePage } from './HomePage';");
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "if grep -q breaks src/pages/RolesPage.test.tsx 2>/dev/null; then"
+                  + " echo '   × breaks 1015ms'; exit 1;"
+                  + " elif test -f src/pages/RolesPage.test.tsx; then exit 0;"
+                  + " else echo 'ERROR: Coverage for lines (40%) does not meet global threshold"
+                  + " (60%)'; exit 1; fi");
+      BuildOutcome out =
+          generator(
+                  p -> "planner must not run",
+                  p -> "it('renders', () => {});\nit('breaks', () => { f(')'); });\n")
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(files.get("src/pages/RolesPage.test.tsx"))
+          .contains("it('renders'")
+          .doesNotContain("breaks");
+      assertThat(out.report())
+          .contains(
+              "- round 1 (coverage, new tests: 1 file): passes — dropped 1 failing new test"
+                  + " case(s), kept the rest");
+    }
+
+    @Test
     @DisplayName("coverage short and every file tested → the round stops")
     void coverageGate_nothingUntested() {
       files.remove("bad.txt");

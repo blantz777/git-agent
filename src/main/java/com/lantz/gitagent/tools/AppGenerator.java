@@ -2415,6 +2415,19 @@ public class AppGenerator {
           }
         }
       }
+      // Run 87: the one new test file had a few failing cases among many passing ones; drop just
+      // those cases and keep the rest.
+      if (coverage && kept.isEmpty() && best != null && best.score().worseThan(score)) {
+        Set<String> names = FailingCases.failing(best.result().output());
+        Map<String, String> pruned = FailingCases.withoutFailing(best.changes(), names);
+        if (!pruned.isEmpty() && !pruned.equals(best.changes())) {
+          Trial retry = trial(best.index(), pruned, spec, repoDir, command, files);
+          if (retry != null && !retry.score().worseThan(score)) {
+            kept = " — dropped " + names.size() + " failing new test case(s), kept the rest";
+            best = retry;
+          }
+        }
+      }
       String what =
           "round "
               + round
@@ -3714,7 +3727,11 @@ public class AppGenerator {
       }
       String task =
           !testsOnly
-              ? String.format(REPAIR_TASK, buildOutput, planLine(diagnosis, path), path)
+              ? String.format(
+                  REPAIR_TASK,
+                  buildOutput + FailingCases.missingTextHint(buildOutput, files),
+                  planLine(diagnosis, path),
+                  path)
               // A test that doesn't exist yet (the coverage gate's) is written from its subject.
               : !isTestFile(path)
                   // A main file a stalled tests-only round names (codeFrameLines).
@@ -3722,7 +3739,9 @@ public class AppGenerator {
                   : files.containsKey(path)
                       ? String.format(
                           TEST_REPAIR_TASK,
-                          buildOutput + stubbingHint(buildOutput),
+                          buildOutput
+                              + stubbingHint(buildOutput)
+                              + FailingCases.missingTextHint(buildOutput, files),
                           codeUnderTest(path, files),
                           path)
                       : testTask(path, files);
