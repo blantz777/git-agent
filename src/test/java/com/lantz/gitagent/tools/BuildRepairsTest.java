@@ -380,6 +380,45 @@ class BuildRepairsTest {
   }
 
   @Test
+  void missingStylesheets() {
+    Map<String, String> files = new LinkedHashMap<>();
+    // Run 95: the stylesheet was written one folder up.
+    files.put(
+        "src/pages/CoursesSeatsPage.tsx",
+        "import x from './a';\nimport styles from './CoursesSeatsPage.module.css';\n");
+    files.put("src/CoursesSeatsPage.module.css", ".seats {}");
+    files.put("src/components/Card.tsx", "import '../styles/card.css';\n");
+    files.put("src/styles/x/Deep.module.css", ".d {}");
+    files.put("src/Deep.tsx", "import d from './Deep.module.css';\n");
+    // Two namesakes: written empty instead.
+    files.put("src/a/Twin.module.css", "");
+    files.put("src/b/Twin.module.css", "");
+    files.put("src/Twin.tsx", "import t from './Twin.module.css';\n");
+    files.put("Root.tsx", "import r from './Root.css';\n");
+    files.put("src/Out.tsx", "import o from '../../outside.css';\n");
+    files.put("src/Ok.tsx", "import k from './CoursesSeatsPage.module.css';\n");
+    files.put("src/Null.tsx", null);
+    ImportFixer.Fixes fixes = BuildRepairs.missingStylesheets(files);
+    assertThat(files.get("src/pages/CoursesSeatsPage.tsx"))
+        .isEqualTo("import x from './a';\nimport styles from '../CoursesSeatsPage.module.css';\n");
+    assertThat(files.get("src/Deep.tsx"))
+        .isEqualTo("import d from './styles/x/Deep.module.css';\n");
+    assertThat(files.get("src/styles/card.css")).isEqualTo("/* Styles for Card.tsx. */\n");
+    assertThat(files.get("src/Twin.module.css")).isEqualTo("/* Styles for Twin.tsx. */\n");
+    assertThat(files.get("Root.css")).isEqualTo("/* Styles for Root.tsx. */\n");
+    assertThat(files.get("src/Out.tsx")).isEqualTo("import o from '../../outside.css';\n");
+    assertThat(fixes.notes())
+        .containsExactly(
+            "src/pages/CoursesSeatsPage.tsx: imports src/CoursesSeatsPage.module.css"
+                + " (./CoursesSeatsPage.module.css didn't exist)",
+            "src/styles/card.css: written empty (imported by src/components/Card.tsx)",
+            "src/Deep.tsx: imports src/styles/x/Deep.module.css (./Deep.module.css didn't exist)",
+            "src/Twin.module.css: written empty (imported by src/Twin.tsx)",
+            "Root.css: written empty (imported by Root.tsx)");
+    assertThat(BuildRepairs.missingStylesheets(files).changed()).isEmpty();
+  }
+
+  @Test
   void missingPackages_cases() {
     String out = "x(1,1): error TS2307: Cannot find module 'axios' or its";
     Map<String, String> devScope =

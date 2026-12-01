@@ -29,10 +29,11 @@ final class EditBlocks {
   /** Tells the model how to write edit blocks; added to a repair prompt. */
   static final String PROMPT_FORMAT = Prompts.text("edit-blocks/prompt-format.txt");
 
-  // Markers: 5-9 characters (models miscount the usual 7), any surrounding whitespace.
-  private static final Pattern SEARCH = Pattern.compile("\\s*<{5,9}\\s*SEARCH\\s*");
-  private static final Pattern DIVIDER = Pattern.compile("\\s*={5,9}\\s*");
-  private static final Pattern REPLACE = Pattern.compile("\\s*>{5,9}\\s*REPLACE\\s*");
+  // Markers: 5-9 characters (models miscount the usual 7), any surrounding whitespace, and spaces
+  // between the characters too (run 95: "< < < < < < SEARCH", so no block was read).
+  private static final Pattern SEARCH = Pattern.compile("\\s*(?:<[ \\t]*){5,9}SEARCH\\s*");
+  private static final Pattern DIVIDER = Pattern.compile("\\s*(?:=[ \\t]*){5,9}");
+  private static final Pattern REPLACE = Pattern.compile("\\s*(?:>[ \\t]*){5,9}REPLACE\\s*");
 
   private static final int OUTSIDE = 0;
   private static final int IN_SEARCH = 1;

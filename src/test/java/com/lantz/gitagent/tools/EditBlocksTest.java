@@ -43,6 +43,14 @@ class EditBlocksTest {
   }
 
   @Test
+  void parsesMarkersWithSpacesBetweenTheCharacters() {
+    // Run 95: the repair coder spaced its markers out, and no block was read.
+    String answer = "< < < < < < SEARCH\nold\n= = = = = = =\nnew\n> > > > > > > REPLACE\n";
+    assertThat(EditBlocks.parse(answer)).containsExactly(new Edit("old", "new"));
+    assertThat(EditBlocks.parse("< < < < SEARCH\na\n=======\nb\n>>>>>>> REPLACE")).isEmpty();
+  }
+
+  @Test
   void ignoresMarkersWithTooFewOrTooManyCharacters() {
     assertThat(EditBlocks.parse("<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE")).isEmpty();
     assertThat(EditBlocks.parse("<<<<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE")).isEmpty();

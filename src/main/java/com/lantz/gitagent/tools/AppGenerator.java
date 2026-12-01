@@ -2862,6 +2862,7 @@ public class AppGenerator {
             new Repair(
                 "missingStarters", () -> OptionalDependencies.missingStarters(buildOutput, files)),
             new Repair("cssModuleImports", () -> BuildRepairs.cssModuleImports(files)),
+            new Repair("missingStylesheets", () -> BuildRepairs.missingStylesheets(files)),
             new Repair("jsxInTs", () -> BuildRepairs.jsxInTs(buildOutput, files)),
             new Repair(
                 "misplacedNamedImports",

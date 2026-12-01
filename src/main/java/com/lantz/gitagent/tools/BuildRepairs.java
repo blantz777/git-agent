@@ -147,6 +147,71 @@ final class BuildRepairs {
     return new ImportFixer.Fixes(changed, notes);
   }
 
+  // A relative stylesheet import: "import styles from './A.module.css';", "import '../a.css';".
+  private static final Pattern STYLESHEET_IMPORT =
+      Pattern.compile(
+          "(?m)^(import\\s+(?:[\\w$]+\\s+from\\s+)?(['\"]))(\\.{1,2}/[^'\"]+\\.css)\\2");
+
+  /**
+   * Stylesheets a script imports that don't exist. When the app has exactly one stylesheet of that
+   * name elsewhere, the import points to it (run 95: the coder wrote {@code
+   * src/CoursesSeatsPage.module.css} for {@code src/pages/CoursesSeatsPage.tsx}, and a repair round
+   * went on it); otherwise the stylesheet is written empty, so the bundler gets past it.
+   *
+   * @param files the project's files; changed files are updated here
+   * @return the changed files and a note each
+   */
+  static ImportFixer.Fixes missingStylesheets(Map<String, String> files) {
+    Map<String, String> changed = new LinkedHashMap<>();
+    List<String> notes = new ArrayList<>();
+    for (Map.Entry<String, String> e : List.copyOf(files.entrySet())) {
+      String path = e.getKey();
+      if (e.getValue() == null || !path.matches(".*\\.(ts|tsx|js|jsx|mjs)$")) {
+        continue;
+      }
+      String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
+      Matcher m = STYLESHEET_IMPORT.matcher(e.getValue());
+      StringBuilder sb = new StringBuilder();
+      boolean repointed = false;
+      while (m.find()) {
+        String target = java.nio.file.Path.of(dir + m.group(3)).normalize().toString();
+        String replacement = m.group();
+        if (!target.startsWith("..") && files.get(target) == null) {
+          String name = target.substring(target.lastIndexOf('/') + 1);
+          List<String> namesakes =
+              files.entrySet().stream()
+                  .filter(f -> f.getValue() != null && f.getKey().endsWith("/" + name))
+                  .map(Map.Entry::getKey)
+                  .filter(k -> !k.contains("node_modules/"))
+                  .toList();
+          if (namesakes.size() == 1) {
+            String rel =
+                java.nio.file.Path.of(dir.isEmpty() ? "." : dir)
+                    .relativize(java.nio.file.Path.of(namesakes.get(0)))
+                    .toString();
+            rel = rel.startsWith("..") ? rel : "./" + rel;
+            replacement = m.group(1) + rel + m.group(2);
+            repointed = true;
+            notes.add(
+                path + ": imports " + namesakes.get(0) + " (" + m.group(3) + " didn't exist)");
+          } else {
+            String empty = "/* Styles for " + path.substring(dir.length()) + ". */\n";
+            files.put(target, empty);
+            changed.put(target, empty);
+            notes.add(target + ": written empty (imported by " + path + ")");
+          }
+        }
+        m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+      }
+      if (repointed) {
+        m.appendTail(sb);
+        files.put(path, sb.toString());
+        changed.put(path, sb.toString());
+      }
+    }
+    return new ImportFixer.Fixes(changed, notes);
+  }
+
   // A top-level "void name;" line, which coders add to mark names used.
   private static final Pattern VOID_LINE = Pattern.compile("(?m)^void [\\w$.]+;[ \\t]*\\R?");
 

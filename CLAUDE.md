@@ -523,7 +523,7 @@ repair-plan hint, not a repair). Kept: `ImportFixer`, `missingPackages` and `unk
 driven by the classpath and the npm allowlist, not one failure) and the eight that fired:
 `trailingProse`, `cssModuleImports`, `jsxInTs`, `misplacedNamedImports`, `jsonPathNumbers`,
 `routeParamsInTests`, `ambiguousTextQueries`; since git-agent#28 also `missingStarters`, and since
-run 86 `overloadedBodyStubs`. The run-by-run narrative above still names removed
+run 86 `overloadedBodyStubs`; run 95 brought back `missingStylesheets`, which now points an import at the app's one stylesheet of that name before writing an empty one (the coder wrote `src/CoursesSeatsPage.module.css` for `src/pages/CoursesSeatsPage.tsx`; a repair round went on it). Run 95 also had a repair answer with its edit markers spaced out (`< < < < < < SEARCH`), so no block was read; `EditBlocks` now allows spaces between the marker characters. The run-by-run narrative above still names removed
 repairs; any `BuildRepairs`/`MockitoRepairs` method it names that isn't in this list is gone. A
 failure they used to fix now goes to the model's repair rounds.
 
