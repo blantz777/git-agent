@@ -25,6 +25,7 @@ public class AlertSettings {
   private int maxLogLines = 200;
   private int maxPerHour = 6;
   private Duration quietPeriod = Duration.ofHours(12);
+  private Duration groupWindow = Duration.ofMinutes(10);
   private String label = "bug";
   private String defaultRepo = "cluster-build";
   private Map<String, String> repos = new LinkedHashMap<>();
@@ -194,6 +195,25 @@ public class AlertSettings {
    */
   public void setQuietPeriod(Duration quietPeriod) {
     this.quietPeriod = quietPeriod;
+  }
+
+  /**
+   * Returns how close together two alerts on one host must start to share an issue; zero turns
+   * grouping off.
+   *
+   * @return the window
+   */
+  public Duration getGroupWindow() {
+    return groupWindow;
+  }
+
+  /**
+   * Sets the group window.
+   *
+   * @param groupWindow the window
+   */
+  public void setGroupWindow(Duration groupWindow) {
+    this.groupWindow = groupWindow;
   }
 
   /**

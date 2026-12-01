@@ -122,6 +122,145 @@ class AlertDiagnosisTest {
                     + ", after 10 minutes. Close this issue when nothing more is needed."));
   }
 
+  private static Alert on(
+      final String rule,
+      final String label,
+      final String what,
+      final String host,
+      final Instant start,
+      final Instant end) {
+    final Map<String, String> labels = new java.util.HashMap<>();
+    labels.put("alertname", rule);
+    labels.put(label, what);
+    if (host != null) labels.put("host", host);
+    return new Alert(end == null, rule, labels, "", start, end, what, Map.of(), "");
+  }
+
+  @Test
+  void aHostRestartSharesOneIssueAndResolvesInOneComment() {
+    final Instant end = START.plusSeconds(300);
+    assertThat(job.run(down(true))).startsWith("Filed u7");
+    final Alert agent =
+        on("Service down", "service", "git-agent", "defiant", START.plusSeconds(60), null);
+    final Alert ollama =
+        on("Ollama node down", "node", "ultra128", "defiant", START.minusSeconds(30), null);
+    assertThat(job.run(agent)).startsWith("Listed on u7 with the other alerts on defiant");
+    assertThat(job.run(ollama)).startsWith("Listed on u7");
+    assertThat(job.run(agent)).startsWith("Fired again; already listed on u7");
+    verify(forgejo, times(1)).createIssue(anyString(), anyString(), anyString(), any());
+    verify(model, times(1)).chat(anyString());
+    final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(forgejo, times(2)).editIssueBody(eq("Ai-router"), eq(7), body.capture());
+    assertThat(body.getValue())
+        .startsWith("<!-- alert=service-down/router -->")
+        .contains("### Also firing on defiant", "within 10 minutes")
+        .contains("- Service down: git-agent on defiant, since ")
+        .contains("<!-- alert=service-down/git-agent -->")
+        .contains("- Ollama node down: ultra128 on defiant, since ")
+        .contains("<!-- alert=ollama-node-down/ultra128 -->");
+
+    assertThat(
+            job.run(
+                on("Service down", "service", "git-agent", "defiant", START.plusSeconds(60), end)))
+        .startsWith("Resolved (1 of 3 on defiant)");
+    assertThat(job.run(down(false))).startsWith("Resolved (2 of 3");
+    verify(forgejo, never()).comment(anyString(), anyInt(), anyString());
+    assertThat(
+            job.run(
+                on("Ollama node down", "node", "ultra128", "defiant", START.minusSeconds(30), end)))
+        .startsWith("Resolved: every alert on defiant; commented on u7");
+    final ArgumentCaptor<String> comment = ArgumentCaptor.forClass(String.class);
+    verify(forgejo).comment(eq("Ai-router"), eq(7), comment.capture());
+    assertThat(comment.getValue())
+        .startsWith(
+            "**Resolved:** all 3 alerts on defiant.\n\n- Service down: router on defiant: at ")
+        .contains(", after 10 minutes\n", "- Service down: git-agent on defiant: at ")
+        .contains("- Ollama node down: ultra128 on defiant: at ", ", after 6 minutes\n")
+        .endsWith("Close this issue when nothing more is needed.");
+
+    // The group is gone: the next alert on the host gets its own issue.
+    assertThat(job.run(agent)).startsWith("Filed u7");
+  }
+
+  @Test
+  void alertsFarApartOrWithoutAHostAreOnTheirOwn() {
+    job.run(down(true));
+    final Alert later =
+        on("Service down", "service", "spock", "defiant", START.plus(Duration.ofMinutes(15)), null);
+    assertThat(job.run(later)).startsWith("Filed u7");
+    final Alert hostless = on("Cloud budget spent", "repo", "Ai-router", null, null, null);
+    assertThat(job.run(hostless)).startsWith("Filed u7");
+    verify(forgejo, times(3)).createIssue(anyString(), anyString(), anyString(), any());
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
+    // A resolved alert the group doesn't have takes the usual way.
+    assertThat(job.run(on("Disk", "service", "x", "spock", START, START.plusSeconds(60))))
+        .startsWith("Resolved; no open issue");
+    assertThat(
+            job.run(
+                on("Service down", "service", "mealie", "defiant", START, START.plusSeconds(60))))
+        .startsWith("Resolved; no open issue");
+  }
+
+  @Test
+  void aLoneAlertWithNoEndStillResolvesItsIssue() {
+    job.run(down(true));
+    final Alert noEnd =
+        new Alert(
+            false,
+            "Service down",
+            Map.of("alertname", "Service down", "service", "router", "host", "defiant"),
+            "",
+            START,
+            null,
+            "fp",
+            Map.of(),
+            "");
+    assertThat(job.run(noEnd)).startsWith("Resolved: every alert on defiant");
+    verify(forgejo)
+        .comment(
+            eq("Ai-router"),
+            eq(7),
+            eq("**Resolved** at an unknown time. Close this issue when nothing more is needed."));
+  }
+
+  @Test
+  void groupsWithAnUnknownEndAndNoIssueText() {
+    final Issue bare = new Issue("cluster-build", 3, "t", null, List.of(), "u3");
+    final Alert first = on("Disk", "service", "qdrant", "nas", null, null);
+    final HostGroup group = new HostGroup(first, bare, START);
+    assertThat(group.body(Duration.ofMinutes(10), t -> "then")).isEmpty();
+    group.add(on("Disk", "service", "grafana", "nas", START, null));
+    assertThat(group.body(Duration.ofMinutes(10), t -> "then"))
+        .startsWith("### Also firing on nas")
+        .contains("- Disk: grafana on nas, since then");
+    final Alert noEnd =
+        new Alert(
+            false,
+            "Disk",
+            Map.of("service", "grafana", "host", "nas"),
+            "",
+            START,
+            null,
+            "grafana",
+            Map.of(),
+            "");
+    assertThat(group.resolve(noEnd)).isFalse();
+    assertThat(group.resolve(on("Disk", "service", "qdrant", "nas", START, START.plusSeconds(60))))
+        .isTrue();
+    assertThat(group.resolvedComment(t -> "then", d -> d.toMinutes() + "m"))
+        .contains("- Disk: qdrant on nas: at then, after 1m\n")
+        .contains("- Disk: grafana on nas: at then\n");
+  }
+
+  @Test
+  void groupingCanBeTurnedOff() {
+    settings.setGroupWindow(Duration.ZERO);
+    job.run(down(true));
+    job.run(on("Service down", "service", "spock", "defiant", START, null));
+    verify(forgejo, times(2)).createIssue(anyString(), anyString(), anyString(), any());
+    assertThat(settings.getGroupWindow()).isZero();
+  }
+
   @Test
   void aResolvedAlertWithoutAnIssueDoesNothing() {
     assertThat(job.run(down(false))).startsWith("Resolved; no open issue");
@@ -130,6 +269,7 @@ class AlertDiagnosisTest {
 
   @Test
   void firingAgainCommentsWithANewDiagnosisThenOnlyNotesItInTheQuietPeriod() {
+    settings.setGroupWindow(Duration.ZERO);
     when(forgejo.openIssues("Ai-router", "bug")).thenReturn(List.of(openIssue()));
     assertThat(job.run(down(true))).startsWith("Commented on u7");
     assertThat(job.run(down(true))).startsWith("Noted on u7");
@@ -147,6 +287,7 @@ class AlertDiagnosisTest {
 
   @Test
   void pastTheHourlyCapNoModelIsAsked() {
+    settings.setGroupWindow(Duration.ZERO);
     final Alert other =
         new Alert(
             true, "Disk almost full", Map.of("host", "nas"), "", null, null, "", Map.of(), "");

@@ -19,6 +19,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,7 +45,10 @@ import org.springframework.stereotype.Component;
  *       escalation model (gpt-oss, background priority) write what happened and the likely cause,
  *       and opens an issue labelled {@code bug}, or comments on the open one. Within the quiet
  *       period after a diagnosis, or past {@code max-per-hour} model calls, it only notes the
- *       alert.
+ *       alert;
+ *   <li>alerts on one host that start within {@code group-window} of the first share its issue
+ *       ({@link HostGroup}): each is listed in the issue's body, with no issue or diagnosis of its
+ *       own, and the group's resolves are one comment once all have resolved.
  * </ol>
  *
  * Each is a run of tool {@value #TOOL} on the status page and in the run records. Nothing is fixed:
@@ -87,6 +91,9 @@ public class AlertDiagnosis {
   private final Set<String> seen = ConcurrentHashMap.newKeySet();
   private final Map<String, Instant> diagnosed = new ConcurrentHashMap<>();
   private final Deque<Instant> calls = new ArrayDeque<>();
+
+  /** Each host's alert group (git-agent.alerts.group-window); only the alerts thread uses it. */
+  private final Map<String, HostGroup> groups = new HashMap<>();
 
   /**
    * Creates the job (Spring does).
@@ -170,6 +177,10 @@ public class AlertDiagnosis {
 
   /** The work for one alert; returns the run's report. */
   String run(final Alert alert) {
+    final HostGroup group = group(alert);
+    if (group != null) {
+      return alert.firing() ? join(alert, group) : groupResolved(alert, group);
+    }
     final String repo = AlertScope.repo(alert, settings);
     final String marker = "<!-- alert=" + alert.key() + " -->";
     final Issue open = find(repo, marker);
@@ -177,11 +188,15 @@ public class AlertDiagnosis {
     final Instant now = clock.instant();
     final Instant last = diagnosed.get(alert.key());
     if (open != null && last != null && last.plus(settings.getQuietPeriod()).isAfter(now)) {
+      lead(alert, open);
       return noted(alert, repo, open, "diagnosed at " + WHEN.format(last));
     }
     if (!takeCall(now)) {
       final String why = "more than " + settings.getMaxPerHour() + " alerts diagnosed this hour";
-      if (open != null) return noted(alert, repo, open, why);
+      if (open != null) {
+        lead(alert, open);
+        return noted(alert, repo, open, why);
+      }
       final Evidence ev = evidence(alert);
       final Issue made =
           forgejo.createIssue(
@@ -189,6 +204,7 @@ public class AlertDiagnosis {
               title(alert),
               body(alert, "_No diagnosis: " + why + "._", ev, marker),
               List.of(settings.getLabel()));
+      lead(alert, made);
       AgentMeters.alert(alert.name(), "skipped");
       return "Filed " + made.url() + " without a diagnosis (" + why + ")";
     }
@@ -200,8 +216,10 @@ public class AlertDiagnosis {
       final Issue made =
           forgejo.createIssue(
               repo, title(alert), body(alert, diagnosis, ev, marker), List.of(settings.getLabel()));
+      lead(alert, made);
       return "Filed " + made.url() + "\n\n" + diagnosis;
     }
+    lead(alert, open);
     forgejo.comment(
         repo,
         open.number(),
@@ -214,6 +232,59 @@ public class AlertDiagnosis {
             + "\n\n"
             + FOOTER);
     return "Commented on " + open.url() + "\n\n" + diagnosis;
+  }
+
+  /**
+   * The group an alert goes with: a resolved alert, the group it is in; a firing one, its host's
+   * group when it started within the window of the group's first (a member firing again much later
+   * is handled on its own, since the group's issue may be closed by then).
+   */
+  private HostGroup group(final Alert alert) {
+    final String host = alert.host();
+    if (host == null || settings.getGroupWindow().isZero()) return null;
+    final HostGroup g = groups.get(host);
+    if (g == null) return null;
+    if (!alert.firing()) return g.has(alert) ? g : null;
+    return g.near(startOf(alert), settings.getGroupWindow()) ? g : null;
+  }
+
+  /** Makes a firing alert's issue its host's group, unless that host has a group it is in. */
+  private void lead(final Alert alert, final Issue issue) {
+    final String host = alert.host();
+    if (host == null || settings.getGroupWindow().isZero()) return;
+    groups.put(host, new HostGroup(alert, issue, startOf(alert)));
+  }
+
+  private Instant startOf(final Alert alert) {
+    return alert.startsAt() == null ? clock.instant() : alert.startsAt();
+  }
+
+  /** A firing alert joins its host's issue: listed in its body (an edit, so no mail). */
+  private String join(final Alert alert, final HostGroup group) {
+    final Issue issue = group.issue();
+    if (!group.add(alert)) {
+      AgentMeters.alert(alert.name(), "grouped");
+      return "Fired again; already listed on " + issue.url();
+    }
+    forgejo.editIssueBody(
+        issue.repo(), issue.number(), group.body(settings.getGroupWindow(), AlertDiagnosis::when));
+    AgentMeters.alert(alert.name(), "grouped");
+    return "Listed on " + issue.url() + " with the other alerts on " + alert.host();
+  }
+
+  /** A grouped alert resolved: one comment once every alert of the group has. */
+  private String groupResolved(final Alert alert, final HostGroup group) {
+    final Issue issue = group.issue();
+    if (!group.resolve(alert)) {
+      return "Resolved (" + group.progress() + " on " + alert.host() + "); " + issue.url();
+    }
+    groups.remove(alert.host());
+    forgejo.comment(
+        issue.repo(),
+        issue.number(),
+        group.resolvedComment(AlertDiagnosis::when, AlertDiagnosis::minutes));
+    AgentMeters.alert(alert.name(), "resolved");
+    return "Resolved: every alert on " + alert.host() + "; commented on " + issue.url();
   }
 
   private String resolved(final Alert alert, final String repo, final Issue open) {

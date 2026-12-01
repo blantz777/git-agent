@@ -693,7 +693,16 @@ every alert to `POST /api/alerts` with `Authorization: Bearer <token>`, the toke
   - **Limits:** within `quiet-period` (12 h) after a diagnosis, the same alert only gets a short
     "Fired again" comment; past `max-per-hour` (6) model calls in an hour, a new alert is filed
     without a diagnosis. Nothing is fixed: the issue isn't labelled `git-agent`.
-- `gitagent_alerts_total{rule, outcome}` (diagnosed, commented, resolved, skipped, failed).
+  - **One issue per host outage** (`HostGroup`, `group-window`, 10 min; 2026-12-01, after a
+    reboot of defiant filed five issues and ten mails): a firing alert on a host whose group
+    started within the window joins the first alert's issue instead of opening its own. It is
+    listed under "Also firing on <host>" in the issue's body with its marker (a body edit sends no
+    mail), with no diagnosis or model call. The group's resolves wait until every member has
+    resolved, then make one comment listing each with its time. A member firing again outside the
+    window is handled on its own. Groups are in memory: after a restart the next alert starts a new
+    one. `group-window=PT0S` turns it off. Planned work is kept out altogether by a Grafana silence
+    (cluster-build `ops/maintenance.py`).
+- `gitagent_alerts_total{rule, outcome}` (diagnosed, commented, grouped, resolved, skipped, failed).
 - Not built: a catch-up at startup for alerts that fired while git-agent was down.
 
 ## Sandbox (git-agent#12)
