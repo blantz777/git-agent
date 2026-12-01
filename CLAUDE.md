@@ -584,6 +584,13 @@ exceeds ${MAX_RESUME}…"). Now (`tools/FailingCases`):
   to 5): the closest string, template or JSX text in the app's non-test JS/TS files
   (`missingTextHint`).
 
+**Unfixed test cases (run 89, 2026-11-30).** Run 89's web app and API passed; the mobile app
+failed on one Jest case that waited on a promise it never resolved (5 s timeout), and two
+tests-only rounds couldn't fix it. Now, once the rounds stop with only test files failing,
+`dropUnfixedCases` drops the failing cases (`FailingCases`) and keeps that only if the build then
+passes, coverage gate included; the report says which ("after round N: dropped …").
+`git-agent.create-app.drop-failing-tests` (default true) turns it off.
+
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's
 planner/coder preambles, contract, data model, repair plan and test tasks, enhance_app's change

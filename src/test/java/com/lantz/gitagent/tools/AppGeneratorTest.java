@@ -1745,6 +1745,66 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("rounds that can't fix a failing test case → the case is dropped if then passes")
+    void dropsUnfixedCases() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src/pages"));
+      files.remove("bad.txt");
+      String test = "src/pages/RolesPage.test.tsx";
+      String content = "it('renders', () => {});\nit('hangs', () => { wait(); });\n";
+      files.put(test, content);
+      Files.writeString(repo.toPath().resolve(test), content);
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand(
+              "if grep -q hangs "
+                  + test
+                  + "; then echo 'FAIL "
+                  + test
+                  + "';"
+                  + " echo '  ● RolesPage › hangs'; exit 1; fi");
+      BuildOutcome out =
+          generator(p -> "planner must not run", p -> content)
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.PASSED);
+      assertThat(files.get(test)).contains("it('renders'").doesNotContain("hangs");
+      assertThat(out.report())
+          .contains(
+              "- after round 1: dropped 1 failing test case(s) the rounds couldn't fix (hangs):"
+                  + " passes");
+
+      files.put(test, content);
+      Files.writeString(repo.toPath().resolve(test), content);
+      props.getCreateApp().setDropFailingTests(false);
+      out =
+          generator(p -> "planner must not run", p -> content)
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.FAILED);
+      assertThat(files.get(test)).contains("hangs");
+    }
+
+    @Test
+    @DisplayName("dropping the failing cases doesn't make the build pass → they stay")
+    void keepsCasesWhenDropDoesNotPass() throws Exception {
+      Files.createDirectories(repo.toPath().resolve("src/pages"));
+      files.remove("bad.txt");
+      String test = "src/pages/RolesPage.test.tsx";
+      String content = "it('renders', () => {});\nit('hangs', () => { wait(); });\n";
+      files.put(test, content);
+      Files.writeString(repo.toPath().resolve(test), content);
+      props.getCreateApp().setRepairRounds(1);
+      props
+          .getCreateApp()
+          .setWebBuildCommand("echo 'FAIL " + test + "'; echo '  ● RolesPage › hangs'; exit 1");
+      BuildOutcome out =
+          generator(p -> "planner must not run", p -> content)
+              .buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
+      assertThat(out.result().status()).isEqualTo(BuildVerifier.Status.FAILED);
+      assertThat(files.get(test)).contains("hangs");
+      assertThat(out.report()).doesNotContain("dropped");
+    }
+
+    @Test
     @DisplayName("coverage short and every file tested → the round stops")
     void coverageGate_nothingUntested() {
       files.remove("bad.txt");

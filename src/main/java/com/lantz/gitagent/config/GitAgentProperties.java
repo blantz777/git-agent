@@ -1293,6 +1293,7 @@ public class GitAgentProperties {
     private boolean editRepairs = true;
     private boolean escalate = true;
     private boolean bestOfTwo = true;
+    private boolean dropFailingTests = true;
     private boolean parallelTypes = true;
     private int editMinLines = 40;
     private boolean layerChecks = true;
@@ -1651,6 +1652,26 @@ public class GitAgentProperties {
      */
     public void setBestOfTwo(boolean bestOfTwo) {
       this.bestOfTwo = bestOfTwo;
+    }
+
+    /**
+     * Returns whether, once the repair rounds stop with only test cases failing, those cases are
+     * dropped when the build then passes.
+     *
+     * @return the value
+     */
+    public boolean isDropFailingTests() {
+      return dropFailingTests;
+    }
+
+    /**
+     * Sets whether, once the repair rounds stop with only test cases failing, those cases are
+     * dropped when the build then passes.
+     *
+     * @param dropFailingTests the value
+     */
+    public void setDropFailingTests(boolean dropFailingTests) {
+      this.dropFailingTests = dropFailingTests;
     }
 
     /**

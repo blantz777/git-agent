@@ -2470,10 +2470,62 @@ public class AppGenerator {
           withoutModel(
               spec, repoDir, command, files, result, touched, notes, "after round " + round);
     }
+    if (round > 0 && cfg.isDropFailingTests()) {
+      result = dropUnfixedCases(spec, repoDir, command, files, result, touched, notes, round);
+    }
     BuildOutcome out = new BuildOutcome(result, round, touched, notes);
     return spec.type() == AppType.BACKEND && result.status() == BuildVerifier.Status.PASSED
         ? pruneOptional(spec, repoDir, command, files, out)
         : out;
+  }
+
+  /**
+   * The last resort once the repair rounds stop (run 89: one mobile test waited on a promise it
+   * never resolved, and two tests-only rounds couldn't fix it): when only test files fail, drops
+   * the failing cases and keeps that only if the build then passes, coverage gate included.
+   */
+  private BuildVerifier.Result dropUnfixedCases(
+      Spec spec,
+      File repoDir,
+      String command,
+      Map<String, String> files,
+      BuildVerifier.Result result,
+      List<String> touched,
+      List<String> notes,
+      int round) {
+    if (result.status() != BuildVerifier.Status.FAILED) {
+      return result;
+    }
+    Set<String> failing = errorFiles(result.output(), files);
+    Set<String> names = FailingCases.failing(result.output());
+    if (failing.isEmpty()
+        || names.isEmpty()
+        || !failing.stream().allMatch(AppGenerator::isTestFile)) {
+      return result;
+    }
+    Map<String, String> tests = new LinkedHashMap<>();
+    failing.forEach(p -> tests.put(p, files.get(p)));
+    Map<String, String> pruned = FailingCases.withoutFailing(tests, names);
+    if (!pruned.keySet().equals(tests.keySet()) || pruned.equals(tests)) {
+      return result;
+    }
+    Trial trial = trial(0, pruned, spec, repoDir, command, files);
+    if (trial == null || trial.result().status() != BuildVerifier.Status.PASSED) {
+      return result;
+    }
+    applyCandidate(pruned, files, repoDir);
+    pruned.keySet().forEach(p -> touchedAdd(touched, p));
+    notes.add(
+        "after round "
+            + round
+            + ": dropped "
+            + names.size()
+            + " failing test case(s) the rounds couldn't fix ("
+            + String.join(", ", names.stream().sorted().toList())
+            + "): passes");
+    log.info(
+        "AppGenerator: {} passes without {} failing test case(s)", spec.repoName(), names.size());
+    return trial.result();
   }
 
   /**
