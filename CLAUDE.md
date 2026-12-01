@@ -605,6 +605,12 @@ also writes `<package>.llm.LlmClientConfig`, a `@Bean` from `@Value("${<prefix>.
 `.model`, `.timeout`, with the prefix and defaults read from the description ("property
 meetings.llm.base-url (default …)", "a request timeout of 3 minutes"; else `app.llm`, localhost,
 `default`, PT2M), and the notes tell the coder to declare no other.
+Run 92 (habit tracker, web + mobile + API): web and mobile passed (mobile via the file drop). The
+API's only error was `import java.time.temporal.IsoWeeks` (no such class); javac stops at an
+unresolvable import, so both rounds that removed it showed the eight errors it had hidden and were
+undone as "worse". `BuildScore.hidesRest` now counts a javac error whose next line is an `import`
+like a parse error (`allSyntax`), so fixing it is progress (`worseThan`, `progressedFrom`). tsc
+keeps checking past a missing module, so only `.java` errors qualify.
 
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's

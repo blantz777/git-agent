@@ -236,6 +236,41 @@ class BuildScoreTest {
   }
 
   @Test
+  void javacImportErrorsHideTheRest() {
+    // Run 92: javac stops at an import it can't resolve; fixing it showed eight hidden errors.
+    BuildScore imports =
+        failed(
+            """
+            /w/src/main/java/a/StreakService.java:10: error: cannot find symbol
+            import java.time.temporal.IsoWeeks;
+                                     ^
+              symbol:   class IsoWeeks
+            1 error
+            """);
+    BuildScore hidden =
+        failed(
+            """
+            /w/src/main/java/a/StreakService.java:44: error: cannot find symbol
+                List<CheckIn> checkIns = repo.findAllByHabitId(habitId);
+            /w/src/main/java/a/StreakService.java:97: error: cannot find symbol
+                ci -> IsoWeeks.weekOfYear(ci.getDateValue())
+            /w/src/main/java/a/CheckInRules.java:52: error: cannot find symbol
+                boolean exists = repo.existsByHabitIdAndDateValue(habitId, date);
+            3 errors
+            """);
+    assertThat(imports.syntaxOnly()).isTrue();
+    assertThat(hidden.syntaxOnly()).isFalse();
+    assertThat(hidden.worseThan(imports)).isFalse();
+    assertThat(hidden.progressedFrom(imports)).isTrue();
+    // tsc keeps type checking past an unresolved import: not hiding anything.
+    assertThat(
+            BuildScore.hidesRest(
+                "src/a.ts(1,1): error TS2307: Cannot find module 'x'.\nimport x from 'x';"))
+        .isFalse();
+    assertThat(BuildScore.hidesRest("no errors")).isFalse();
+  }
+
+  @Test
   void betterThan() {
     BuildScore code3 = new BuildScore(BuildScore.CODE, 3, List.of());
     assertThat(new BuildScore(BuildScore.CODE, 1, List.of()).betterThan(code3)).isTrue();

@@ -17,7 +17,8 @@ import java.util.regex.Pattern;
  * @param stage {@link #SETUP} … {@link #PASSED}
  * @param errors error lines at that step (distinct)
  * @param firstErrors the first few error lines, paths cut to the repo, for the report
- * @param allSyntax every error line, shown or not, is a parse error ({@link #syntaxOnly})
+ * @param allSyntax every error line, shown or not, is a parse error or javac's error on an import
+ *     ({@link #hidesRest}, {@link #syntaxOnly})
  */
 record BuildScore(int stage, int errors, List<String> firstErrors, boolean allSyntax) {
 
@@ -113,7 +114,7 @@ record BuildScore(int stage, int errors, List<String> firstErrors, boolean allSy
       Set<String> failing = AppGenerator.errorFiles(output, files);
       boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
       // Run 38: five parse errors on five lines; only three are shown, so check them all here.
-      boolean allSyntax = compile.stream().allMatch(e -> SYNTAX_ERROR.matcher(e).find());
+      boolean allSyntax = hidesRest(output);
       return new BuildScore(testsOnly ? TESTS : CODE, compile.size(), first(compile), allSyntax);
     }
     Matcher tests = TESTS_FAILED.matcher(output);
@@ -209,8 +210,40 @@ record BuildScore(int stage, int errors, List<String> firstErrors, boolean allSy
   boolean syntaxOnly() {
     return (stage == CODE || stage == TESTS)
         && !firstErrors.isEmpty()
-        && (allSyntax || errors <= firstErrors.size() || oneLine())
-        && firstErrors.stream().allMatch(e -> SYNTAX_ERROR.matcher(e).find());
+        && (allSyntax
+            || ((errors <= firstErrors.size() || oneLine())
+                && firstErrors.stream().allMatch(e -> SYNTAX_ERROR.matcher(e).find())));
+  }
+
+  private static final Pattern JAVA_ERROR = Pattern.compile("\\.java:\\d+: error:");
+
+  /**
+   * Whether every compile error is one after which the compiler reports nothing else: a parse
+   * error, or javac's error on an {@code import} line. Run 92: {@code import
+   * java.time.temporal.IsoWeeks} (no such class) was the only error; a round that fixed it showed
+   * the eight errors javac hadn't reached, and both rounds that did were undone as "worse".
+   *
+   * @param output the build's output
+   * @return {@code true} if there are compile errors and all of them hide the rest
+   */
+  static boolean hidesRest(String output) {
+    List<String> lines = output.lines().map(String::strip).toList();
+    boolean any = false;
+    for (int i = 0; i < lines.size(); i++) {
+      String line = lines.get(i);
+      if (!COMPILE_ERROR.matcher(line).find()) {
+        continue;
+      }
+      any = true;
+      boolean onImport =
+          JAVA_ERROR.matcher(line).find()
+              && i + 1 < lines.size()
+              && lines.get(i + 1).startsWith("import ");
+      if (!onImport && !SYNTAX_ERROR.matcher(line).find()) {
+        return false;
+      }
+    }
+    return any;
   }
 
   // Whether every error shown is on one file and line: javac's cascade from one bad line (run 24:
