@@ -100,11 +100,14 @@ class ImportFixer {
   }
 
   // javac: "Foo.java:32: error: cannot find symbol", the source line, the caret, then
-  // "symbol:   class Bar" (or "variable Optional" for Optional.of) and "location: class Foo".
+  // "symbol:   class Bar" (or "variable Optional" for Optional.of) and "location: class Foo". A
+  // class used in an annotation on the class itself has no location line (run 103:
+  // "@ExtendWith(MockitoExtension.class)", the API's one error, which two repair rounds missed).
   private static final Pattern MISSING =
       Pattern.compile(
           "(\\S+\\.java):\\d+: error: cannot find symbol\\R[^\\n]*\\R[^\\n]*\\R\\s*symbol:\\s+"
-              + "(?:class|variable) ([A-Z]\\w*[a-z]\\w*)\\R\\s*location: (?:class|interface|enum|record) ");
+              + "(?:class|variable) ([A-Z]\\w*[a-z]\\w*)[ \\t]*"
+              + "(?:\\R\\s*location: (?:class|interface|enum|record) |\\R(?![ \\t]*location:)|\\z)");
 
   /** JDK packages a class used without an import is looked for in. */
   static final List<String> JDK_PACKAGES =

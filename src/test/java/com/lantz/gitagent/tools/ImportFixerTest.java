@@ -179,6 +179,7 @@ class ImportFixerTest {
             dir,
             "spring.jar",
             "org/springframework/web/server/ResponseStatusException.class",
+            "org/mockito/junit/jupiter/MockitoExtension.class",
             "a/Twice.class",
             "b/Twice.class");
     String test = "src/test/java/p/service/FooTest.java";
@@ -201,7 +202,17 @@ class ImportFixerTest {
             + missing(test, 10, "variable", "MAX_VALUE")
             + missing("src/test/java/p/BarTest.java", 1, "class", "LocalDate")
             + missing("src/test/java/p/HasTest.java", 1, "variable", "Optional")
-            + missing("src/test/java/p/GoneTest.java", 1, "class", "LocalDate");
+            + missing("src/test/java/p/GoneTest.java", 1, "class", "LocalDate")
+            // Run 103: a class in an annotation on the class itself has no location line.
+            + "src/test/java/p/ExtTest.java:21: error: cannot find symbol\n"
+            + "@ExtendWith(MockitoExtension.class)\n            ^\n"
+            + "  symbol: class MockitoExtension\n1 error\n"
+            // A member of a variable is not a class to import.
+            + "src/test/java/p/BarTest.java:2: error: cannot find symbol\n x\n ^\n"
+            + "  symbol:   variable Status\n  location: variable order of type Order\n";
+    files.put(
+        "src/test/java/p/ExtTest.java",
+        "package p;\n\n@ExtendWith(MockitoExtension.class)\nclass ExtTest {}");
     AtomicInteger calls = new AtomicInteger();
     ImportFixer fixer =
         new ImportFixer(
@@ -210,7 +221,10 @@ class ImportFixerTest {
               return List.of(lib.toFile());
             });
     ImportFixer.Fixes fixes = fixer.fix(out, files, dir.toFile(), "p");
-    assertThat(fixes.changed()).containsOnlyKeys(test, "src/test/java/p/BarTest.java");
+    assertThat(fixes.changed())
+        .containsOnlyKeys(test, "src/test/java/p/BarTest.java", "src/test/java/p/ExtTest.java");
+    assertThat(files.get("src/test/java/p/ExtTest.java"))
+        .contains("import org.mockito.junit.jupiter.MockitoExtension;");
     assertThat(files.get(test))
         .isEqualTo(
             "package p.service;\n\nimport java.util.List;\nimport p.repository.DeptRepository;\n"
