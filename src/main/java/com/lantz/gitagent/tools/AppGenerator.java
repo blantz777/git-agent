@@ -1310,9 +1310,12 @@ public class AppGenerator {
     if (!lines.isEmpty() && lines.get(0).strip().startsWith(FILE_MARKER.strip())) {
       lines.remove(0);
     }
-    int cut = lines.size();
     boolean java = path.endsWith(".java");
     boolean script = SCRIPT_EXTENSIONS.contains(extension(path));
+    if (script) {
+      lines = new ArrayList<>(withoutLeadingScriptProse(lines));
+    }
+    int cut = lines.size();
     boolean seenPackage = false;
     boolean seenCode = false;
     // A test imports after its vi.mock calls, so there only a repeated import starts a copy.
@@ -1391,6 +1394,48 @@ public class AppGenerator {
       }
     }
     return lines;
+  }
+
+  // A script line that is code or a comment, not a sentence: it starts like a statement or a
+  // comment, or ends the way a statement or a block does.
+  private static final Pattern SCRIPT_CODE_LINE =
+      Pattern.compile(
+          "\\s*(?:(?://|/\\*|\\*|@|['\"]use |(?:const|let|var|function|type|interface|declare|"
+              + "describe|it|test|vi|jest|beforeEach|afterEach)\\b).*|.*[;{}(,]\\s*)");
+
+  /**
+   * Script lines without the reasoning a coder writes before the code: everything before the first
+   * {@code import} or {@code export} line when each line there is blank, a markdown fence or a
+   * sentence, never code or a comment. Run 99: a repair answer for a web test began with a sentence
+   * ("TS1434: Unexpected keyword or identifier" at 1:1, 1:9, 1:12), and the round was undone.
+   *
+   * @param lines the file's lines
+   * @return the lines from the first import or export on, or all of them when there is nothing to
+   *     drop
+   */
+  static List<String> withoutLeadingScriptProse(List<String> lines) {
+    int first = -1;
+    for (int i = 0; i < lines.size(); i++) {
+      if (lines.get(i).startsWith("import ") || lines.get(i).startsWith("export ")) {
+        first = i;
+        break;
+      }
+    }
+    if (first <= 0) {
+      return lines;
+    }
+    boolean prose = false;
+    for (String line : lines.subList(0, first)) {
+      String stripped = line.strip();
+      if (stripped.isEmpty() || stripped.startsWith("```")) {
+        continue;
+      }
+      if (SCRIPT_CODE_LINE.matcher(line).matches()) {
+        return lines;
+      }
+      prose = true;
+    }
+    return prose ? lines.subList(first, lines.size()) : lines;
   }
 
   // A markdown line: a bullet, a heading, a numbered item, bold text or a quote.

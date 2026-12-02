@@ -1995,6 +1995,42 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("withoutLeadingScriptProse: a script answer's sentence before its imports goes")
+    void leadingScriptProse() {
+      // Run 99: a web test's repair answer began with a sentence (TS1434 at 1:1).
+      List<String> answer =
+          List.of(
+              "Here is the corrected test file with the mocks fixed:",
+              "",
+              "```ts",
+              "import { a } from './a';",
+              "",
+              "describe('a', () => {});");
+      assertThat(AppGenerator.withoutLeadingScriptProse(answer))
+          .containsExactly("import { a } from './a';", "", "describe('a', () => {});");
+      // A comment, a directive or code before the imports stays, and so does a file with none.
+      for (String head :
+          List.of("// a test", "/**", "'use client';", "vi.mock('./a');", "const x = 1;")) {
+        List<String> kept = List.of(head, "import { a } from './a';");
+        assertThat(AppGenerator.withoutLeadingScriptProse(kept)).isEqualTo(kept);
+      }
+      List<String> bare = List.of("Some words", "const a = 1;");
+      assertThat(AppGenerator.withoutLeadingScriptProse(bare)).isEqualTo(bare);
+      List<String> blankOnly = List.of("", "```", "export const a = 1;");
+      assertThat(AppGenerator.withoutLeadingScriptProse(blankOnly)).isEqualTo(blankOnly);
+      List<String> top = List.of("import a from 'a';", "a();");
+      assertThat(AppGenerator.withoutLeadingScriptProse(top)).isEqualTo(top);
+      assertThat(
+              AppGenerator.singleFile(
+                  "src/a.test.ts", "I fixed the mocks.\n\nimport { a } from './a';\n\na();\n"))
+          .isEqualTo("import { a } from './a';\n\na();");
+      assertThat(
+              AppGenerator.singleFile(
+                  "src/a.ts", "I fixed it.\n\nimport { b } from './b';\n\nexport const a = b;\n"))
+          .isEqualTo("import { b } from './b';\n\nexport const a = b;");
+    }
+
+    @Test
     @DisplayName("withoutLeadingProse: a Java answer's reasoning before its package line goes")
     void leadingProse() {
       // Run 67: a repair answer began with three paragraphs of reasoning, then the class.
