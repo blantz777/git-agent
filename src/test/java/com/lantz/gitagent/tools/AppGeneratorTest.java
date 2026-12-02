@@ -1967,6 +1967,38 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("a repair coder that answers nothing (all thinking) falls back to the plain coder")
+    void emptyRepairAnswerFallsBackToCoder() throws Exception {
+      // Run 101: the thinking repair coder used its whole num_predict thinking and answered "",
+      // for the edits and again for the whole file (about 7 minutes each).
+      String path = "src/a.ts";
+      String longFile =
+          String.join("\n", java.util.Collections.nCopies(45, "const keep = 1;"))
+              + "\nconst x = BAD;\n";
+      List<String> repairPrompts = new ArrayList<>();
+      for (String current : List.of(longFile, "const y = BAD;")) {
+        files.put(path, current);
+        repairPrompts.clear();
+        AppGenerator g =
+            new AppGenerator(
+                git,
+                props,
+                new BuildVerifier(props),
+                GitFixture.model(p -> ""),
+                GitFixture.model(p -> "const fixed = 2;"),
+                GitFixture.model(
+                    p -> {
+                      repairPrompts.add(p);
+                      return "";
+                    }),
+                GitFixture.model(p -> "escalation must not run"));
+        assertThat(g.fixFile(spec(AppType.REACT, ""), "plan", files, path, "bad x"))
+            .isEqualTo("const fixed = 2;");
+        assertThat(repairPrompts).hasSize(1);
+      }
+    }
+
+    @Test
     @DisplayName("a repair-coder call that fails (a timeout) falls back to the plain coder")
     void failedRepairCallFallsBackToCoder() throws Exception {
       Files.createDirectories(repo.toPath().resolve("src"));

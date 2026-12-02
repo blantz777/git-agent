@@ -1043,7 +1043,14 @@ public class AppGenerator {
    */
   String fixFile(Spec spec, String plan, Map<String, String> files, String path, String task) {
     try {
-      return toCore(spec, path, fixFileWithRepairCoder(spec, plan, files, path, task));
+      String fixed = toCore(spec, path, fixFileWithRepairCoder(spec, plan, files, path, task));
+      if (!fixed.isBlank()) {
+        return fixed;
+      }
+      // Run 101: a whole rewrite by the thinking repair coder can come back empty too.
+      log.info(
+          "AppGenerator: repair coder wrote nothing for {}; rewriting it with the coder", path);
+      return writeFile(spec, plan, files, path, task, files.get(path), coderModel);
     } catch (RuntimeException e) {
       // A thinking repair can run into the timeout (run 26); the plain coder answers faster.
       log.warn(
@@ -1073,6 +1080,15 @@ public class AppGenerator {
                       WHOLE_ASK.matcher(task).replaceAll(""),
                       current,
                       EDITS)));
+      if (answer.isBlank()) {
+        // Run 101: the thinking repair coder spent its whole num_predict thinking (about 7
+        // minutes) and answered nothing, twice; asked again it does the same. The plain coder
+        // answers in seconds.
+        log.info(
+            "AppGenerator: repair coder answered nothing for {}; rewriting it with the coder",
+            path);
+        return writeFile(spec, plan, files, path, task, current, coderModel);
+      }
       List<EditBlocks.Edit> edits = EditBlocks.parse(answer);
       EditBlocks.Result edited = EditBlocks.apply(current, edits);
       if (!edits.isEmpty() && edited.ok() && !edited.content().equals(current)) {
