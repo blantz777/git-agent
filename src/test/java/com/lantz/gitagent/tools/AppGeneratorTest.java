@@ -2027,6 +2027,41 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("withoutRepeatedMembers: a method written again after the class closed goes")
+    void repeatedMembers() {
+      // Run 102: the class closed, then check(...) came again with another "}".
+      List<String> file =
+          List.of(
+              "package a;",
+              "public class Rules {",
+              "  public void check(A before, A after) {",
+              "    run();",
+              "  }",
+              "}",
+              "",
+              "public void check(A before, A after) {",
+              "    run();",
+              "  }",
+              "}");
+      assertThat(AppGenerator.withoutRepeatedMembers(file)).isEqualTo(file.subList(0, 6));
+      assertThat(AppGenerator.singleFile("src/main/java/a/Rules.java", String.join("\n", file)))
+          .isEqualTo(String.join("\n", file.subList(0, 6)));
+      // A method the class doesn't have, a second type, a brace at the end or none: kept.
+      List<String> other =
+          List.of("class A {", "  void a() {", "  }", "}", "public void b() {", "}");
+      assertThat(AppGenerator.withoutRepeatedMembers(other)).isEqualTo(other);
+      List<String> second =
+          List.of("class A {", "  public void a() {", "  }", "}", "public class a() {", "}");
+      assertThat(AppGenerator.withoutRepeatedMembers(second)).isEqualTo(second);
+      List<String> field = List.of("class A {", "  int a;", "}", "", "int x;");
+      assertThat(AppGenerator.withoutRepeatedMembers(field)).isEqualTo(field);
+      List<String> end = List.of("class A {", "}", "");
+      assertThat(AppGenerator.withoutRepeatedMembers(end)).isEqualTo(end);
+      List<String> open = List.of("class A {", "  }");
+      assertThat(AppGenerator.withoutRepeatedMembers(open)).isEqualTo(open);
+    }
+
+    @Test
     @DisplayName("withoutLeadingScriptProse: a script answer's sentence before its imports goes")
     void leadingScriptProse() {
       // Run 99: a web test's repair answer began with a sentence (TS1434 at 1:1).

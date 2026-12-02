@@ -1375,7 +1375,7 @@ public class AppGenerator {
       kept = withoutTrailingClosers(kept);
     }
     if (java) {
-      kept = withoutLeadingProse(kept);
+      kept = withoutRepeatedMembers(withoutLeadingProse(kept));
     }
     if (java || script) {
       kept = withoutTrailingProse(kept, java);
@@ -1410,6 +1410,45 @@ public class AppGenerator {
       }
     }
     return lines;
+  }
+
+  // A member declaration at column 0, after its class closed: "public void check(A a) {".
+  private static final Pattern TOP_LEVEL_METHOD =
+      Pattern.compile(
+          "(?:@\\w+\\s+)*(?:(?:public|protected|private|static|final|synchronized)\\s+)+"
+              + "(?:<[^>]+>\\s+)?[\\w.<>\\[\\], ?]+\\s+(\\w+)\\s*\\(.*");
+
+  /**
+   * Java lines without a method the coder wrote again after the class closed: when the first {@code
+   * }} at column 0 is followed by a method declaration the class already has, everything after that
+   * brace goes. Run 102: StockMovementRules ended its class, then repeated {@code check(...)} and
+   * another {@code }}; javac read that as an unnamed class ("unnamed classes are a preview
+   * feature", "unnamed class should not have package declaration").
+   *
+   * @param lines the file's lines
+   * @return the lines up to the class's closing brace, or all of them when nothing repeats
+   */
+  static List<String> withoutRepeatedMembers(List<String> lines) {
+    int close = lines.indexOf("}");
+    if (close < 0) {
+      return lines;
+    }
+    int next = close + 1;
+    while (next < lines.size() && lines.get(next).isBlank()) {
+      next++;
+    }
+    if (next == lines.size()) {
+      return lines;
+    }
+    Matcher m = TOP_LEVEL_METHOD.matcher(lines.get(next));
+    if (!m.matches() || lines.get(next).matches(".*\\b(class|interface|enum|record)\\b.*")) {
+      return lines;
+    }
+    Pattern declared =
+        Pattern.compile("^\\s+.*\\b" + Pattern.quote(m.group(1)) + "\\s*\\(.*\\{\\s*$");
+    boolean repeated =
+        lines.subList(0, close).stream().anyMatch(l -> declared.matcher(l).matches());
+    return repeated ? lines.subList(0, close + 1) : lines;
   }
 
   // A script line that is code or a comment, not a sentence: it starts like a statement or a

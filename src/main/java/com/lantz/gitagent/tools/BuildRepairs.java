@@ -49,8 +49,9 @@ final class BuildRepairs {
 
   /**
    * Drops the notes a coder left after the code in each Java and script file ({@link
-   * AppGenerator#withoutTrailingProse}), and before a Java file's package line ({@link
-   * AppGenerator#withoutLeadingProse}).
+   * AppGenerator#withoutTrailingProse}), before a Java file's package line ({@link
+   * AppGenerator#withoutLeadingProse}), and a method a Java file repeats after its class closed
+   * ({@link AppGenerator#withoutRepeatedMembers}).
    *
    * @param files the project's files; changed files are updated here
    * @return the changed files and a note each
@@ -67,7 +68,10 @@ final class BuildRepairs {
       List<String> lines = e.getValue().lines().toList();
       List<String> kept =
           AppGenerator.withoutTrailingProse(
-              java ? AppGenerator.withoutLeadingProse(lines) : lines, java);
+              java
+                  ? AppGenerator.withoutRepeatedMembers(AppGenerator.withoutLeadingProse(lines))
+                  : lines,
+              java);
       if (kept.size() < lines.size()) {
         changed.put(path, String.join("\n", kept) + "\n");
         notes.add(path + ": dropped the notes around its code");

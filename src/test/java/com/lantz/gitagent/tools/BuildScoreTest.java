@@ -134,6 +134,29 @@ class BuildScoreTest {
   }
 
   @Test
+  void codeAfterTheClassIsASyntaxError() {
+    // Run 102: a method repeated after the class's closing brace; fixing it showed ten errors in
+    // another file, and both rounds were undone as worse.
+    BuildScore unnamed =
+        new BuildScore(
+            BuildScore.CODE,
+            3,
+            List.of(
+                "src/main/java/p/A.java:66: error: unnamed classes are a preview feature and are"
+                    + " disabled by default.",
+                "src/main/java/p/A.java:91: error: class, interface, enum, or record expected",
+                "src/main/java/p/A.java:1: error: unnamed class should not have package"
+                    + " declaration"));
+    assertThat(unnamed.syntaxOnly()).isTrue();
+    BuildScore hidden =
+        new BuildScore(
+            BuildScore.CODE,
+            10,
+            List.of("src/main/java/p/B.java:9: error: package x does not exist"));
+    assertThat(hidden.worseThan(unnamed)).isFalse();
+  }
+
+  @Test
   void syntaxErrorsHideOthers() {
     BuildScore syntax =
         new BuildScore(

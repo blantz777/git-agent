@@ -330,15 +330,22 @@ class BuildRepairsTest {
     files.put("README.md", "}\n- x\n");
     files.put("src/Null.ts", null);
     files.put("src/main/java/p/B.java", "The fix is to add X.\n\npackage p;\n\nclass B {\n}\n");
+    files.put(
+        "src/main/java/p/C.java",
+        "class C {\n  public void c() {\n  }\n}\npublic void c() {\n  }\n}\n");
     ImportFixer.Fixes fixes = BuildRepairs.trailingProse(files);
     assertThat(fixes.changed())
-        .containsOnlyKeys("src/test/java/p/ATest.java", "src/main/java/p/B.java");
+        .containsOnlyKeys(
+            "src/test/java/p/ATest.java", "src/main/java/p/B.java", "src/main/java/p/C.java");
+    assertThat(files.get("src/main/java/p/C.java"))
+        .isEqualTo("class C {\n  public void c() {\n  }\n}\n");
     assertThat(files.get("src/test/java/p/ATest.java")).isEqualTo("class ATest {\n}\n");
     assertThat(files.get("src/main/java/p/B.java")).isEqualTo("package p;\n\nclass B {\n}\n");
     assertThat(fixes.notes())
         .containsExactly(
             "src/test/java/p/ATest.java: dropped the notes around its code",
-            "src/main/java/p/B.java: dropped the notes around its code");
+            "src/main/java/p/B.java: dropped the notes around its code",
+            "src/main/java/p/C.java: dropped the notes around its code");
   }
 
   @Test
