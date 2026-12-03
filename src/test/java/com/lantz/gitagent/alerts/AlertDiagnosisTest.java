@@ -13,18 +13,26 @@ import static org.mockito.Mockito.when;
 
 import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
+import com.lantz.gitagent.status.ToolRun;
 import com.lantz.gitagent.status.ToolRunTracker;
 import dev.langchain4j.model.chat.ChatModel;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -39,15 +47,16 @@ class AlertDiagnosisTest {
   private final AlertSettings settings = new AlertSettings();
   private final MutableClock clock = new MutableClock(START.plusSeconds(60));
   private final Inline worker = new Inline();
+  private final ToolRunTracker tracker = new ToolRunTracker();
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
   private AlertDiagnosis job;
 
   @BeforeEach
   void setUp() throws IOException {
+    Metrics.addRegistry(registry);
     settings.getRepos().put("ai-router", "Ai-router");
     settings.setMaxPerHour(2);
-    job =
-        new AlertDiagnosis(
-            settings, forgejo, model, new ToolRunTracker(), telemetry, clock, worker);
+    job = new AlertDiagnosis(settings, forgejo, model, tracker, telemetry, clock, worker);
     when(model.chat(anyString()))
         .thenReturn("<think>hmm</think>\n### What happened\nThe router stopped.\n");
     when(telemetry.logs(anyString(), any(), any(), anyInt())).thenReturn(List.of("12:00:00  boom"));
@@ -58,6 +67,28 @@ class AlertDiagnosisTest {
             i ->
                 new Issue(
                     i.getArgument(0), 7, i.getArgument(1), i.getArgument(2), List.of(), "u7"));
+  }
+
+  @AfterEach
+  void tearDown() {
+    Metrics.removeRegistry(registry);
+  }
+
+  /** How often alerts of {@code rule} ended with {@code outcome}. */
+  private double counted(final String rule, final String outcome) {
+    return registry
+        .find("gitagent.alerts")
+        .tags("rule", rule, "outcome", outcome)
+        .counters()
+        .stream()
+        .mapToDouble(Counter::count)
+        .sum();
+  }
+
+  private static String at(final Instant t) {
+    return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z", Locale.ROOT)
+        .withZone(ZoneId.systemDefault())
+        .format(t);
   }
 
   private static Alert down(final boolean firing) {
@@ -149,6 +180,8 @@ class AlertDiagnosisTest {
     assertThat(job.run(agent)).startsWith("Fired again; already listed on u7");
     verify(forgejo, times(1)).createIssue(anyString(), anyString(), anyString(), any());
     verify(model, times(1)).chat(anyString());
+    assertThat(counted("Service down", "grouped")).isEqualTo(2);
+    assertThat(counted("Ollama node down", "grouped")).isEqualTo(1);
     final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
     verify(forgejo, times(2)).editIssueBody(eq("Ai-router"), eq(7), body.capture());
     assertThat(body.getValue())
@@ -177,6 +210,7 @@ class AlertDiagnosisTest {
         .contains(", after 10 minutes\n", "- Service down: git-agent on defiant: at ")
         .contains("- Ollama node down: ultra128 on defiant: at ", ", after 6 minutes\n")
         .endsWith("Close this issue when nothing more is needed.");
+    assertThat(counted("Ollama node down", "resolved")).isEqualTo(1);
 
     // The group is gone: the next alert on the host gets its own issue.
     assertThat(job.run(agent)).startsWith("Filed u7");
@@ -359,6 +393,7 @@ class AlertDiagnosisTest {
     when(forgejo.openIssues(anyString(), anyString())).thenThrow(new IllegalStateException("down"));
     job.handle(down(true));
     verify(forgejo, never()).createIssue(anyString(), anyString(), anyString(), any());
+    assertThat(counted("Service down", "failed")).isEqualTo(1);
   }
 
   @Test
@@ -376,8 +411,284 @@ class AlertDiagnosisTest {
     assertThat(worker.isShutdown()).isTrue();
   }
 
+  private static Alert agent() {
+    return on("Service down", "service", "git-agent", "defiant", START.plusSeconds(60), null);
+  }
+
+  @Test
+  void eachAlertIsATrackedRunAndCounted() {
+    job.submit(List.of(down(true)));
+    job.submit(List.of(down(false)));
+    assertThat(
+            tracker.recent().stream()
+                .map(r -> r.tool() + " " + r.fullArgs().get("status") + ": " + r.detail()))
+        .containsExactlyInAnyOrder(
+            "diagnose_alert firing: Filed u7",
+            "diagnose_alert resolved: Resolved: every alert on defiant; commented on u7");
+    assertThat(tracker.recent()).extracting(ToolRun::outcome).containsOnly(ToolRun.OK);
+    assertThat(counted("Service down", "diagnosed")).isEqualTo(1);
+    assertThat(counted("Service down", "resolved")).isEqualTo(1);
+  }
+
+  @Test
+  void aCommentedAlertLeadsItsHostsGroup() {
+    when(forgejo.openIssues("Ai-router", "bug")).thenReturn(List.of(openIssue()));
+    assertThat(job.run(down(true))).startsWith("Commented on u7");
+    assertThat(job.run(agent())).isEqualTo("Listed on u7 with the other alerts on defiant");
+  }
+
+  @Test
+  void aNotedAlertInTheQuietPeriodLeadsItsHostsGroup() {
+    when(forgejo.openIssues("Ai-router", "bug")).thenReturn(List.of(openIssue()));
+    job.run(down(true));
+    assertThat(job.run(down(false))).startsWith("Resolved: every alert on defiant");
+    assertThat(job.run(down(true))).startsWith("Noted on u7 (diagnosed at ");
+    assertThat(job.run(agent())).isEqualTo("Listed on u7 with the other alerts on defiant");
+    verify(model, times(1)).chat(anyString());
+  }
+
+  @Test
+  void anAlertPastTheCapLeadsItsHostsGroupWithOrWithoutAnIssue() {
+    settings.setMaxPerHour(0);
+    assertThat(job.run(down(true)))
+        .isEqualTo("Filed u7 without a diagnosis (more than 0 alerts diagnosed this hour)");
+    assertThat(job.run(agent())).startsWith("Listed on u7");
+    assertThat(counted("Service down", "skipped")).isEqualTo(1);
+
+    final AlertDiagnosis fresh =
+        new AlertDiagnosis(settings, forgejo, model, tracker, telemetry, clock, worker);
+    when(forgejo.openIssues("Ai-router", "bug")).thenReturn(List.of(openIssue()));
+    assertThat(fresh.run(down(true)))
+        .isEqualTo("Noted on u7 (more than 0 alerts diagnosed this hour)");
+    assertThat(fresh.run(agent())).startsWith("Listed on u7");
+    verify(model, never()).chat(anyString());
+  }
+
+  @Test
+  void aLeaderWithoutAStartIsTimedFromNow() {
+    final Alert noStart =
+        on("Ollama node down", "node", "ultra128", "defiant", null, null); // now: START + 1 min
+    assertThat(job.run(noStart)).startsWith("Filed u7");
+    assertThat(job.run(on("Service down", "service", "spock", "defiant", START, null)))
+        .startsWith("Listed on u7");
+  }
+
+  @Test
+  void aResolvedAlertOutsideTheGroupIsNotJoinedEvenWhenNear() {
+    job.run(down(true));
+    assertThat(
+            job.run(
+                on("Service down", "service", "mealie", "defiant", START, START.plusSeconds(60))))
+        .isEqualTo("Resolved; no open issue for service-down/mealie");
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
+  }
+
+  @Test
+  void turningGroupingOffOrOnTakesEffectAtOnce() {
+    job.run(down(true));
+    settings.setGroupWindow(Duration.ZERO);
+    assertThat(job.run(on("Service down", "service", "spock", "defiant", START, null)))
+        .startsWith("Filed u7\n");
+
+    final AlertDiagnosis fresh =
+        new AlertDiagnosis(settings, forgejo, model, tracker, telemetry, clock, worker);
+    fresh.run(down(true));
+    settings.setGroupWindow(Duration.ofMinutes(10));
+    clock.now = clock.now.plus(Duration.ofHours(2)); // past the hourly cap
+    assertThat(fresh.run(on("Service down", "service", "spock", "defiant", START, null)))
+        .startsWith("Filed u7\n");
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
+  }
+
+  @Test
+  void aLoneResolvedAlertCommentsWithItsDuration() {
+    settings.setGroupWindow(Duration.ZERO);
+    when(forgejo.openIssues("Ai-router", "bug")).thenReturn(List.of(openIssue()));
+    final Alert minute =
+        new Alert(
+            false,
+            "Service down",
+            Map.of("service", "router", "host", "defiant"),
+            "",
+            START,
+            START.plusSeconds(60),
+            "fp",
+            Map.of(),
+            "");
+    assertThat(job.run(minute)).isEqualTo("Resolved: commented on u7");
+    final Alert noEnd =
+        new Alert(
+            false,
+            "Service down",
+            Map.of("service", "router", "host", "defiant"),
+            "",
+            START,
+            null,
+            "fp",
+            Map.of(),
+            "");
+    assertThat(job.run(noEnd)).isEqualTo("Resolved: commented on u7");
+    final ArgumentCaptor<String> comments = ArgumentCaptor.forClass(String.class);
+    verify(forgejo, times(2)).comment(eq("Ai-router"), eq(7), comments.capture());
+    assertThat(comments.getAllValues())
+        .containsExactly(
+            "**Resolved** at "
+                + at(START.plusSeconds(60))
+                + ", after 1 minute. Close this issue when nothing more is needed.",
+            "**Resolved** at an unknown time. Close this issue when nothing more is needed.");
+    assertThat(counted("Service down", "resolved")).isEqualTo(2);
+  }
+
+  @Test
+  void aNoteNamesTheSummaryElseTheRule() {
+    settings.setMaxPerHour(0);
+    settings.setGroupWindow(Duration.ZERO);
+    when(forgejo.openIssues("Ai-router", "bug")).thenReturn(List.of(openIssue()));
+    when(forgejo.openIssues("cluster-build", "bug"))
+        .thenReturn(
+            List.of(
+                new Issue(
+                    "cluster-build", 8, "t", "<!-- alert=memory/m2max -->", List.of(), "u8")));
+    job.run(down(true));
+    job.run(new Alert(true, "Memory", Map.of("host", "m2max"), " ", null, null, "", Map.of(), ""));
+    verify(forgejo)
+        .comment(
+            "Ai-router",
+            7,
+            "**Fired again** at "
+                + at(START)
+                + ": router on defiant fails its health check. No new diagnosis (more than 0"
+                + " alerts diagnosed this hour).");
+    verify(forgejo)
+        .comment(
+            "cluster-build",
+            8,
+            "**Fired again** at an unknown time: Memory. No new diagnosis (more than 0 alerts"
+                + " diagnosed this hour).");
+    assertThat(counted("Service down", "commented")).isEqualTo(1);
+    assertThat(counted("Memory", "commented")).isEqualTo(1);
+  }
+
+  @Test
+  void thePromptCarriesTheAlertLogsAndSeries() {
+    job.run(down(true));
+    final ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+    verify(model).chat(prompt.capture());
+    assertThat(prompt.getValue())
+        .contains(
+            "BEGIN ALERT\nRule: Service down\nSummary: router on defiant fails its health check\n"
+                + "Labels: ")
+        .contains("\nStarted: " + at(START) + "\nValues: {A=1}\nEND ALERT")
+        .contains(
+            "BEGIN LOGS (all lines of {service=\"ai-router\"}, oldest first)\n12:00:00  boom\n"
+                + "END LOGS")
+        .contains(
+            "oldest first)\nprobe_success{service=\"router\"}\n{job=x}: 1 0\n\n"
+                + "macos_memory_pressure_level{host=\"defiant\"}\n{job=x}: 1 0\n\n");
+  }
+
+  @Test
+  void aBareAlertsPromptAndIssueSayWhatIsMissing() throws IOException {
+    final Alert bare = new Alert(true, "x", Map.of(), " ", null, null, "", Map.of(), " ");
+    assertThat(AlertScope.series(bare)).isEmpty();
+    when(model.chat(anyString())).thenReturn("Unclear.");
+    assertThat(job.run(bare)).isEqualTo("Filed u7\n\nUnclear.");
+    final ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+    verify(model).chat(prompt.capture());
+    assertThat(prompt.getValue())
+        .contains("BEGIN ALERT\nRule: x\nLabels: \nStarted: an unknown time\nEND ALERT")
+        .contains("BEGIN LOGS (none shipped for all, oldest first)\n(no lines)\nEND LOGS")
+        .contains("oldest first)\n(none)\nEND METRICS");
+    final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(forgejo).createIssue(eq("cluster-build"), eq("x: all"), body.capture(), any());
+    assertThat(body.getValue())
+        .startsWith(
+            "<!-- alert=x/all -->\n**Alert:** x\n**Labels:** \n**Started:** an unknown time"
+                + " · [Grafana](http://synology.blantz.net:3340)\n\nUnclear.\n\n<details>");
+  }
+
+  @Test
+  void theLogsAreReadFromTheWindowBeforeTheStart() throws IOException {
+    job.evidence(down(true));
+    verify(telemetry)
+        .logs(
+            "{service=\"ai-router\"}",
+            START.minus(settings.getLogWindow()),
+            clock.now,
+            settings.getMaxLogLines());
+    job.evidence(
+        new Alert(true, "x", Map.of("service", "router"), "", null, null, "", Map.of(), ""));
+    verify(telemetry)
+        .logs(
+            "{service=\"ai-router\"}",
+            clock.now.minus(settings.getLogWindow()),
+            clock.now,
+            settings.getMaxLogLines());
+  }
+
+  @Test
+  void logsThatExactlyFitAreAllKept() {
+    final List<String> lines = new ArrayList<>();
+    for (int i = 0; i < 30; i++) lines.add("z".repeat(999));
+    assertThat(AlertDiagnosis.MAX_LOG_CHARS).isEqualTo(30 * 1000);
+    assertThat(AlertDiagnosis.newest(lines)).hasSize(30);
+    lines.add("z");
+    assertThat(AlertDiagnosis.newest(lines)).hasSize(30).last().isEqualTo("z");
+  }
+
+  @Test
+  void theMemoryOfQueuedAlertsIsBoundedAt1000() {
+    final List<Runnable> queued = new ArrayList<>();
+    final AlertDiagnosis counting =
+        new AlertDiagnosis(
+            settings,
+            forgejo,
+            model,
+            tracker,
+            telemetry,
+            clock,
+            new Inline() {
+              @Override
+              public void execute(final Runnable command) {
+                queued.add(command);
+              }
+            });
+    final List<Alert> alerts = new ArrayList<>();
+    for (int i = 0; i <= 1000; i++) {
+      alerts.add(new Alert(true, "x", Map.of(), "", null, null, "fp" + i, Map.of(), ""));
+    }
+    assertThat(counting.submit(alerts.subList(0, 1000))).isEqualTo(1000);
+    // 1000 remembered: a repeat is still dropped.
+    assertThat(counting.submit(List.of(alerts.get(0)))).isZero();
+    assertThat(counting.submit(List.of(alerts.get(1000)))).isEqualTo(1);
+    // Past 1000 the memory starts over, so an old one is queued again.
+    assertThat(counting.submit(List.of(alerts.get(0)))).isEqualTo(1);
+    assertThat(queued).hasSize(1002);
+  }
+
+  @Test
+  void alertsAreHandledOnTheirOwnDaemonThread() throws Exception {
+    final java.util.concurrent.CompletableFuture<Thread> ran =
+        new java.util.concurrent.CompletableFuture<>();
+    when(forgejo.openIssues(anyString(), anyString()))
+        .thenAnswer(
+            i -> {
+              ran.complete(Thread.currentThread());
+              return List.of();
+            });
+    final AlertDiagnosis real = new AlertDiagnosis(settings, forgejo, model, tracker);
+    try {
+      assertThat(real.submit(List.of(down(true)))).isEqualTo(1);
+      final Thread t = ran.get(10, TimeUnit.SECONDS);
+      assertThat(t.getName()).isEqualTo("alerts");
+      assertThat(t.isDaemon()).isTrue();
+    } finally {
+      real.stop();
+    }
+  }
+
   /** Runs each task at once, on the caller's thread. */
-  private static final class Inline extends AbstractExecutorService {
+  private static class Inline extends AbstractExecutorService {
     private boolean down;
 
     @Override

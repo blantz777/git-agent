@@ -469,4 +469,44 @@ class GenerateWithPlanToolTest {
     assertThatThrownBy(() -> t.generateWithPlan("demo:main:" + FOO_PATH, null))
         .isInstanceOf(IllegalArgumentException.class);
   }
+
+  @Test
+  void fenceLanguage_edgeCases() {
+    assertThat(GenerateWithPlanTool.fenceLanguage("src/A.JAVA")).isEqualTo("java");
+    assertThat(GenerateWithPlanTool.fenceLanguage(".java")).isEqualTo("java");
+    assertThat(GenerateWithPlanTool.fenceLanguage("Makefile")).isEmpty();
+    assertThat(GenerateWithPlanTool.fenceLanguage("build.gradle")).isEqualTo("groovy");
+  }
+
+  @Test
+  void parseAcceptanceResponse_requiredChangesAtTheStart() {
+    assertThat(GenerateWithPlanTool.parseAcceptanceResponse("REQUIRED CHANGES: fix x").feedback())
+        .isEqualTo("fix x");
+    assertThat(
+            GenerateWithPlanTool.parseAcceptanceResponse("VERDICT: ACCEPT\nVERDICT: REWORK")
+                .accepted())
+        .isFalse();
+  }
+
+  @Test
+  void attempt_sameRankAndBlockersCountsAsGoodAs() {
+    BuildVerifier.Result passed = new BuildVerifier.Result(BuildVerifier.Status.PASSED, "", false);
+    BuildVerifier.Result failed = new BuildVerifier.Result(BuildVerifier.Status.FAILED, "", false);
+    BuildVerifier.Result checkFailed =
+        new BuildVerifier.Result(BuildVerifier.Status.FAILED, "", true);
+    AcceptanceResult one = new AcceptanceResult(false, List.of("b"), List.of(), "");
+    AcceptanceResult two = new AcceptanceResult(false, List.of("b", "c"), List.of(), "");
+    AcceptanceResult ok = new AcceptanceResult(true, List.of(), List.of(), "");
+    var a = new GenerateWithPlanTool.Attempt(1, "", "", passed, one, "");
+    var b = new GenerateWithPlanTool.Attempt(2, "", "", passed, one, "");
+    var worse = new GenerateWithPlanTool.Attempt(3, "", "", passed, two, "");
+    assertThat(b.atLeastAsGoodAs(a)).isTrue();
+    assertThat(worse.atLeastAsGoodAs(a)).isFalse();
+    assertThat(a.atLeastAsGoodAs(worse)).isTrue();
+    assertThat(new GenerateWithPlanTool.Attempt(4, "", "", failed, ok, "").rank()).isEqualTo(3);
+    assertThat(a.rank()).isEqualTo(2);
+    assertThat(new GenerateWithPlanTool.Attempt(5, "", "", checkFailed, one, "").rank())
+        .isEqualTo(1);
+    assertThat(new GenerateWithPlanTool.Attempt(6, "", "", failed, one, "").rank()).isZero();
+  }
 }

@@ -318,6 +318,55 @@ class TartSandboxTest {
   }
 
   @Test
+  void setOnlyWhatIsConfigured() throws Exception {
+    props.getSandbox().setMemoryMb(0);
+    props.getSandbox().setCpus(2);
+    sandbox.run(repo, "true", Map.of(), Duration.ofMinutes(1));
+    assertThat(tart.calls().get(1)).isEqualTo("set " + vm() + " --cpu 2");
+    Files.delete(tart.dir.resolve("calls.log"));
+    props.getSandbox().setCpus(0);
+    props.getSandbox().setMemoryMb(1024);
+    sandbox.run(repo, "true", Map.of(), Duration.ofMinutes(1));
+    assertThat(tart.calls().get(1)).isEqualTo("set " + vm() + " --memory 1024");
+  }
+
+  @Test
+  void mountRootLooksTwoParentsUp() throws Exception {
+    // A repo three levels up is out of reach; two levels up is found.
+    Path top = Files.createDirectories(tmp.resolve("deep/top"));
+    Files.createDirectories(top.resolve(".git"));
+    File three = Files.createDirectories(top.resolve("a/b/c")).toFile();
+    assertThat(TartSandbox.mountRoot(three)).isEqualTo(three);
+    File two = three.getParentFile();
+    assertThat(TartSandbox.mountRoot(two)).isEqualTo(top.toFile());
+    // The highest workspace root of the two parents wins.
+    Path outer = Files.createDirectories(tmp.resolve("ws2/outer"));
+    Files.writeString(outer.resolve("package.json"), "{\"workspaces\": [\"*\"]}");
+    Files.createDirectories(outer.resolve("inner"));
+    Files.writeString(outer.resolve("inner/package.json"), "{\"workspaces\": [\"*\"]}");
+    File app = Files.createDirectories(outer.resolve("inner/app")).toFile();
+    assertThat(TartSandbox.mountRoot(app)).isEqualTo(outer.toFile());
+    // A workspace root three levels up is out of reach too.
+    File far = Files.createDirectories(outer.resolve("inner/app/x/y")).toFile();
+    assertThat(TartSandbox.mountRoot(far)).isEqualTo(far);
+  }
+
+  @Test
+  void refusalNeedsTwoNamesBelowTheRoot() {
+    assertThat(TartSandbox.refusal(new File("/tmp"))).contains("refusing");
+    assertThat(TartSandbox.refusal(new File("/tmp/x"))).isNull();
+  }
+
+  @Test
+  void execCommandStripsTheUser() {
+    props.getSandbox().setUser(" build ");
+    assertThat(sandbox.execCommand("vm", "s"))
+        .containsExactly("exec", "vm", "sudo", "-n", "-H", "-u", "build", "sh", "-c", "s");
+    props.getSandbox().setUser("");
+    assertThat(sandbox.execCommand("vm", "s")).containsExactly("exec", "vm", "sh", "-c", "s");
+  }
+
+  @Test
   void scriptQuotesAndDropsUnsafeNames() {
     Map<String, String> env = new LinkedHashMap<>();
     env.put("A", "it's");

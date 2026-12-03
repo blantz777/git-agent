@@ -639,6 +639,53 @@ import java.util.List;
       assertThat(AppGenerator.filesContext(Map.of("ab", "x", "c", "y"), "c", 1000, "ab"))
           .contains("=== FILE: ab ===");
     }
+
+    @Test
+    @DisplayName("filesContext: exact layout, hinted files first then newest first, exact budget")
+    void filesContextExact() {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("src/Alpha.ts", "export const a = 1;\n");
+      files.put("src/Beta.ts", "export const b = 2;");
+      files.put("src/Gamma.ts", "export const c = 3;");
+      files.put("src/Me.ts", "export const m = 0;");
+      String decls =
+          "Declarations of the other files:\n\n"
+              + "--- src/Alpha.ts\nexport const a = 1;\n"
+              + "--- src/Beta.ts\nexport const b = 2;\n"
+              + "--- src/Gamma.ts\nexport const c = 3;\n\n";
+      String beta = "=== FILE: src/Beta.ts ===\nexport const b = 2;\n=== END ===\n\n";
+      String gamma = "=== FILE: src/Gamma.ts ===\nexport const c = 3;\n=== END ===\n\n";
+      String alpha = "=== FILE: src/Alpha.ts ===\nexport const a = 1;\n=== END ===\n\n";
+      String all = decls + "Full text of related files:\n\n" + beta + gamma + alpha;
+      // "Me" is too short a name to count as mentioned; "Beta" is mentioned.
+      String hint = "Beta fails; Me too";
+      assertThat(AppGenerator.filesContext(files, "src/Me.ts", 10_000, hint)).isEqualTo(all);
+      // A block that ends exactly at the budget is taken (the heading added after it is then
+      // cut off with the end); one character less and it is left out.
+      int fits = decls.length() + beta.length() + gamma.length() + alpha.length();
+      assertThat(AppGenerator.filesContext(files, "src/Me.ts", fits, hint))
+          .isEqualTo(all.substring(0, fits) + "\n(declarations cut for length)\n\n");
+      assertThat(AppGenerator.filesContext(files, "src/Me.ts", fits - 1, hint))
+          .isEqualTo(decls + "Full text of related files:\n\n" + beta + gamma);
+      // No hint: newest first.
+      assertThat(AppGenerator.filesContext(files, "src/Me.ts", 10_000, " "))
+          .isEqualTo(decls + "Full text of related files:\n\n" + gamma + beta + alpha);
+      // Declarations alone over the budget are cut at it.
+      assertThat(AppGenerator.filesContext(files, "src/Me.ts", decls.length(), null))
+          .isEqualTo(decls);
+      assertThat(AppGenerator.filesContext(files, "src/Me.ts", 20, null))
+          .isEqualTo(decls.substring(0, 20) + "\n(declarations cut for length)\n\n");
+      // A three-letter name counts; a dot file is named by its whole name.
+      Map<String, String> short3 = new LinkedHashMap<>();
+      short3.put("src/Abc.ts", "x");
+      short3.put("src/.envrc", "y");
+      short3.put("src/Zz.ts", "z");
+      assertThat(AppGenerator.filesContext(short3, "", 10_000, "Abc and .envrc"))
+          .contains(
+              "Full text of related files:\n\n=== FILE: src/.envrc ===\ny\n=== END ===\n\n"
+                  + "=== FILE: src/Abc.ts ===\nx\n=== END ===\n\n"
+                  + "=== FILE: src/Zz.ts ===");
+    }
   }
 
   @Nested
@@ -1129,6 +1176,49 @@ import java.util.List;
     }
 
     @Test
+    @DisplayName("templated and rewritable: CRUD and scaffold sources, but for the coder's files")
+    void templatedAndRewritable() {
+      AppGenerator g = generator(p -> "", p -> "");
+      DomainModel model = DomainModel.parse(DomainModelTest.TASKS);
+      Spec api =
+          new Spec("Tasks", "shop-api", AppType.BACKEND, 8180, "", "com.example.shop", model);
+      Set<String> backend = g.templated(api);
+      assertThat(backend)
+          .contains(
+              "src/main/java/com/example/shop/Application.java",
+              "src/main/java/com/example/shop/service/TaskService.java")
+          .doesNotContain(
+              "src/main/java/com/example/shop/service/TaskRules.java",
+              "build.gradle.kts",
+              "src/main/resources/application.properties")
+          .allMatch(p -> p.endsWith(".java"));
+      assertThat(g.rewritable(api, "src/main/java/com/example/shop/service/TaskRules.java"))
+          .isTrue();
+      assertThat(g.rewritable(api, "src/main/java/com/example/shop/service/TaskService.java"))
+          .isFalse();
+      Spec web = new Spec("Tasks", "shop-app", AppType.REACT, 8180, "", "com.example.shop", model);
+      assertThat(g.templated(web))
+          .contains("src/pages/TaskListPage.tsx", "src/main.tsx", "vite.config.ts")
+          .doesNotContain(CrudWeb.CUSTOM_ROUTES, CrudWeb.CUSTOM_DASHBOARD, "index.html");
+      assertThat(g.rewritable(web, CrudWeb.CUSTOM_ROUTES)).isTrue();
+      assertThat(g.rewritable(web, CrudWeb.CUSTOM_DASHBOARD)).isTrue();
+      Spec mobile =
+          new Spec("Tasks", "shop-app", AppType.REACT_NATIVE, 8180, "", "com.example.shop", model);
+      assertThat(g.templated(mobile)).doesNotContain(CrudMobile.CUSTOM_SCREENS).isNotEmpty();
+      assertThat(g.rewritable(mobile, CrudMobile.CUSTOM_SCREENS)).isTrue();
+      assertThat(g.rewritable(mobile, "src/fields.ts")).isFalse();
+      // Without a model nothing is templated or the coder's alone.
+      Spec plain = spec(AppType.REACT, "");
+      assertThat(g.templated(plain)).isEmpty();
+      assertThat(g.rewritable(plain, CrudWeb.CUSTOM_ROUTES)).isFalse();
+      assertThat(g.rewritable(spec(AppType.REACT_NATIVE, ""), CrudMobile.CUSTOM_SCREENS)).isFalse();
+      assertThat(g.placed(plain, "src/main/java/p/service/x/TaskRules.java"))
+          .isEqualTo("src/main/java/p/service/x/TaskRules.java");
+      assertThat(g.placed(api, "src/main/java/p/service/x/TaskRules.java"))
+          .isEqualTo("src/main/java/com/example/shop/service/TaskRules.java");
+    }
+
+    @Test
     @DisplayName("javaPackage from the repo name; starter build files only for a backend")
     void packageAndStarters() {
       assertThat(AppGenerator.javaPackage("company-manager-api"))
@@ -1185,6 +1275,37 @@ import java.util.List;
           .isEqualTo("src/main/java/p/service/ReportService.java");
       assertThat(AppGenerator.placed(templated, "src/pages/tasks/TaskListPage.tsx"))
           .isEqualTo("src/pages/tasks/TaskListPage.tsx");
+      // Files the coder may rewrite are never covered, nor stood for by a namesake elsewhere.
+      String rules = "src/main/java/p/service/TaskRules.java";
+      assertThat(
+              AppGenerator.crudCovers(Set.of(CrudMobile.CUSTOM_SCREENS), CrudMobile.CUSTOM_SCREENS))
+          .isFalse();
+      assertThat(
+              AppGenerator.crudCovers(Set.of(CrudWeb.CUSTOM_DASHBOARD), CrudWeb.CUSTOM_DASHBOARD))
+          .isFalse();
+      assertThat(AppGenerator.crudCovers(Set.of(rules), "src/main/java/q/TaskRules.java"))
+          .isFalse();
+      assertThat(AppGenerator.crudCovers(Set.of(CrudWeb.CUSTOM_ROUTES), "src/x/customRoutes.tsx"))
+          .isFalse();
+      assertThat(AppGenerator.crudCovers(Set.of(CrudMobile.CUSTOM_SCREENS), "lib/customScreens.ts"))
+          .isFalse();
+      assertThat(
+              AppGenerator.crudCovers(Set.of(CrudWeb.CUSTOM_ROUTES), "src/customRoutes.test.tsx"))
+          .isFalse();
+      assertThat(AppGenerator.crudCovers(Set.of("src/api.ts"), "src/__tests__/api.test.ts"))
+          .isTrue();
+      assertThat(AppGenerator.crudCovers(Set.of("src/x/api.ts"), "src/__tests__/api.test.ts"))
+          .isFalse();
+      // Only a rules class is placed: a namesake of another templated file stays where planned.
+      assertThat(
+              AppGenerator.placed(
+                  Set.of("src/main/java/p/service/TaskService.java"),
+                  "src/main/java/p/service/x/TaskService.java"))
+          .isEqualTo("src/main/java/p/service/x/TaskService.java");
+      assertThat(AppGenerator.placed(Set.of(rules), "src/test/java/p/x/TaskRulesTest.kt"))
+          .isEqualTo("src/test/java/p/x/TaskRulesTest.kt");
+      assertThat(AppGenerator.placed(Set.of(rules), "src/main/java/p/x/TaskRulesTest.java"))
+          .isEqualTo("src/main/java/p/x/TaskRulesTest.java");
       assertThat(AppGenerator.javaPackage("---")).isEqualTo("com.example.app");
       AppGenerator g = generator(p -> "", p -> "");
       Map<String, String> starters = g.starterFiles(spec(AppType.BACKEND, ""));
@@ -1324,6 +1445,97 @@ import java.util.List;
           .contains("--- B.java")
           .contains("Fix A.java")
           .contains("Output ONLY the complete content of A.java");
+    }
+
+    @Test
+    @DisplayName("writeFile: controllers annotated; frontend imports of the core go to @app/core")
+    void writeFileToCore() {
+      String controller =
+          "package a;\n\n@RestController\n@RequestMapping(\"/api/items\")\npublic class"
+              + " ItemController {\n  @GetMapping\n  public List<Item> list() {\n    return"
+              + " null;\n  }\n}\n";
+      AppGenerator api = generator(p -> "", p -> controller);
+      Map<String, String> files = new LinkedHashMap<>();
+      assertThat(
+              api.writeFile(
+                  spec(AppType.BACKEND, ""),
+                  "p",
+                  files,
+                  "src/main/java/a/ItemController.java",
+                  "t",
+                  null))
+          .contains("@Operation(summary = \"List items\")");
+      assertThat(api.writeFile(spec(AppType.BACKEND, ""), "p", files, "notes.md", "t", null))
+          .doesNotContain("@Operation");
+      String page =
+          "import { Task } from '../types';\nimport { request } from '../api/client';\n"
+              + "export const load = () => request('/api/tasks');\n";
+      AppGenerator web = generator(p -> "", p -> page);
+      DomainModel model = DomainModel.parse(DomainModelTest.TASKS);
+      String path = "src/pages/X.tsx";
+      // With a model, the templates' core.
+      assertThat(
+              web.writeFile(
+                  new Spec("d", "t-app", AppType.REACT, 8180, "", "p", model),
+                  "p",
+                  files,
+                  path,
+                  "t",
+                  null))
+          .contains("from '@app/core/types'")
+          .contains("request('/tasks')");
+      assertThat(
+              web.writeFile(
+                  new Spec("d", "t-app", AppType.REACT_NATIVE, 8180, "", "p", model),
+                  "p",
+                  files,
+                  path,
+                  "t",
+                  null))
+          .contains("from '@app/core/types'");
+      // enhance_app's core as it is on disk.
+      assertThat(
+              web.writeFile(
+                  new Spec(
+                      "d",
+                      "t-app",
+                      AppType.REACT,
+                      8180,
+                      "",
+                      "p",
+                      null,
+                      Map.of("src/types.ts", "export interface Task {}")),
+                  "p",
+                  files,
+                  path,
+                  "t",
+                  null))
+          .contains("from '@app/core/types'");
+      // No core: left as written.
+      assertThat(web.writeFile(spec(AppType.REACT, ""), "p", files, path, "t", null))
+          .isEqualTo(page.strip());
+      assertThat(
+              web.writeFile(
+                  new Spec("d", "t-api", AppType.BACKEND, 8180, "", "p", model),
+                  "p",
+                  files,
+                  "src/x.ts",
+                  "t",
+                  null))
+          .isEqualTo(page.strip());
+    }
+
+    @Test
+    @DisplayName("inWorkspace: a frontend folder two levels below a workspace's core")
+    void inWorkspace() throws Exception {
+      Path ws = tmp.resolve("ws-app");
+      Files.createDirectories(ws.resolve(Workspace.CORE_DIR));
+      File web = Files.createDirectories(ws.resolve("apps/web")).toFile();
+      assertThat(AppGenerator.inWorkspace(spec(AppType.REACT, ""), web)).isTrue();
+      assertThat(AppGenerator.inWorkspace(spec(AppType.REACT_NATIVE, ""), web)).isTrue();
+      assertThat(AppGenerator.inWorkspace(spec(AppType.BACKEND, ""), web)).isFalse();
+      File lone = Files.createDirectories(tmp.resolve("lone/apps/web")).toFile();
+      assertThat(AppGenerator.inWorkspace(spec(AppType.REACT, ""), lone)).isFalse();
     }
   }
 
@@ -2242,7 +2454,12 @@ import java.util.List;
       BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
       assertThat(out.rounds()).isEqualTo(3);
       assertThat(out.notes())
-          .contains("stopped after round 3: the 60-minute repair budget ran out");
+          .containsExactly(
+              "first build: the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 1 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 2 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 3 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "stopped after round 3: the 60-minute repair budget ran out");
       // 0 minutes: no budget.
       props.getCreateApp().setRepairMinutes(0);
       BuildOutcome all = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
@@ -2320,6 +2537,12 @@ import java.util.List;
       assertThat(out.notes().get(2))
           .startsWith("round 2 (1 file; escalated diagnosis; best of 2: plain coder): passes");
       assertThat(out.touched()).containsExactly("src/a.ts");
+      assertThat(out.notes())
+          .containsExactly(
+              "first build: the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 1 (1 file): dependencies or build setup fail, 1 error line — `npm error code ETARGET`"
+                  + " — worse, so undone (back to: the app's code doesn't compile, 1 error line)",
+              "round 2 (1 file; escalated diagnosis; best of 2: plain coder): passes");
     }
 
     @Test
@@ -2354,6 +2577,13 @@ import java.util.List;
       assertThat(plainCalls).isEmpty();
       assertThat(out.notes()).allMatch(n -> !n.contains("best of 2") && !n.contains("escalated"));
       assertThat(files.get("src/a.ts")).isEqualTo("x");
+      assertThat(out.notes())
+          .containsExactly(
+              "first build: the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 1 (1 file): dependencies or build setup fail, 1 error line — `npm error code ETARGET`"
+                  + " — worse, so undone (back to: the app's code doesn't compile, 1 error line)",
+              "round 2 (1 file): dependencies or build setup fail, 1 error line — `npm error code ETARGET`"
+                  + " — worse, so undone (back to: the app's code doesn't compile, 1 error line)");
     }
 
     @Test
@@ -2375,8 +2605,12 @@ import java.util.List;
       BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
       assertThat(out.rounds()).isEqualTo(2);
       assertThat(coderCalls).hasSize(2);
-      assertThat(out.notes().get(out.notes().size() - 1))
-          .isEqualTo("stopped after round 2: 2 rounds in a row didn't improve the build");
+      assertThat(out.notes())
+          .containsExactly(
+              "first build: the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 1 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 2 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "stopped after round 2: 2 rounds in a row didn't improve the build");
     }
 
     @Test
@@ -2391,7 +2625,12 @@ import java.util.List;
       AppGenerator g = generator(p -> "1. src/a.ts — fix", p -> "const y = 1;");
       BuildOutcome out = g.buildAndRepair(spec(AppType.REACT, ""), "plan", repo, files);
       assertThat(out.rounds()).isEqualTo(3);
-      assertThat(out.notes()).noneMatch(n -> n.startsWith("stopped after"));
+      assertThat(out.notes())
+          .containsExactly(
+              "first build: the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 1 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 2 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`",
+              "round 3 (1 file): the app's code doesn't compile, 1 error line — `src/a.ts(1,1): error TS1: bad`");
     }
 
     @Test

@@ -108,7 +108,7 @@ final class BuildRepairs {
       if (e.getValue() == null || !path.matches(".*\\.(ts|tsx|js|jsx|mjs)$")) {
         continue;
       }
-      String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
+      String dir = path.substring(0, path.lastIndexOf('/') + 1);
       Matcher m = PLAIN_CSS_DEFAULT_IMPORT.matcher(e.getValue());
       StringBuilder sb = new StringBuilder();
       List<String> modules = new ArrayList<>();
@@ -173,7 +173,7 @@ final class BuildRepairs {
       if (e.getValue() == null || !path.matches(".*\\.(ts|tsx|js|jsx|mjs)$")) {
         continue;
       }
-      String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
+      String dir = path.substring(0, path.lastIndexOf('/') + 1);
       Matcher m = STYLESHEET_IMPORT.matcher(e.getValue());
       StringBuilder sb = new StringBuilder();
       boolean repointed = false;
@@ -190,7 +190,7 @@ final class BuildRepairs {
                   .toList();
           if (namesakes.size() == 1) {
             String rel =
-                java.nio.file.Path.of(dir.isEmpty() ? "." : dir)
+                java.nio.file.Path.of(dir)
                     .relativize(java.nio.file.Path.of(namesakes.get(0)))
                     .toString();
             rel = rel.startsWith("..") ? rel : "./" + rel;
@@ -271,7 +271,7 @@ final class BuildRepairs {
 
   private static String stem(String path) {
     String name = path.substring(path.lastIndexOf('/') + 1);
-    return name.contains(".") ? name.substring(0, name.indexOf('.')) : name;
+    return name.substring(0, name.indexOf('.'));
   }
 
   // tsc's syntax errors in a file: "src/a.ts(15,29): error TS1005: '>' expected."

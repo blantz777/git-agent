@@ -94,11 +94,17 @@ class PullReviserTest {
         .contains("Call it primero, not uno.")
         .contains("fix_issue: rename one")
         .contains("+  public int uno()");
+    assertThat(outcome.summary())
+        .startsWith("**Changed:** `" + GitFixture.FOO_PATH + "`   \n")
+        .doesNotContain("Merged");
+    assertThat(coderPrompts).hasSize(1);
     assertThat(coderPrompts.get(0))
         .contains("Call it primero, not uno.")
-        .contains("public int uno()");
-    // The repo itself is untouched.
+        .contains("public int uno()")
+        .doesNotContain("(a new file)");
+    // The repo itself is untouched, and the clone is gone.
     assertThat(fx.serverBranches()).doesNotContain(BRANCH);
+    assertThat(new File(fx.workRoot(), "revise-pr").list()).isEmpty();
   }
 
   @Test
@@ -156,6 +162,58 @@ class PullReviserTest {
     assertThat(fx.git.run(fork, "log", "--format=%B", BRANCH))
         .contains("Merge main into " + BRANCH + " [git-agent]\n\ngit-agent-answered: comment:1");
     assertThat(forkFile(GitFixture.BAR_PATH)).contains("barra");
+    // Bar isn't in the pull request's diff: the coder is shown the file as it is.
+    assertThat(coderPrompts.get(0)).contains(GitFixture.BAR.strip());
+    assertThat(outcome.summary())
+        .startsWith("Merged `main` in first.  \n**Changed:** `" + GitFixture.BAR_PATH + "`   \n");
+  }
+
+  @Test
+  void aMergeAloneIsPushedWithoutARevisionCommit() {
+    fx.pushCommit("main", "NEWS.md", "news\n", "news on main");
+
+    PullReviser.Outcome outcome =
+        reviser(p -> "1. " + GitFixture.BAR_PATH, p -> GitFixture.BAR)
+            .revise("demo", pr(), "Keep bar.", "the review", "comment:1");
+
+    assertThat(outcome.pushed()).isTrue();
+    assertThat(outcome.summary())
+        .startsWith("Merged `main` in first.  \n")
+        .doesNotContain("**Changed:**")
+        .contains("**Commit:** `");
+    assertThat(forkFile("NEWS.md")).isEqualTo("news\n");
+    assertThat(fx.git.run(fork, "log", "-1", "--format=%s", BRANCH))
+        .startsWith("Merge main into " + BRANCH);
+  }
+
+  @Test
+  void atMostTenFilesAreChanged() {
+    StringBuilder plan = new StringBuilder();
+    for (int i = 0; i <= PullReviser.MAX_FILES; i++) {
+      plan.append(i + 1).append(". src/main/java/com/example/N").append(i).append(".java\n");
+    }
+    reviser(p -> plan.toString(), p -> "class N {}")
+        .revise("demo", pr(), "Add them.", "the review", "comment:1");
+
+    assertThat(coderPrompts).hasSize(PullReviser.MAX_FILES);
+    assertThat(coderPrompts.get(PullReviser.MAX_FILES - 1)).contains("N9.java");
+  }
+
+  @Test
+  void aBlankAnswerWritesNothingAndAFailedBuildOfNothingIsNotRetried() throws Exception {
+    Path runs = tmp.resolve("runs.txt");
+    fx.props.getVerify().setEnabled(true);
+    fx.props.getVerify().setCommand("echo run >> " + runs + "; exit 1");
+
+    PullReviser.Outcome outcome =
+        reviser(p -> "1. src/main/java/com/example/New.java", p -> "")
+            .revise("demo", pr(), "Add New.", "the review", "comment:1");
+
+    assertThat(outcome.pushed()).isFalse();
+    assertThat(outcome.summary())
+        .isEqualTo("The revision made no change, so nothing was committed.");
+    assertThat(java.nio.file.Files.readAllLines(runs)).containsExactly("run");
+    assertThat(coderPrompts).hasSize(1);
   }
 
   @Test

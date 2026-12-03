@@ -1,8 +1,12 @@
 package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.lantz.gitagent.GitFixture;
+import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.GitRunner;
 import com.sun.net.httpserver.HttpServer;
 import java.io.File;
 import java.io.IOException;
@@ -263,6 +267,257 @@ class RepoContextTest {
     assertThat(ctx.lookups(tree, "demo", "t", "", Set.of(), p -> "READ big.txt")).isEmpty();
     fx.props.getContext().setLookupRounds(2);
     fx.props.getContext().setEnabled(false);
+    assertThat(ctx.lookups(tree, "demo", "t", "", Set.of(), p -> "READ big.txt")).isEmpty();
+  }
+
+  private final GitAgentProperties props = new GitAgentProperties();
+  private final GitRunner git = mock(GitRunner.class);
+
+  /** A tree whose {@code git ls-files} lists four files (and a stray blank line). */
+  private File listed() throws IOException {
+    Path tree = Files.createDirectories(tmp.resolve("listed"));
+    Files.createDirectories(tree.resolve("src/main"));
+    Files.createDirectories(tree.resolve("src/test"));
+    Files.writeString(
+        tree.resolve("src/main/A.java"), "public class A {\n  public void go() {}\n}\n");
+    Files.writeString(tree.resolve("src/test/ATest.java"), "class ATest {}\n");
+    Files.writeString(tree.resolve("README.md"), "class NotCode\n");
+    when(git.run(tree.toFile(), "ls-files"))
+        .thenReturn("src/test/ATest.java\nbuild.gradle\n\nsrc/main/A.java\nREADME.md\n");
+    return tree.toFile();
+  }
+
+  private static final String MAIN_ENTRY =
+      "src/main/A.java\n  public class A\n  public void go()\n";
+
+  @Test
+  void theMapOrdersMainSourcesFirstThenOthersThenTests() throws Exception {
+    File tree = listed();
+    assertThat(new RepoContext(git, props).map(tree))
+        .isEqualTo(MAIN_ENTRY + "README.md\nbuild.gradle\nsrc/test/ATest.java\n  class ATest\n");
+  }
+
+  @Test
+  void theMapKeepsWhatExactlyFitsAndCountsTheRest() throws Exception {
+    File tree = listed();
+    props.getContext().setMapChars((MAIN_ENTRY + "README.md\n").length());
+    assertThat(new RepoContext(git, props).map(tree))
+        .isEqualTo(MAIN_ENTRY + "README.md\n… 2 more files not shown\n");
+    props.getContext().setMapChars(MAIN_ENTRY.length() - 1);
+    assertThat(new RepoContext(git, props).map(tree)).isEqualTo("… 4 more files not shown\n");
+  }
+
+  @Test
+  void aSectionIsEmptyWhenTurnedOffEvenWithAMap() throws Exception {
+    File tree = listed();
+    props.getContext().setRouterUrl(router(200, HITS));
+    RepoContext ctx = new RepoContext(git, props);
+    props.getContext().setEnabled(false);
+    assertThat(ctx.map(tree)).startsWith(MAIN_ENTRY);
+    assertThat(ctx.section(tree, "demo", "q", Set.of())).isEmpty();
+    assertThat(ctx.related("demo", "q", Set.of())).isEmpty();
+    assertThat(queries).isEmpty();
+  }
+
+  @Test
+  void ranksForEachKindOfPath() {
+    assertThat(RepoContext.rank("app/src/test/A.java")).isEqualTo(2);
+    assertThat(RepoContext.rank("tests/test_a.py")).isEqualTo(1);
+    assertThat(RepoContext.rank("py/tests/test_a.py")).isEqualTo(2);
+    assertThat(RepoContext.rank("web/a.test.tsx")).isEqualTo(2);
+    assertThat(RepoContext.rank("web/a.tests.tsx")).isEqualTo(1);
+    assertThat(RepoContext.rank("src/main/java/A.java")).isZero();
+    assertThat(RepoContext.rank("src/app.ts")).isZero();
+    assertThat(RepoContext.rank("lib/src/main/B.java")).isZero();
+    assertThat(RepoContext.rank("lib/src/B.java")).isEqualTo(1);
+    assertThat(RepoContext.rank("docs/guide.md")).isEqualTo(1);
+  }
+
+  @Test
+  void kotlinScriptsHaveDeclarationsAndOtherFilesNone() throws Exception {
+    Path d = Files.createDirectories(tmp.resolve("k"));
+    Files.writeString(d.resolve("build.gradle.kts"), "fun helper() {}\nobject Deps\n");
+    Files.writeString(d.resolve("notes.md"), "fun helper() {}\nclass Deps\n");
+    assertThat(RepoContext.declarations(d.resolve("build.gradle.kts").toFile(), "build.gradle.kts"))
+        .containsExactly("fun helper", "object Deps");
+    assertThat(RepoContext.declarations(d.resolve("notes.md").toFile(), "notes.md")).isEmpty();
+  }
+
+  @Test
+  void relatedQueriesAtMost1500CharactersAndShowsEachHitThatFits() throws Exception {
+    String hit =
+        "[{\"path\":\"a/B.java\",\"symbol\":\"B.c()\",\"startLine\":2,\"endLine\":4,"
+            + "\"summary\":\"  \",\"code\":\" int c() {} \"}]";
+    String entry = "### a/B.java — B.c() (lines 2-4)\n```\nint c() {}\n```\n";
+    props.getContext().setRouterUrl(router(200, hit));
+    props.getContext().setRelatedChars(entry.length());
+    RepoContext ctx = new RepoContext(git, props);
+    assertThat(ctx.related("demo", "y".repeat(1500), Set.of())).isEqualTo(entry);
+    assertThat(ctx.related("demo", "y".repeat(1501), Set.of())).isEqualTo(entry);
+    assertThat(queries)
+        .containsExactly(
+            "q=" + "y".repeat(1500) + "&repo=demo&tests=true&limit=6",
+            "q=" + "y".repeat(1500) + "&repo=demo&tests=true&limit=6");
+    props.getContext().setRelatedChars(entry.length() - 1);
+    assertThat(ctx.related("demo", "q", Set.of())).isEmpty();
+  }
+
+  @Test
+  void aBlankQueryIsNotSearched() throws Exception {
+    props.getContext().setRouterUrl(router(200, HITS));
+    assertThat(new RepoContext(git, props).related("demo", " \n", Set.of())).isEmpty();
+    assertThat(queries).isEmpty();
+  }
+
+  @Test
+  void relatedIgnoresTheHitsOfAFailedSearch() throws Exception {
+    props.getContext().setRouterUrl(router(503, HITS));
+    assertThat(new RepoContext(git, props).related("demo", "q", Set.of())).isEmpty();
+    assertThat(queries).hasSize(1);
+  }
+
+  @Test
+  void anInterruptedSearchKeepsTheInterrupt() throws Exception {
+    props.getContext().setRouterUrl(router(200, HITS));
+    RepoContext ctx = new RepoContext(git, props);
+    Thread.currentThread().interrupt();
+    String related;
+    try {
+      related = ctx.related("demo", "q", Set.of());
+    } finally {
+      assertThat(Thread.interrupted()).isTrue();
+    }
+    assertThat(related).isEmpty();
+  }
+
+  private static String entry(String content) {
+    return "### big.txt\n```\n" + content + "\n```\n";
+  }
+
+  private File bigTree(String content) throws IOException {
+    Path tree = Files.createDirectories(tmp.resolve("big"));
+    Files.writeString(tree.resolve("big.txt"), content);
+    Files.writeString(tree.resolve("other.txt"), "o");
+    return tree.toFile();
+  }
+
+  private static final String HEADER = "\n\nFiles and code search results the planner asked for:\n";
+
+  @Test
+  void lookupsShowWhatWasFoundInTheNextPrompt() throws Exception {
+    File tree = bigTree("b");
+    List<String> prompts = new ArrayList<>();
+    List<String> answers = new ArrayList<>(List.of("READ big.txt", "NONE"));
+    String found =
+        new RepoContext(git, props)
+            .lookups(
+                tree,
+                "demo",
+                "task",
+                "SHOWN",
+                Set.of(),
+                p -> {
+                  prompts.add(p);
+                  return answers.remove(0);
+                });
+    assertThat(found).isEqualTo(HEADER + entry("b"));
+    assertThat(prompts).hasSize(2);
+    assertThat(prompts.get(0)).contains("so far:\nSHOWN\n\nIf you need");
+    assertThat(prompts.get(1)).contains("so far:\nSHOWN\n\n" + entry("b") + "\n\nIf you need");
+  }
+
+  @Test
+  void lookupsAskAtMostTheRoundsAndStopOnARepeatOrNothing() throws Exception {
+    File tree = bigTree("b");
+    RepoContext ctx = new RepoContext(git, props);
+    props.getContext().setLookupRounds(1);
+    List<String> prompts = new ArrayList<>();
+    List<String> answers = new ArrayList<>(List.of("READ big.txt", "READ other.txt"));
+    ctx.lookups(
+        tree,
+        "demo",
+        "t",
+        "",
+        Set.of(),
+        p -> {
+          prompts.add(p);
+          return answers.remove(0);
+        });
+    assertThat(prompts).hasSize(1);
+
+    props.getContext().setLookupRounds(3);
+    prompts.clear();
+    assertThat(
+            ctx.lookups(
+                tree,
+                "demo",
+                "t",
+                "",
+                Set.of(),
+                p -> {
+                  prompts.add(p);
+                  return "READ big.txt";
+                }))
+        .isEqualTo(HEADER + entry("b"));
+    assertThat(prompts).hasSize(2);
+
+    prompts.clear();
+    assertThat(
+            ctx.lookups(
+                tree,
+                "demo",
+                "t",
+                "",
+                Set.of(),
+                p -> {
+                  prompts.add(p);
+                  return "NONE";
+                }))
+        .isEmpty();
+    assertThat(prompts).hasSize(1);
+  }
+
+  @Test
+  void lookupsKeepWhatExactlyFitsAndCutTheRest() throws Exception {
+    String content = "y".repeat(300);
+    File tree = bigTree(content);
+    RepoContext ctx = new RepoContext(git, props);
+    props.getContext().setLookupChars(entry(content).length());
+    props.getContext().setLookupRounds(3);
+    List<String> prompts = new ArrayList<>();
+    List<String> answers = new ArrayList<>(List.of("READ big.txt", "READ other.txt"));
+    assertThat(
+            ctx.lookups(
+                tree,
+                "demo",
+                "t",
+                "",
+                Set.of(),
+                p -> {
+                  prompts.add(p);
+                  return answers.remove(0);
+                }))
+        .isEqualTo(HEADER + entry(content));
+    // Full: the second round's file doesn't fit, so there is no third round.
+    assertThat(prompts).hasSize(2);
+
+    props.getContext().setLookupChars(201);
+    prompts.clear();
+    assertThat(
+            ctx.lookups(
+                tree,
+                "demo",
+                "t",
+                "",
+                Set.of(),
+                p -> {
+                  prompts.add(p);
+                  return "READ big.txt";
+                }))
+        .isEqualTo(HEADER + entry(content).substring(0, 181) + "\n… (cut here)\n");
+    assertThat(prompts).hasSize(1);
+
+    props.getContext().setLookupChars(200);
     assertThat(ctx.lookups(tree, "demo", "t", "", Set.of(), p -> "READ big.txt")).isEmpty();
   }
 }

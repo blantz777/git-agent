@@ -96,4 +96,18 @@ class JavaSourceTest {
   void stripComments_singleSlashAtEnd_kept() {
     assertThat(JavaSource.stripComments("a / b /")).isEqualTo("a / b /");
   }
+
+  @Test
+  void stripComments_edges() {
+    assertThat(JavaSource.stripComments("int x = a / b;")).isEqualTo("int x = a / b;");
+    assertThat(JavaSource.stripComments("/*/ x */y")).isEqualTo(" y");
+    assertThat(JavaSource.stripComments("a /* never closed")).isEqualTo("a  ");
+    assertThat(JavaSource.stripComments("a // to the end")).isEqualTo("a  ");
+    assertThat(JavaSource.stripComments("String t = \"\"\"\n  x\n  \"\"\"; // c\n"))
+        .isEqualTo("String t = \"\"\"\n  x\n  \"\"\";  \n");
+    assertThat(JavaSource.stripComments("String t = \"\"\"\n  // kept, never closed"))
+        .isEqualTo("String t = \"\"\"\n  // kept, never closed");
+    assertThat(JavaSource.stripComments("char q = '\"'; // c\nint y;"))
+        .isEqualTo("char q = '\"';  \nint y;");
+  }
 }

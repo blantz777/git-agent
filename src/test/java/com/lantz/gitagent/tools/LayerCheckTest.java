@@ -18,6 +18,7 @@ class LayerCheckTest {
     final Function<String, String> rewriter;
     final List<String> rewritten = new ArrayList<>();
     int compiles;
+    int fixCalls;
     String fixWithoutModel = null;
 
     Fake(Map<String, String> files, Function<String, String> rewriter) {
@@ -41,6 +42,7 @@ class LayerCheckTest {
 
     @Override
     public ImportFixer.Fixes fixWithoutModel(String output) {
+      fixCalls++;
       Map<String, String> changed = new LinkedHashMap<>();
       if (fixWithoutModel != null && files.get(fixWithoutModel).contains("bad")) {
         files.put(fixWithoutModel, files.get(fixWithoutModel).replaceFirst("bad", "ok"));
@@ -175,5 +177,69 @@ class LayerCheckTest {
     LayerCheck.Outcome o = LayerCheck.check("ui", layer, Set.of(), f.files, f, 1);
     assertThat(f.rewritten).hasSize(LayerCheck.MAX_FILES);
     assertThat(o.after()).isEqualTo(2);
+  }
+
+  @Test
+  void aCompilingLayerOrOneFixedByARewriteStopsThere() {
+    Fake ok = new Fake(files("src/a.ts", "ok"), c -> "never");
+    LayerCheck.check("api", List.of("src/a.ts"), Set.of(), ok.files, ok, 3);
+    assertThat(ok.fixCalls).isZero();
+    Fake f = new Fake(files("src/a.ts", "bad"), c -> c.replace("bad", "ok"));
+    LayerCheck.check("api", List.of("src/a.ts"), Set.of(), f.files, f, 3);
+    assertThat(f.fixCalls).isEqualTo(1);
+    assertThat(f.compiles).isEqualTo(2);
+  }
+
+  @Test
+  void aFixWithoutAModelThatLeavesErrorsIsFollowedByRewrites() {
+    Fake f = new Fake(files("src/a.ts", "bad bad"), c -> c.replace("bad", "ok"));
+    f.fixWithoutModel = "src/a.ts";
+    LayerCheck.Outcome o = LayerCheck.check("api", List.of("src/a.ts"), Set.of(), f.files, f, 1);
+    assertThat(o.after()).isZero();
+    assertThat(o.notes()).containsExactly("api: 2 errors → 0 (fixed; rewrote src/a.ts)");
+  }
+
+  @Test
+  void aRewriteAsGoodAsBeforeIsKept_andNoneIsNothing() {
+    Fake f = new Fake(files("src/a.ts", "bad"), c -> "bad again");
+    LayerCheck.Outcome o = LayerCheck.check("api", List.of("src/a.ts"), Set.of(), f.files, f, 1);
+    assertThat(f.files.get("src/a.ts")).isEqualTo("bad again");
+    assertThat(o.notes()).containsExactly("api: 1 error → 1 (rewrote src/a.ts)");
+    Fake none = new Fake(files("src/a.ts", "bad"), c -> null);
+    LayerCheck.Outcome n =
+        LayerCheck.check("api", List.of("src/a.ts"), Set.of(), none.files, none, 1);
+    assertThat(none.files.get("src/a.ts")).isEqualTo("bad");
+    assertThat(n.notes()).containsExactly("api: 1 error → 1");
+  }
+
+  @Test
+  void errorsIn_whereEachCompilerNamesAFile() {
+    String out =
+        "src/main/java/p/A.java:5: error: cannot find symbol\n"
+            + "/abs/src/main/java/p/A.java:7: warning: [deprecation] old\n"
+            + "/abs/src/a.ts(1,1): error TS2304: Cannot find name 'x'.\n"
+            + "src/xa.ts(2,1): error TS2304: Cannot find name 'y'.\n";
+    assertThat(LayerCheck.errorsIn(out, "src/main/java/p/A.java", Set.of()))
+        .containsExactly(
+            "src/main/java/p/A.java:5: error: cannot find symbol\n"
+                + "/abs/src/main/java/p/A.java:7: warning: [deprecation] old");
+    assertThat(LayerCheck.errorsIn(out, "src/a.ts", Set.of()))
+        .containsExactly("/abs/src/a.ts(1,1): error TS2304: Cannot find name 'x'.");
+    assertThat(LayerCheck.errorsIn(out, "rc/a.ts", Set.of())).isEmpty();
+    assertThat(
+            LayerCheck.errorsIn(
+                "/abs/src/main/java/p/A.java:7: warning: [deprecation] old\n",
+                "src/main/java/p/A.java",
+                Set.of()))
+        .isEmpty();
+  }
+
+  @Test
+  void errorsIn_pendingTestsAndFilesWithoutExtension() {
+    String out = "src/a.ts(1,1): error TS2304: Cannot find name 'client'.\n";
+    assertThat(LayerCheck.errorsIn(out, "src/a.ts", Set.of("src/__tests__/client.test.ts")))
+        .hasSize(1);
+    assertThat(LayerCheck.errorsIn(out, "src/a.ts", Set.of("Makefile"))).hasSize(1);
+    assertThat(LayerCheck.errorsIn(out, "src/a.ts", Set.of("src/api/client.ts"))).isEmpty();
   }
 }

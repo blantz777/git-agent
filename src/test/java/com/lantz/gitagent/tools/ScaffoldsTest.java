@@ -247,4 +247,54 @@ class ScaffoldsTest {
             "shop-api", 8180, "com.example.shopapi", "4.2.0", "1.1.7", 21, 0.8, 0.0);
     assertThat(Scaffolds.notes(AppType.BACKEND, backend)).contains("at least 80% of lines");
   }
+
+  @Test
+  void covers_onlyInTheirOwnFolders() {
+    String main = "src/main/java/com/example/shopapi/";
+    String test = "src/test/java/com/example/shopapi/";
+    for (String path :
+        new String[] {
+          main + "config/CorsConfig.java",
+          main + "config/OpenApiConfig.java",
+          test + "OpenApiDocsTest.java",
+          test + "ApplicationTest.java"
+        }) {
+      assertThat(Scaffolds.covers(AppType.BACKEND, VALUES, path)).as(path).isTrue();
+    }
+    for (String path :
+        new String[] {
+          "src/main/java/com/other/ShopApiApplication.java",
+          main + "web/ShopApiApplication.java",
+          "src/test/java/com/other/ShopApiApplicationTests.java",
+          test + "ShopApiServiceTests.java",
+          main + "CorsConfig.java",
+          main + "config/WebConfig.java",
+          test + "config/OpenApiConfig.java",
+          "src/test/java/com/other/OpenApiDocsTest.java",
+          main + "OpenApiDocsTest.java",
+          "app/build.gradle",
+          "src/main/resources/application-dev.yml"
+        }) {
+      assertThat(Scaffolds.covers(AppType.BACKEND, VALUES, path)).as(path).isFalse();
+    }
+  }
+
+  @Test
+  void notes_coverageSentencePerStack() {
+    Scaffolds.Values gated =
+        new Scaffolds.Values("shop", 8180, "com.example.shop", "4.2.0", "1.1.7", 21, 0.9, 0.8);
+    assertThat(Scaffolds.notes(AppType.BACKEND, gated))
+        .endsWith(
+            " The build fails unless the tests cover at least 90% of lines: plan a test file for"
+                + " every service, controller and exception handler.");
+    assertThat(Scaffolds.notes(AppType.REACT, gated))
+        .endsWith(
+            " The build fails unless the tests cover at least 80% of lines: plan a test file for"
+                + " every service or API module, hook, component and page.");
+    assertThat(Scaffolds.notes(AppType.REACT_NATIVE, gated))
+        .endsWith(
+            " The build fails unless the tests cover at least 80% of lines: plan a test file for"
+                + " every screen and component (tests in test/).");
+    assertThat(Scaffolds.notes(AppType.REACT, VALUES)).doesNotContain("The build fails unless");
+  }
 }

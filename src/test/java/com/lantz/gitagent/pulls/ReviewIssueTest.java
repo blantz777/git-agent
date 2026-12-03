@@ -50,6 +50,9 @@ class ReviewIssueTest {
 
     assertThat(body).contains("_(Cut here; the tool's answer has the whole report.)_");
     assertThat(body).doesNotContain("x".repeat(ReviewIssue.MAX_REPORT + 1));
+    String exact = body("y".repeat(ReviewIssue.MAX_REPORT));
+    assertThat(exact).contains("y".repeat(ReviewIssue.MAX_REPORT)).doesNotContain("Cut here");
+    assertThat(exact.split("_Nothing found in the current file._", -1)).hasSize(2);
   }
 
   @Test
@@ -93,5 +96,10 @@ class ReviewIssueTest {
     assertThat(ReviewIssue.picked("/git-agent fix -, 5-", "/git-agent")).isEmpty();
     assertThat(ReviewIssue.picked("/git-agent please look again", "/git-agent")).isEmpty();
     assertThat(ReviewIssue.picked("fix 1", "/git-agent")).isEmpty();
+    assertThat(ReviewIssue.picked("/git-agent fix -5, 5-3", "/git-agent")).isEmpty();
+    assertThat(ReviewIssue.picked("/git-agent fix 7-7", "/git-agent")).containsExactly(7);
+    // A range is capped at 200 numbers.
+    List<Integer> capped = ReviewIssue.picked("/git-agent fix 1-500", "/git-agent");
+    assertThat(capped).hasSize(200).startsWith(1).endsWith(200);
   }
 }

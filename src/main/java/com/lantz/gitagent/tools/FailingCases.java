@@ -211,11 +211,11 @@ final class FailingCases {
   // The index of the quote closing the string at i (the end of the text if none); Java text
   // blocks ("""…""") too.
   private static int stringEnd(String s, int i) {
-    char q = s.charAt(i);
-    if (q == '"' && s.startsWith("\"\"\"", i)) {
+    if (s.startsWith("\"\"\"", i)) {
       int end = s.indexOf("\"\"\"", i + 3);
       return end < 0 ? s.length() : end + 2;
     }
+    char q = s.charAt(i);
     int j = i + 1;
     while (j < s.length()) {
       char c = s.charAt(j);
@@ -257,7 +257,7 @@ final class FailingCases {
       return content;
     }
     int open = content.indexOf('{', m.end());
-    int close = open < 0 ? -1 : matching(content, open);
+    int close = matching(content, open);
     if (close < 0) {
       return content;
     }
@@ -272,8 +272,8 @@ final class FailingCases {
       start = prev;
     }
     int end = lineEnd(content, close + 1);
-    // And the blank line that separated it from the method before.
-    if (start >= 2 && content.charAt(start - 1) == '\n' && content.charAt(start - 2) == '\n') {
+    // And the blank line that separated it from the method before (start follows a newline).
+    if (start >= 2 && content.charAt(start - 2) == '\n') {
       start--;
     }
     return content.substring(0, start) + content.substring(end);

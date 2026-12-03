@@ -1,0 +1,4294 @@
+=== FILE: packages/core/src/types.ts
+/** The API's data, as JSON. Dates are ISO strings. */
+
+export type Category = 'BREAKFAST' | 'LUNCH' | 'DINNER';
+export const CATEGORY_VALUES: Category[] = ['BREAKFAST', 'LUNCH', 'DINNER'];
+
+export type Unit = 'G' | 'ML' | 'PIECE';
+export const UNIT_VALUES: Unit[] = ['G', 'ML', 'PIECE'];
+
+export type EnumType = 'ROUND' | 'SQUARE';
+export const ENUM_TYPE_VALUES: EnumType[] = ['ROUND', 'SQUARE'];
+
+export interface Recipe {
+  id: number;
+  title: string;
+  servings: number;
+  prepMinutes: number | null;
+  category: Category | null;
+  vegetarian: boolean | null;
+}
+
+export type RecipeInput = Omit<Recipe, 'id'>;
+
+export interface Ingredient {
+  id: number;
+  recipeId: number;
+  name: string;
+  quantity: number;
+  unit: Unit;
+}
+
+export type IngredientInput = Omit<Ingredient, 'id'>;
+
+export interface MealPlan {
+  id: number;
+  dateValue: string;
+  slot: Category;
+  recipeId: number;
+  at: string | null;
+  notes: string | null;
+}
+
+export type MealPlanInput = Omit<MealPlan, 'id'>;
+
+export interface Table {
+  id: number;
+  order: number | null;
+  kind: EnumType | null;
+  column: string | null;
+}
+
+export type TableInput = Omit<Table, 'id'>;
+
+export interface Person {
+  id: number;
+  email: string | null;
+  managerId: number | null;
+}
+
+export type PersonInput = Omit<Person, 'id'>;
+
+=== FILE: packages/core/src/labels.ts
+import type { Ingredient, MealPlan, Person, Recipe, Table } from './types';
+
+/** A long text cut to fit a list or a menu. */
+function cut(text: string): string {
+  return text.length > 60 ? text.slice(0, 59) + '…' : text;
+}
+
+/** What names a recipe in lists and menus. */
+export function recipeLabel(row: Recipe): string {
+  return row.title;
+}
+
+/** What names a ingredient in lists and menus. */
+export function ingredientLabel(row: Ingredient): string {
+  return row.name;
+}
+
+/** What names a meal plan in lists and menus. */
+export function mealPlanLabel(row: MealPlan): string {
+  return row.notes ? cut(row.notes) : `#${row.id}`;
+}
+
+/** What names a table in lists and menus. */
+export function tableLabel(row: Table): string {
+  return row.column ?? `#${row.id}`;
+}
+
+/** What names a person in lists and menus. */
+export function personLabel(row: Person): string {
+  return row.email ?? `#${row.id}`;
+}
+
+=== FILE: packages/core/src/labels.test.ts
+import { describe, expect, it } from 'vitest';
+import { ingredientLabel, mealPlanLabel, personLabel, recipeLabel, tableLabel } from './labels';
+import { sampleIngredient, sampleMealPlan, samplePerson, sampleRecipe, sampleTable } from './test/samples';
+import { CATEGORY_VALUES, ENUM_TYPE_VALUES, UNIT_VALUES } from './types';
+
+describe('labels', () => {
+  it('names each row', () => {
+    expect(recipeLabel(sampleRecipe(1))).toBe(sampleRecipe(1).title);
+    expect(ingredientLabel(sampleIngredient(1))).toBe(sampleIngredient(1).name);
+    expect(mealPlanLabel(sampleMealPlan(1))).toBe('Notes text 1');
+    expect(mealPlanLabel({ ...sampleMealPlan(3), notes: 'x'.repeat(80) })).toBe('x'.repeat(59) + '…');
+    expect(mealPlanLabel({ ...sampleMealPlan(2), notes: null })).toBe('#2');
+    expect(tableLabel(sampleTable(1))).toBe(sampleTable(1).column);
+    expect(tableLabel({ ...sampleTable(2), column: null })).toBe('#2');
+    expect(personLabel(samplePerson(1))).toBe(samplePerson(1).email);
+    expect(personLabel({ ...samplePerson(2), email: null })).toBe('#2');
+  });
+
+  it("lists each enum's values", () => {
+    expect(CATEGORY_VALUES).toEqual(['BREAKFAST', 'LUNCH', 'DINNER']);
+    expect(UNIT_VALUES).toEqual(['G', 'ML', 'PIECE']);
+    expect(ENUM_TYPE_VALUES).toEqual(['ROUND', 'SQUARE']);
+  });
+});
+
+=== FILE: packages/core/src/format.ts
+/** The text of an error, for the user. */
+export function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** A value for display: a dash when empty, Yes or No for a flag. */
+export function show(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined || value === '') {
+    return '—';
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Yes' : 'No';
+  }
+  return String(value);
+}
+
+/** An enum value as words: IN_PROGRESS → In progress. */
+export function words(value: string): string {
+  const text = value.replace(/_/g, ' ').toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The label of the row with this id among rows, a dash for none. */
+export function nameOf<T extends { id: number }>(
+  rows: T[],
+  id: number | null,
+  label: (row: T) => string,
+): string {
+  if (id === null) {
+    return '—';
+  }
+  const row = rows.find((r) => r.id === id);
+  return row ? label(row) : `#${id}`;
+}
+
+/** Whether any of a row's values contains the filter text, ignoring case. */
+export function matches(row: object, filter: string): boolean {
+  const text = filter.trim().toLowerCase();
+  return (
+    text === '' ||
+    Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(text))
+  );
+}
+
+=== FILE: packages/core/src/format.test.ts
+import { describe, expect, it } from 'vitest';
+import { matches, message, nameOf, show, words } from './format';
+
+describe('format', () => {
+  it('reads an error', () => {
+    expect(message(new Error('Broken'))).toBe('Broken');
+    expect(message('plain')).toBe('plain');
+  });
+
+  it('shows values', () => {
+    expect(show(null)).toBe('—');
+    expect(show('')).toBe('—');
+    expect(show(true)).toBe('Yes');
+    expect(show(false)).toBe('No');
+    expect(show(3)).toBe('3');
+  });
+
+  it('turns enum values into words', () => {
+    expect(words('IN_PROGRESS')).toBe('In progress');
+  });
+
+  it('matches a filter in any value', () => {
+    const row = { id: 7, name: 'Biscuit', note: null };
+    expect(matches(row, '')).toBe(true);
+    expect(matches(row, ' bisc ')).toBe(true);
+    expect(matches(row, '7')).toBe(true);
+    expect(matches(row, 'luna')).toBe(false);
+  });
+
+  it('names a row by id', () => {
+    const rows = [{ id: 1, name: 'One' }];
+    expect(nameOf(rows, 1, (r) => r.name)).toBe('One');
+    expect(nameOf(rows, 2, (r) => r.name)).toBe('#2');
+    expect(nameOf(rows, null, (r) => r.name)).toBe('—');
+  });
+});
+
+=== FILE: packages/core/src/api/client.ts
+/** An error the API answered with: its status and message. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+let apiBase = '/api';
+
+/** Where the API is: '/api' behind the web dev server's proxy, a full URL on a phone. */
+export function setApiBase(base: string): void {
+  apiBase = base.replace(/\/+$/, '');
+}
+
+/** Calls the API at its base + path; throws ApiError with the server's message on failure. */
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  // The path is relative to the base: '/api/items' here would call /api/api/items.
+  const basePath = apiBase.replace(/^[a-z]+:\/\/[^/]*/i, '');
+  if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) {
+    throw new Error(`request('${path}'): give the path without ${basePath}, which the client adds`);
+  }
+  const response = await fetch(`${apiBase}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...init.headers },
+  });
+  if (!response.ok) {
+    let text = `Request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body.message) {
+        text = body.message;
+      }
+    } catch {
+      // Not JSON: keep the status text.
+    }
+    throw new ApiError(response.status, text);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+/** A query string from the set values: { a: 1, b: undefined } → ?a=1. */
+export function query(params: Record<string, string | number | null | undefined>): string {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== null && value !== undefined && value !== '') {
+      search.set(key, String(value));
+    }
+  });
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+=== FILE: packages/core/src/api/client.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, query, request, setApiBase } from './client';
+
+describe('client', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the JSON body', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{"a":1}', { status: 200 }))));
+    await expect(request('/x')).resolves.toEqual({ a: 1 });
+  });
+
+  it("throws the server's message", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response('{"status":409,"message":"Taken"}', { status: 409 }))),
+    );
+    await expect(request('/x')).rejects.toEqual(new ApiError(409, 'Taken'));
+  });
+
+  it('throws the status when the body is not JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('oops', { status: 500 }))));
+    await expect(request('/x')).rejects.toThrow('Request failed (500)');
+  });
+
+  it('calls the base set for a phone, then /api again', async () => {
+    const fetch = vi.fn((_url: string) => Promise.resolve(new Response('{}', { status: 200 })));
+    vi.stubGlobal('fetch', fetch);
+    setApiBase('http://localhost:8180/api/');
+    await request('/x');
+    setApiBase('/api');
+    await request('/y');
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(['http://localhost:8180/api/x', '/api/y']);
+  });
+
+  it('refuses a path that repeats the base', async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response('{}', { status: 200 })));
+    vi.stubGlobal('fetch', fetch);
+    await expect(request('/api/x')).rejects.toThrow("give the path without /api");
+    await expect(request('/api')).rejects.toThrow('which the client adds');
+    setApiBase('http://localhost:8180/api');
+    await expect(request('/api/x')).rejects.toThrow('without /api');
+    setApiBase('/api');
+    await expect(request('/apiary')).resolves.toEqual({});
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds a query string from the set values', () => {
+    expect(query({ a: 1, b: undefined, c: null, d: '' })).toBe('?a=1');
+    expect(query({})).toBe('');
+  });
+});
+
+=== FILE: packages/core/src/test/samples.ts
+import type { Ingredient, IngredientInput, MealPlan, MealPlanInput, Person, PersonInput, Recipe, RecipeInput, Table, TableInput } from '../types';
+
+// Rows for tests: n picks the id and tells the text apart.
+
+export function sampleRecipe(n: number): Recipe {
+  return { id: n, ...sampleRecipeInput(n) };
+}
+
+export function sampleRecipeInput(n = 1): RecipeInput {
+  return {
+    title: `Recipe ${n}`,
+    servings: n,
+    prepMinutes: n,
+    category: 'BREAKFAST',
+    vegetarian: n % 2 === 1,
+  };
+}
+
+export function sampleIngredient(n: number): Ingredient {
+  return { id: n, ...sampleIngredientInput(n) };
+}
+
+export function sampleIngredientInput(n = 1): IngredientInput {
+  return {
+    recipeId: 1,
+    name: `Ingredient ${n}`,
+    quantity: n + 0.5,
+    unit: 'G',
+  };
+}
+
+export function sampleMealPlan(n: number): MealPlan {
+  return { id: n, ...sampleMealPlanInput(n) };
+}
+
+export function sampleMealPlanInput(n = 1): MealPlanInput {
+  return {
+    dateValue: '2030-01-0' + n,
+    slot: 'BREAKFAST',
+    recipeId: 1,
+    at: '2030-01-0' + n + 'T09:00:00',
+    notes: `Notes text ${n}`,
+  };
+}
+
+export function sampleTable(n: number): Table {
+  return { id: n, ...sampleTableInput(n) };
+}
+
+export function sampleTableInput(n = 1): TableInput {
+  return {
+    order: n,
+    kind: 'ROUND',
+    column: `Table ${n}`,
+  };
+}
+
+export function samplePerson(n: number): Person {
+  return { id: n, ...samplePersonInput(n) };
+}
+
+export function samplePersonInput(n = 1): PersonInput {
+  return {
+    email: `person${n}@example.com`,
+    managerId: 1,
+  };
+}
+
+=== FILE: packages/core/src/api/recipes.ts
+import { request } from './client';
+import type { Recipe, RecipeInput } from '../types';
+
+export function listRecipes(): Promise<Recipe[]> {
+  return request<Recipe[]>('/recipes');
+}
+
+export function getRecipe(id: number): Promise<Recipe> {
+  return request<Recipe>(`/recipes/${id}`);
+}
+
+export function createRecipe(input: RecipeInput): Promise<Recipe> {
+  return request<Recipe>('/recipes', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateRecipe(id: number, input: RecipeInput): Promise<Recipe> {
+  return request<Recipe>(`/recipes/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteRecipe(id: number): Promise<void> {
+  return request<void>(`/recipes/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/recipes.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createRecipe,
+  deleteRecipe,
+  getRecipe,
+  listRecipes,
+  updateRecipe,
+} from './recipes';
+import { sampleRecipe, sampleRecipeInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('recipes API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [sampleRecipe(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listRecipes()).resolves.toEqual([sampleRecipe(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/recipes', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, sampleRecipe(1))));
+
+    await expect(getRecipe(1)).resolves.toEqual(sampleRecipe(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, sampleRecipe(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createRecipe(sampleRecipeInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/recipes',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(sampleRecipeInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, sampleRecipe(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updateRecipe(1, sampleRecipeInput());
+    expect(fetch).toHaveBeenCalledWith('/api/recipes/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deleteRecipe(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/recipes/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: packages/core/src/api/ingredients.ts
+import { query, request } from './client';
+import type { Ingredient, IngredientInput } from '../types';
+
+export interface IngredientFilter {
+  recipeId?: number;
+}
+
+export function listIngredients(filter: IngredientFilter = {}): Promise<Ingredient[]> {
+  return request<Ingredient[]>(`/ingredients${query({ ...filter })}`);
+}
+
+export function getIngredient(id: number): Promise<Ingredient> {
+  return request<Ingredient>(`/ingredients/${id}`);
+}
+
+export function createIngredient(input: IngredientInput): Promise<Ingredient> {
+  return request<Ingredient>('/ingredients', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateIngredient(id: number, input: IngredientInput): Promise<Ingredient> {
+  return request<Ingredient>(`/ingredients/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteIngredient(id: number): Promise<void> {
+  return request<void>(`/ingredients/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/ingredients.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createIngredient,
+  deleteIngredient,
+  getIngredient,
+  listIngredients,
+  updateIngredient,
+} from './ingredients';
+import { sampleIngredient, sampleIngredientInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('ingredients API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [sampleIngredient(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listIngredients({ recipeId: 1 })).resolves.toEqual([sampleIngredient(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/ingredients?recipeId=1', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, sampleIngredient(1))));
+
+    await expect(getIngredient(1)).resolves.toEqual(sampleIngredient(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, sampleIngredient(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createIngredient(sampleIngredientInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/ingredients',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(sampleIngredientInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, sampleIngredient(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updateIngredient(1, sampleIngredientInput());
+    expect(fetch).toHaveBeenCalledWith('/api/ingredients/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deleteIngredient(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/ingredients/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: packages/core/src/api/mealPlans.ts
+import { query, request } from './client';
+import type { MealPlan, MealPlanInput } from '../types';
+
+export interface MealPlanFilter {
+  recipeId?: number;
+}
+
+export function listMealPlans(filter: MealPlanFilter = {}): Promise<MealPlan[]> {
+  return request<MealPlan[]>(`/meal-plans${query({ ...filter })}`);
+}
+
+export function getMealPlan(id: number): Promise<MealPlan> {
+  return request<MealPlan>(`/meal-plans/${id}`);
+}
+
+export function createMealPlan(input: MealPlanInput): Promise<MealPlan> {
+  return request<MealPlan>('/meal-plans', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateMealPlan(id: number, input: MealPlanInput): Promise<MealPlan> {
+  return request<MealPlan>(`/meal-plans/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteMealPlan(id: number): Promise<void> {
+  return request<void>(`/meal-plans/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/mealPlans.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createMealPlan,
+  deleteMealPlan,
+  getMealPlan,
+  listMealPlans,
+  updateMealPlan,
+} from './mealPlans';
+import { sampleMealPlan, sampleMealPlanInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('mealPlans API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [sampleMealPlan(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listMealPlans({ recipeId: 1 })).resolves.toEqual([sampleMealPlan(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/meal-plans?recipeId=1', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, sampleMealPlan(1))));
+
+    await expect(getMealPlan(1)).resolves.toEqual(sampleMealPlan(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, sampleMealPlan(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createMealPlan(sampleMealPlanInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/meal-plans',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(sampleMealPlanInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, sampleMealPlan(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updateMealPlan(1, sampleMealPlanInput());
+    expect(fetch).toHaveBeenCalledWith('/api/meal-plans/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deleteMealPlan(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/meal-plans/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: packages/core/src/api/tables.ts
+import { request } from './client';
+import type { Table, TableInput } from '../types';
+
+export function listTables(): Promise<Table[]> {
+  return request<Table[]>('/tables');
+}
+
+export function getTable(id: number): Promise<Table> {
+  return request<Table>(`/tables/${id}`);
+}
+
+export function createTable(input: TableInput): Promise<Table> {
+  return request<Table>('/tables', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateTable(id: number, input: TableInput): Promise<Table> {
+  return request<Table>(`/tables/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteTable(id: number): Promise<void> {
+  return request<void>(`/tables/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/tables.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createTable,
+  deleteTable,
+  getTable,
+  listTables,
+  updateTable,
+} from './tables';
+import { sampleTable, sampleTableInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('tables API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [sampleTable(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listTables()).resolves.toEqual([sampleTable(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/tables', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, sampleTable(1))));
+
+    await expect(getTable(1)).resolves.toEqual(sampleTable(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, sampleTable(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createTable(sampleTableInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/tables',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(sampleTableInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, sampleTable(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updateTable(1, sampleTableInput());
+    expect(fetch).toHaveBeenCalledWith('/api/tables/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deleteTable(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/tables/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: packages/core/src/api/people.ts
+import { query, request } from './client';
+import type { Person, PersonInput } from '../types';
+
+export interface PersonFilter {
+  managerId?: number;
+}
+
+export function listPeople(filter: PersonFilter = {}): Promise<Person[]> {
+  return request<Person[]>(`/people${query({ ...filter })}`);
+}
+
+export function getPerson(id: number): Promise<Person> {
+  return request<Person>(`/people/${id}`);
+}
+
+export function createPerson(input: PersonInput): Promise<Person> {
+  return request<Person>('/people', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updatePerson(id: number, input: PersonInput): Promise<Person> {
+  return request<Person>(`/people/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deletePerson(id: number): Promise<void> {
+  return request<void>(`/people/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/people.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createPerson,
+  deletePerson,
+  getPerson,
+  listPeople,
+  updatePerson,
+} from './people';
+import { samplePerson, samplePersonInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('people API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [samplePerson(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listPeople({ managerId: 1 })).resolves.toEqual([samplePerson(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/people?managerId=1', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, samplePerson(1))));
+
+    await expect(getPerson(1)).resolves.toEqual(samplePerson(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, samplePerson(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createPerson(samplePersonInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/people',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(samplePersonInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, samplePerson(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updatePerson(1, samplePersonInput());
+    expect(fetch).toHaveBeenCalledWith('/api/people/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deletePerson(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/people/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: src/pages/RecipeListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deleteRecipe, listRecipes } from '@app/core/api/recipes';
+import { matches, message, show, words } from '@app/core/format';
+import { recipeLabel } from '@app/core/labels';
+import type { Recipe } from '@app/core/types';
+
+/** Lists the recipes, with links to edit and buttons to delete them. */
+export function RecipeListPage() {
+  const [rows, setRows] = useState<Recipe[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listRecipes()])
+      .then(([found]) => {
+        setRows(found);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Recipe) {
+    if (!window.confirm(`Delete recipe ${recipeLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deleteRecipe(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Recipes</h1>
+        <Link className="button" to="/recipes/new">
+          New recipe
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No recipes yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter recipes"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No recipes match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Servings</th>
+              <th>Prep minutes</th>
+              <th>Category</th>
+              <th>Vegetarian</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td><Link to={`/recipes/${row.id}`}>{row.title}</Link></td>
+                <td>{show(row.servings)}</td>
+                <td>{show(row.prepMinutes)}</td>
+                <td>{row.category ? <span className="badge">{words(row.category)}</span> : '—'}</td>
+                <td>{show(row.vegetarian)}</td>
+                <td className="actions">
+                  <Link to={`/recipes/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/RecipeListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteRecipe, listRecipes } from '@app/core/api/recipes';
+import { sampleRecipe } from '@app/core/test/samples';
+import { RecipeListPage } from './RecipeListPage';
+
+vi.mock('@app/core/api/recipes');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <RecipeListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('RecipeListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listRecipes).mockResolvedValue([sampleRecipe(1)]);
+  });
+
+  it('lists the recipes', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('Recipe 1')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/recipes/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter recipes'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No recipes match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listRecipes).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No recipes yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteRecipe).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('Recipe 1')).not.toBeInTheDocument());
+    expect(deleteRecipe).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteRecipe).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteRecipe).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listRecipes).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/RecipeFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createRecipe, getRecipe, updateRecipe } from '@app/core/api/recipes';
+import { message, words } from '@app/core/format';
+import { CATEGORY_VALUES } from '@app/core/types';
+import type { Category, Recipe, RecipeInput } from '@app/core/types';
+
+interface Form {
+  title: string;
+  servings: string;
+  prepMinutes: string;
+  category: string;
+  vegetarian: boolean;
+}
+
+const EMPTY: Form = {
+  title: '',
+  servings: '',
+  prepMinutes: '',
+  category: '',
+  vegetarian: false,
+};
+
+function toForm(row: Recipe): Form {
+  return {
+    title: row.title ?? '',
+    servings: row.servings === null ? '' : String(row.servings),
+    prepMinutes: row.prepMinutes === null ? '' : String(row.prepMinutes),
+    category: row.category ?? '',
+    vegetarian: row.vegetarian ?? false,
+  };
+}
+
+function toInput(form: Form): RecipeInput {
+  return {
+    title: form.title,
+    servings: Number(form.servings),
+    prepMinutes: form.prepMinutes === '' ? null : Number(form.prepMinutes),
+    category: form.category === '' ? null : (form.category as Category),
+    vegetarian: form.vegetarian,
+  };
+}
+
+/** Creates a recipe, or edits one when the route has its id. */
+export function RecipeFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getRecipe(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updateRecipe(Number(id), toInput(form));
+      } else {
+        await createRecipe(toInput(form));
+      }
+      navigate('/recipes');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/recipes">
+        ‹ Recipes
+      </Link>
+      <h1>{editing ? 'Edit recipe' : 'New recipe'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="recipe-title">Title</label>
+          <input
+            id="recipe-title"
+            type="text"
+            value={form.title}
+            onChange={(e) => set('title', e.target.value)}
+            required
+          />
+          <small className="hint">Must be unique across all recipes.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="recipe-servings">Servings</label>
+          <input
+            id="recipe-servings"
+            type="number"
+            value={form.servings}
+            onChange={(e) => set('servings', e.target.value)}
+            required
+          />
+          <small className="hint">Must be above zero.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="recipe-prep-minutes">Prep minutes</label>
+          <input
+            id="recipe-prep-minutes"
+            type="number"
+            value={form.prepMinutes}
+            onChange={(e) => set('prepMinutes', e.target.value)}
+          />
+          <small className="hint">Must be above zero.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="recipe-category">Category</label>
+          <select id="recipe-category" value={form.category} onChange={(e) => set('category', e.target.value)}>
+            <option value="">Choose…</option>
+            {CATEGORY_VALUES.map((value) => (
+              <option key={value} value={value}>
+                {words(value)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field field-check">
+          <label htmlFor="recipe-vegetarian">Vegetarian</label>
+          <input
+            id="recipe-vegetarian"
+            type="checkbox"
+            checked={form.vegetarian}
+            onChange={(e) => set('vegetarian', e.target.checked)}
+          />
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create recipe'}</button>
+          <Link className="button secondary" to="/recipes">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/RecipeFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRecipe, getRecipe, updateRecipe } from '@app/core/api/recipes';
+import { sampleRecipe } from '@app/core/test/samples';
+import { RecipeFormPage } from './RecipeFormPage';
+
+vi.mock('@app/core/api/recipes');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/recipes/new" element={<RecipeFormPage />} />
+        <Route path="/recipes/:id/edit" element={<RecipeFormPage />} />
+        <Route path="/recipes" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('RecipeFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('creates a recipe', async () => {
+    vi.mocked(createRecipe).mockResolvedValue(sampleRecipe(1));
+    renderAt('/recipes/new');
+
+    expect(screen.getByRole('button', { name: 'Create recipe' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Changed' } });
+    submit();
+
+    await waitFor(() =>
+      expect(createRecipe).toHaveBeenCalledWith(expect.objectContaining({ title: 'Changed' })),
+    );
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a recipe', async () => {
+    vi.mocked(getRecipe).mockResolvedValue(sampleRecipe(1));
+    vi.mocked(updateRecipe).mockResolvedValue(sampleRecipe(1));
+    renderAt('/recipes/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Recipe 1')).length).toBeGreaterThan(0);
+    submit();
+
+    await waitFor(() => expect(updateRecipe).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getRecipe).mockResolvedValue(sampleRecipe(1));
+    vi.mocked(updateRecipe).mockResolvedValue(sampleRecipe(1));
+    renderAt('/recipes/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Recipe 1')).length).toBeGreaterThan(0);
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updateRecipe).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createRecipe).mockRejectedValue(new Error('Not valid'));
+    renderAt('/recipes/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getRecipe).mockRejectedValue(new Error('Gone'));
+    renderAt('/recipes/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/RecipeDetailPage.tsx
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { getRecipe } from '@app/core/api/recipes';
+import { listIngredients } from '@app/core/api/ingredients';
+import { listMealPlans } from '@app/core/api/mealPlans';
+import { message, show, words } from '@app/core/format';
+import { ingredientLabel, mealPlanLabel, recipeLabel } from '@app/core/labels';
+import type { Ingredient, MealPlan, Recipe } from '@app/core/types';
+
+/** One recipe, with the rows that refer to it. */
+export function RecipeDetailPage() {
+  const { id } = useParams();
+  const [row, setRow] = useState<Recipe | null>(null);
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
+  const [mealPlans, setMealPlans] = useState<MealPlan[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const key = Number(id);
+    Promise.all([getRecipe(key), listIngredients({ recipeId: key }), listMealPlans({ recipeId: key })])
+      .then(([found, ingredientsFound, mealPlansFound]) => {
+        setRow(found);
+        setIngredients(ingredientsFound);
+        setMealPlans(mealPlansFound);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, [id]);
+
+  if (error) {
+    return (
+      <p role="alert" className="error">
+        {error}
+      </p>
+    );
+  }
+  if (row === null) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/recipes">
+        ‹ Recipes
+      </Link>
+      <header className="page-header">
+        <h1>{recipeLabel(row)}</h1>
+        <Link className="button" to={`/recipes/${row.id}/edit`}>
+          Edit
+        </Link>
+      </header>
+      <dl className="details card">
+        <dt>Title</dt>
+        <dd>{show(row.title)}</dd>
+        <dt>Servings</dt>
+        <dd>{show(row.servings)}</dd>
+        <dt>Prep minutes</dt>
+        <dd>{show(row.prepMinutes)}</dd>
+        <dt>Category</dt>
+        <dd>{row.category ? words(row.category) : '—'}</dd>
+        <dt>Vegetarian</dt>
+        <dd>{show(row.vegetarian)}</dd>
+      </dl>
+      <article className="card">
+        <h2>Ingredients</h2>
+        {ingredients.length === 0 ? (
+          <p className="muted">None yet.</p>
+        ) : (
+          <ul className="recent">
+            {ingredients.map((item) => (
+              <li key={item.id}>
+                <Link to={`/ingredients/${item.id}/edit`}>{ingredientLabel(item)}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+      <article className="card">
+        <h2>Meal plans</h2>
+        {mealPlans.length === 0 ? (
+          <p className="muted">None yet.</p>
+        ) : (
+          <ul className="recent">
+            {mealPlans.map((item) => (
+              <li key={item.id}>
+                <Link to={`/meal-plans/${item.id}/edit`}>{mealPlanLabel(item)}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    </section>
+  );
+}
+
+=== FILE: src/pages/RecipeDetailPage.test.tsx
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getRecipe } from '@app/core/api/recipes';
+import { listIngredients } from '@app/core/api/ingredients';
+import { listMealPlans } from '@app/core/api/mealPlans';
+import { sampleIngredient, sampleMealPlan, sampleRecipe } from '@app/core/test/samples';
+import { RecipeDetailPage } from './RecipeDetailPage';
+
+vi.mock('@app/core/api/recipes');
+vi.mock('@app/core/api/ingredients');
+vi.mock('@app/core/api/mealPlans');
+
+function renderPage() {
+  render(
+    <MemoryRouter initialEntries={['/recipes/1']}>
+      <Routes>
+        <Route path="/recipes/:id" element={<RecipeDetailPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('RecipeDetailPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getRecipe).mockResolvedValue(sampleRecipe(1));
+    vi.mocked(listIngredients).mockResolvedValue([sampleIngredient(2)]);
+    vi.mocked(listMealPlans).mockResolvedValue([sampleMealPlan(2)]);
+  });
+
+  it('shows the recipe and what refers to it', async () => {
+    renderPage();
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Recipe 1');
+    expect(screen.getAllByText('Ingredient 2').length).toBeGreaterThan(0);
+  });
+
+  it('says when nothing refers to it', async () => {
+    vi.mocked(listIngredients).mockResolvedValue([]);
+    vi.mocked(listMealPlans).mockResolvedValue([]);
+    renderPage();
+
+    expect((await screen.findAllByText('None yet.')).length).toBeGreaterThan(0);
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getRecipe).mockRejectedValue(new Error('Gone'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/IngredientListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deleteIngredient, listIngredients } from '@app/core/api/ingredients';
+import { listRecipes } from '@app/core/api/recipes';
+import { matches, message, nameOf, show, words } from '@app/core/format';
+import { ingredientLabel, recipeLabel } from '@app/core/labels';
+import type { Ingredient, Recipe } from '@app/core/types';
+
+/** Lists the ingredients, with links to edit and buttons to delete them. */
+export function IngredientListPage() {
+  const [rows, setRows] = useState<Ingredient[] | null>(null);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listIngredients(), listRecipes()])
+      .then(([found, recipesFound]) => {
+        setRows(found);
+        setRecipes(recipesFound);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Ingredient) {
+    if (!window.confirm(`Delete ingredient ${ingredientLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deleteIngredient(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Ingredients</h1>
+        <Link className="button" to="/ingredients/new">
+          New ingredient
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No ingredients yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter ingredients"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No ingredients match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Recipe</th>
+              <th>Name</th>
+              <th>Quantity</th>
+              <th>Unit</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td>{nameOf(recipes, row.recipeId, recipeLabel)}</td>
+                <td>{row.name}</td>
+                <td>{show(row.quantity)}</td>
+                <td>{row.unit ? <span className="badge">{words(row.unit)}</span> : '—'}</td>
+                <td className="actions">
+                  <Link to={`/ingredients/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/IngredientListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteIngredient, listIngredients } from '@app/core/api/ingredients';
+import { listRecipes } from '@app/core/api/recipes';
+import { sampleIngredient, sampleRecipe } from '@app/core/test/samples';
+import { IngredientListPage } from './IngredientListPage';
+
+vi.mock('@app/core/api/ingredients');
+vi.mock('@app/core/api/recipes');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <IngredientListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('IngredientListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listIngredients).mockResolvedValue([sampleIngredient(1)]);
+    vi.mocked(listRecipes).mockResolvedValue([sampleRecipe(1)]);
+  });
+
+  it('lists the ingredients', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('Ingredient 1')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/ingredients/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter ingredients'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No ingredients match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listIngredients).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No ingredients yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteIngredient).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('Ingredient 1')).not.toBeInTheDocument());
+    expect(deleteIngredient).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteIngredient).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteIngredient).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listIngredients).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/IngredientFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createIngredient, getIngredient, updateIngredient } from '@app/core/api/ingredients';
+import { listRecipes } from '@app/core/api/recipes';
+import { message, words } from '@app/core/format';
+import { recipeLabel } from '@app/core/labels';
+import { UNIT_VALUES } from '@app/core/types';
+import type { Ingredient, IngredientInput, Recipe, Unit } from '@app/core/types';
+
+interface Form {
+  recipeId: string;
+  name: string;
+  quantity: string;
+  unit: string;
+}
+
+const EMPTY: Form = {
+  recipeId: '',
+  name: '',
+  quantity: '',
+  unit: '',
+};
+
+function toForm(row: Ingredient): Form {
+  return {
+    recipeId: row.recipeId === null ? '' : String(row.recipeId),
+    name: row.name ?? '',
+    quantity: row.quantity === null ? '' : String(row.quantity),
+    unit: row.unit ?? '',
+  };
+}
+
+function toInput(form: Form): IngredientInput {
+  return {
+    recipeId: Number(form.recipeId),
+    name: form.name,
+    quantity: Number(form.quantity),
+    unit: form.unit as Unit,
+  };
+}
+
+/** Creates a ingredient, or edits one when the route has its id. */
+export function IngredientFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [recipesOptions, setRecipesOptions] = useState<Recipe[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    listRecipes()
+      .then(setRecipesOptions)
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getIngredient(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updateIngredient(Number(id), toInput(form));
+      } else {
+        await createIngredient(toInput(form));
+      }
+      navigate('/ingredients');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/ingredients">
+        ‹ Ingredients
+      </Link>
+      <h1>{editing ? 'Edit ingredient' : 'New ingredient'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="ingredient-recipe-id">Recipe</label>
+          <select id="ingredient-recipe-id" value={form.recipeId} onChange={(e) => set('recipeId', e.target.value)} required>
+            <option value="">Choose…</option>
+            {recipesOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {recipeLabel(option)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="ingredient-name">Name</label>
+          <input
+            id="ingredient-name"
+            type="text"
+            value={form.name}
+            onChange={(e) => set('name', e.target.value)}
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="ingredient-quantity">Quantity</label>
+          <input
+            id="ingredient-quantity"
+            type="number"
+            step="any"
+            value={form.quantity}
+            onChange={(e) => set('quantity', e.target.value)}
+            required
+          />
+          <small className="hint">Must be above zero.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="ingredient-unit">Unit</label>
+          <select id="ingredient-unit" value={form.unit} onChange={(e) => set('unit', e.target.value)} required>
+            <option value="">Choose…</option>
+            {UNIT_VALUES.map((value) => (
+              <option key={value} value={value}>
+                {words(value)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create ingredient'}</button>
+          <Link className="button secondary" to="/ingredients">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/IngredientFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createIngredient, getIngredient, updateIngredient } from '@app/core/api/ingredients';
+import { listRecipes } from '@app/core/api/recipes';
+import { sampleIngredient, sampleRecipe } from '@app/core/test/samples';
+import { IngredientFormPage } from './IngredientFormPage';
+
+vi.mock('@app/core/api/ingredients');
+vi.mock('@app/core/api/recipes');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/ingredients/new" element={<IngredientFormPage />} />
+        <Route path="/ingredients/:id/edit" element={<IngredientFormPage />} />
+        <Route path="/ingredients" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('IngredientFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listRecipes).mockResolvedValue([sampleRecipe(1)]);
+  });
+
+  it('creates a ingredient', async () => {
+    vi.mocked(createIngredient).mockResolvedValue(sampleIngredient(1));
+    renderAt('/ingredients/new');
+
+    expect(screen.getByRole('button', { name: 'Create ingredient' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Changed' } });
+    submit();
+
+    await waitFor(() =>
+      expect(createIngredient).toHaveBeenCalledWith(expect.objectContaining({ name: 'Changed' })),
+    );
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a ingredient', async () => {
+    vi.mocked(getIngredient).mockResolvedValue(sampleIngredient(1));
+    vi.mocked(updateIngredient).mockResolvedValue(sampleIngredient(1));
+    renderAt('/ingredients/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Ingredient 1')).length).toBeGreaterThan(0);
+    submit();
+
+    await waitFor(() => expect(updateIngredient).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getIngredient).mockResolvedValue(sampleIngredient(1));
+    vi.mocked(updateIngredient).mockResolvedValue(sampleIngredient(1));
+    renderAt('/ingredients/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Ingredient 1')).length).toBeGreaterThan(0);
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updateIngredient).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createIngredient).mockRejectedValue(new Error('Not valid'));
+    renderAt('/ingredients/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getIngredient).mockRejectedValue(new Error('Gone'));
+    renderAt('/ingredients/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/MealPlanListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deleteMealPlan, listMealPlans } from '@app/core/api/mealPlans';
+import { listRecipes } from '@app/core/api/recipes';
+import { matches, message, nameOf, show, words } from '@app/core/format';
+import { mealPlanLabel, recipeLabel } from '@app/core/labels';
+import type { MealPlan, Recipe } from '@app/core/types';
+
+/** Lists the meal plans, with links to edit and buttons to delete them. */
+export function MealPlanListPage() {
+  const [rows, setRows] = useState<MealPlan[] | null>(null);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listMealPlans(), listRecipes()])
+      .then(([found, recipesFound]) => {
+        setRows(found);
+        setRecipes(recipesFound);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: MealPlan) {
+    if (!window.confirm(`Delete meal plan ${mealPlanLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deleteMealPlan(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Meal plans</h1>
+        <Link className="button" to="/meal-plans/new">
+          New meal plan
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No meal plans yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter meal plans"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No meal plans match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Notes</th>
+              <th>Date value</th>
+              <th>Slot</th>
+              <th>Recipe</th>
+              <th>At</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td>{mealPlanLabel(row)}</td>
+                <td>{show(row.dateValue)}</td>
+                <td>{row.slot ? <span className="badge">{words(row.slot)}</span> : '—'}</td>
+                <td>{nameOf(recipes, row.recipeId, recipeLabel)}</td>
+                <td>{show(row.at)}</td>
+                <td className="actions">
+                  <Link to={`/meal-plans/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/MealPlanListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteMealPlan, listMealPlans } from '@app/core/api/mealPlans';
+import { listRecipes } from '@app/core/api/recipes';
+import { sampleMealPlan, sampleRecipe } from '@app/core/test/samples';
+import { MealPlanListPage } from './MealPlanListPage';
+
+vi.mock('@app/core/api/mealPlans');
+vi.mock('@app/core/api/recipes');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <MealPlanListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('MealPlanListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listMealPlans).mockResolvedValue([sampleMealPlan(1)]);
+    vi.mocked(listRecipes).mockResolvedValue([sampleRecipe(1)]);
+  });
+
+  it('lists the meal plans', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('Notes text 1')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/meal-plans/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter meal plans'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No meal plans match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listMealPlans).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No meal plans yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteMealPlan).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('Notes text 1')).not.toBeInTheDocument());
+    expect(deleteMealPlan).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteMealPlan).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteMealPlan).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listMealPlans).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/MealPlanFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createMealPlan, getMealPlan, updateMealPlan } from '@app/core/api/mealPlans';
+import { listRecipes } from '@app/core/api/recipes';
+import { message, words } from '@app/core/format';
+import { recipeLabel } from '@app/core/labels';
+import { CATEGORY_VALUES } from '@app/core/types';
+import type { Category, MealPlan, MealPlanInput, Recipe } from '@app/core/types';
+
+interface Form {
+  dateValue: string;
+  slot: string;
+  recipeId: string;
+  at: string;
+  notes: string;
+}
+
+const EMPTY: Form = {
+  dateValue: '',
+  slot: '',
+  recipeId: '',
+  at: '',
+  notes: '',
+};
+
+function toForm(row: MealPlan): Form {
+  return {
+    dateValue: row.dateValue ?? '',
+    slot: row.slot ?? '',
+    recipeId: row.recipeId === null ? '' : String(row.recipeId),
+    at: (row.at ?? '').slice(0, 16),
+    notes: row.notes ?? '',
+  };
+}
+
+function toInput(form: Form): MealPlanInput {
+  return {
+    dateValue: form.dateValue,
+    slot: form.slot as Category,
+    recipeId: Number(form.recipeId),
+    at: form.at === '' ? null : form.at,
+    notes: form.notes === '' ? null : form.notes,
+  };
+}
+
+/** Creates a meal plan, or edits one when the route has its id. */
+export function MealPlanFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [recipesOptions, setRecipesOptions] = useState<Recipe[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    listRecipes()
+      .then(setRecipesOptions)
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getMealPlan(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updateMealPlan(Number(id), toInput(form));
+      } else {
+        await createMealPlan(toInput(form));
+      }
+      navigate('/meal-plans');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/meal-plans">
+        ‹ Meal plans
+      </Link>
+      <h1>{editing ? 'Edit meal plan' : 'New meal plan'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="meal-plan-date-value">Date value</label>
+          <input
+            id="meal-plan-date-value"
+            type="date"
+            value={form.dateValue}
+            onChange={(e) => set('dateValue', e.target.value)}
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="meal-plan-slot">Slot</label>
+          <select id="meal-plan-slot" value={form.slot} onChange={(e) => set('slot', e.target.value)} required>
+            <option value="">Choose…</option>
+            {CATEGORY_VALUES.map((value) => (
+              <option key={value} value={value}>
+                {words(value)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="meal-plan-recipe-id">Recipe</label>
+          <select id="meal-plan-recipe-id" value={form.recipeId} onChange={(e) => set('recipeId', e.target.value)} required>
+            <option value="">Choose…</option>
+            {recipesOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {recipeLabel(option)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="meal-plan-at">At</label>
+          <input
+            id="meal-plan-at"
+            type="datetime-local"
+            value={form.at}
+            onChange={(e) => set('at', e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="meal-plan-notes">Notes</label>
+          <textarea id="meal-plan-notes" value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create meal plan'}</button>
+          <Link className="button secondary" to="/meal-plans">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/MealPlanFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMealPlan, getMealPlan, updateMealPlan } from '@app/core/api/mealPlans';
+import { listRecipes } from '@app/core/api/recipes';
+import { sampleMealPlan, sampleRecipe } from '@app/core/test/samples';
+import { MealPlanFormPage } from './MealPlanFormPage';
+
+vi.mock('@app/core/api/mealPlans');
+vi.mock('@app/core/api/recipes');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/meal-plans/new" element={<MealPlanFormPage />} />
+        <Route path="/meal-plans/:id/edit" element={<MealPlanFormPage />} />
+        <Route path="/meal-plans" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('MealPlanFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listRecipes).mockResolvedValue([sampleRecipe(1)]);
+  });
+
+  it('creates a meal plan', async () => {
+    vi.mocked(createMealPlan).mockResolvedValue(sampleMealPlan(1));
+    renderAt('/meal-plans/new');
+
+    expect(screen.getByRole('button', { name: 'Create meal plan' })).toBeInTheDocument();
+    submit();
+
+    await waitFor(() => expect(createMealPlan).toHaveBeenCalled());
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a meal plan', async () => {
+    vi.mocked(getMealPlan).mockResolvedValue(sampleMealPlan(1));
+    vi.mocked(updateMealPlan).mockResolvedValue(sampleMealPlan(1));
+    renderAt('/meal-plans/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    submit();
+
+    await waitFor(() => expect(updateMealPlan).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getMealPlan).mockResolvedValue(sampleMealPlan(1));
+    vi.mocked(updateMealPlan).mockResolvedValue(sampleMealPlan(1));
+    renderAt('/meal-plans/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updateMealPlan).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createMealPlan).mockRejectedValue(new Error('Not valid'));
+    renderAt('/meal-plans/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getMealPlan).mockRejectedValue(new Error('Gone'));
+    renderAt('/meal-plans/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/TableListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deleteTable, listTables } from '@app/core/api/tables';
+import { matches, message, show, words } from '@app/core/format';
+import { tableLabel } from '@app/core/labels';
+import type { Table } from '@app/core/types';
+
+/** Lists the tables, with links to edit and buttons to delete them. */
+export function TableListPage() {
+  const [rows, setRows] = useState<Table[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listTables()])
+      .then(([found]) => {
+        setRows(found);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Table) {
+    if (!window.confirm(`Delete table ${tableLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deleteTable(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Tables</h1>
+        <Link className="button" to="/tables/new">
+          New table
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No tables yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter tables"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No tables match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Kind</th>
+              <th>Column</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td>{show(row.order)}</td>
+                <td>{row.kind ? <span className="badge">{words(row.kind)}</span> : '—'}</td>
+                <td>{row.column}</td>
+                <td className="actions">
+                  <Link to={`/tables/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/TableListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteTable, listTables } from '@app/core/api/tables';
+import { sampleTable } from '@app/core/test/samples';
+import { TableListPage } from './TableListPage';
+
+vi.mock('@app/core/api/tables');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <TableListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('TableListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listTables).mockResolvedValue([sampleTable(1)]);
+  });
+
+  it('lists the tables', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('Table 1')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/tables/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter tables'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No tables match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listTables).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No tables yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteTable).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('Table 1')).not.toBeInTheDocument());
+    expect(deleteTable).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteTable).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteTable).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listTables).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/TableFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createTable, getTable, updateTable } from '@app/core/api/tables';
+import { message, words } from '@app/core/format';
+import { ENUM_TYPE_VALUES } from '@app/core/types';
+import type { EnumType, Table, TableInput } from '@app/core/types';
+
+interface Form {
+  order: string;
+  kind: string;
+  column: string;
+}
+
+const EMPTY: Form = {
+  order: '',
+  kind: '',
+  column: '',
+};
+
+function toForm(row: Table): Form {
+  return {
+    order: row.order === null ? '' : String(row.order),
+    kind: row.kind ?? '',
+    column: row.column ?? '',
+  };
+}
+
+function toInput(form: Form): TableInput {
+  return {
+    order: form.order === '' ? null : Number(form.order),
+    kind: form.kind === '' ? null : (form.kind as EnumType),
+    column: form.column === '' ? null : form.column,
+  };
+}
+
+/** Creates a table, or edits one when the route has its id. */
+export function TableFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getTable(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updateTable(Number(id), toInput(form));
+      } else {
+        await createTable(toInput(form));
+      }
+      navigate('/tables');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/tables">
+        ‹ Tables
+      </Link>
+      <h1>{editing ? 'Edit table' : 'New table'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="table-order">Order</label>
+          <input
+            id="table-order"
+            type="number"
+            value={form.order}
+            onChange={(e) => set('order', e.target.value)}
+          />
+          <small className="hint">Must be unique across all tables.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="table-kind">Kind</label>
+          <select id="table-kind" value={form.kind} onChange={(e) => set('kind', e.target.value)}>
+            <option value="">Choose…</option>
+            {ENUM_TYPE_VALUES.map((value) => (
+              <option key={value} value={value}>
+                {words(value)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="table-column">Column</label>
+          <input
+            id="table-column"
+            type="text"
+            value={form.column}
+            onChange={(e) => set('column', e.target.value)}
+          />
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create table'}</button>
+          <Link className="button secondary" to="/tables">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/TableFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTable, getTable, updateTable } from '@app/core/api/tables';
+import { sampleTable } from '@app/core/test/samples';
+import { TableFormPage } from './TableFormPage';
+
+vi.mock('@app/core/api/tables');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/tables/new" element={<TableFormPage />} />
+        <Route path="/tables/:id/edit" element={<TableFormPage />} />
+        <Route path="/tables" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('TableFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('creates a table', async () => {
+    vi.mocked(createTable).mockResolvedValue(sampleTable(1));
+    renderAt('/tables/new');
+
+    expect(screen.getByRole('button', { name: 'Create table' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Column'), { target: { value: 'Changed' } });
+    submit();
+
+    await waitFor(() =>
+      expect(createTable).toHaveBeenCalledWith(expect.objectContaining({ column: 'Changed' })),
+    );
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a table', async () => {
+    vi.mocked(getTable).mockResolvedValue(sampleTable(1));
+    vi.mocked(updateTable).mockResolvedValue(sampleTable(1));
+    renderAt('/tables/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Table 1')).length).toBeGreaterThan(0);
+    submit();
+
+    await waitFor(() => expect(updateTable).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getTable).mockResolvedValue(sampleTable(1));
+    vi.mocked(updateTable).mockResolvedValue(sampleTable(1));
+    renderAt('/tables/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Table 1')).length).toBeGreaterThan(0);
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updateTable).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createTable).mockRejectedValue(new Error('Not valid'));
+    renderAt('/tables/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getTable).mockRejectedValue(new Error('Gone'));
+    renderAt('/tables/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/PersonListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deletePerson, listPeople } from '@app/core/api/people';
+import { matches, message, nameOf } from '@app/core/format';
+import { personLabel } from '@app/core/labels';
+import type { Person } from '@app/core/types';
+
+/** Lists the people, with links to edit and buttons to delete them. */
+export function PersonListPage() {
+  const [rows, setRows] = useState<Person[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listPeople()])
+      .then(([found]) => {
+        setRows(found);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Person) {
+    if (!window.confirm(`Delete person ${personLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deletePerson(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>People</h1>
+        <Link className="button" to="/people/new">
+          New person
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No people yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter people"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No people match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Email</th>
+              <th>Manager</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td><Link to={`/people/${row.id}`}>{row.email}</Link></td>
+                <td>{nameOf(rows ?? [], row.managerId, personLabel)}</td>
+                <td className="actions">
+                  <Link to={`/people/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/PersonListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deletePerson, listPeople } from '@app/core/api/people';
+import { samplePerson } from '@app/core/test/samples';
+import { PersonListPage } from './PersonListPage';
+
+vi.mock('@app/core/api/people');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <PersonListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('PersonListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listPeople).mockResolvedValue([samplePerson(1)]);
+  });
+
+  it('lists the people', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('person1@example.com')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/people/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter people'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No people match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listPeople).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No people yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deletePerson).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('person1@example.com')).not.toBeInTheDocument());
+    expect(deletePerson).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deletePerson).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deletePerson).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listPeople).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/PersonFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createPerson, getPerson, listPeople, updatePerson } from '@app/core/api/people';
+import { message } from '@app/core/format';
+import { personLabel } from '@app/core/labels';
+import type { Person, PersonInput } from '@app/core/types';
+
+interface Form {
+  email: string;
+  managerId: string;
+}
+
+const EMPTY: Form = {
+  email: '',
+  managerId: '',
+};
+
+function toForm(row: Person): Form {
+  return {
+    email: row.email ?? '',
+    managerId: row.managerId === null ? '' : String(row.managerId),
+  };
+}
+
+function toInput(form: Form): PersonInput {
+  return {
+    email: form.email === '' ? null : form.email,
+    managerId: form.managerId === '' ? null : Number(form.managerId),
+  };
+}
+
+/** Creates a person, or edits one when the route has its id. */
+export function PersonFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [peopleOptions, setPeopleOptions] = useState<Person[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    listPeople()
+      .then(setPeopleOptions)
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getPerson(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updatePerson(Number(id), toInput(form));
+      } else {
+        await createPerson(toInput(form));
+      }
+      navigate('/people');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/people">
+        ‹ People
+      </Link>
+      <h1>{editing ? 'Edit person' : 'New person'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="person-email">Email</label>
+          <input
+            id="person-email"
+            type="email"
+            value={form.email}
+            onChange={(e) => set('email', e.target.value)}
+          />
+          <small className="hint">Must be unique across all people.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="person-manager-id">Manager</label>
+          <select id="person-manager-id" value={form.managerId} onChange={(e) => set('managerId', e.target.value)}>
+            <option value="">None</option>
+            {peopleOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {personLabel(option)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create person'}</button>
+          <Link className="button secondary" to="/people">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/PersonFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPerson, getPerson, listPeople, updatePerson } from '@app/core/api/people';
+import { samplePerson } from '@app/core/test/samples';
+import { PersonFormPage } from './PersonFormPage';
+
+vi.mock('@app/core/api/people');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/people/new" element={<PersonFormPage />} />
+        <Route path="/people/:id/edit" element={<PersonFormPage />} />
+        <Route path="/people" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('PersonFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listPeople).mockResolvedValue([samplePerson(1)]);
+  });
+
+  it('creates a person', async () => {
+    vi.mocked(createPerson).mockResolvedValue(samplePerson(1));
+    renderAt('/people/new');
+
+    expect(screen.getByRole('button', { name: 'Create person' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'Changed' } });
+    submit();
+
+    await waitFor(() =>
+      expect(createPerson).toHaveBeenCalledWith(expect.objectContaining({ email: 'Changed' })),
+    );
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a person', async () => {
+    vi.mocked(getPerson).mockResolvedValue(samplePerson(1));
+    vi.mocked(updatePerson).mockResolvedValue(samplePerson(1));
+    renderAt('/people/1/edit');
+
+    expect((await screen.findAllByDisplayValue('person1@example.com')).length).toBeGreaterThan(0);
+    submit();
+
+    await waitFor(() => expect(updatePerson).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getPerson).mockResolvedValue(samplePerson(1));
+    vi.mocked(updatePerson).mockResolvedValue(samplePerson(1));
+    renderAt('/people/1/edit');
+
+    expect((await screen.findAllByDisplayValue('person1@example.com')).length).toBeGreaterThan(0);
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updatePerson).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createPerson).mockRejectedValue(new Error('Not valid'));
+    renderAt('/people/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getPerson).mockRejectedValue(new Error('Gone'));
+    renderAt('/people/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/PersonDetailPage.tsx
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { getPerson, listPeople } from '@app/core/api/people';
+import { message, show } from '@app/core/format';
+import { personLabel } from '@app/core/labels';
+import type { Person } from '@app/core/types';
+
+/** One person, with the rows that refer to it. */
+export function PersonDetailPage() {
+  const { id } = useParams();
+  const [row, setRow] = useState<Person | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const key = Number(id);
+    Promise.all([getPerson(key), listPeople({ managerId: key })])
+      .then(([found, peopleFound]) => {
+        setRow(found);
+        setPeople(peopleFound);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, [id]);
+
+  if (error) {
+    return (
+      <p role="alert" className="error">
+        {error}
+      </p>
+    );
+  }
+  if (row === null) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/people">
+        ‹ People
+      </Link>
+      <header className="page-header">
+        <h1>{personLabel(row)}</h1>
+        <Link className="button" to={`/people/${row.id}/edit`}>
+          Edit
+        </Link>
+      </header>
+      <dl className="details card">
+        <dt>Email</dt>
+        <dd>{show(row.email)}</dd>
+      </dl>
+      <article className="card">
+        <h2>People</h2>
+        {people.length === 0 ? (
+          <p className="muted">None yet.</p>
+        ) : (
+          <ul className="recent">
+            {people.map((item) => (
+              <li key={item.id}>
+                <Link to={`/people/${item.id}`}>{personLabel(item)}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    </section>
+  );
+}
+
+=== FILE: src/pages/PersonDetailPage.test.tsx
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPerson, listPeople } from '@app/core/api/people';
+import { samplePerson } from '@app/core/test/samples';
+import { PersonDetailPage } from './PersonDetailPage';
+
+vi.mock('@app/core/api/people');
+
+function renderPage() {
+  render(
+    <MemoryRouter initialEntries={['/people/1']}>
+      <Routes>
+        <Route path="/people/:id" element={<PersonDetailPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('PersonDetailPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getPerson).mockResolvedValue(samplePerson(1));
+    vi.mocked(listPeople).mockResolvedValue([samplePerson(2)]);
+  });
+
+  it('shows the person and what refers to it', async () => {
+    renderPage();
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('person1@example.com');
+    expect(screen.getAllByText('person2@example.com').length).toBeGreaterThan(0);
+  });
+
+  it('says when nothing refers to it', async () => {
+    vi.mocked(listPeople).mockResolvedValue([]);
+    renderPage();
+
+    expect((await screen.findAllByText('None yet.')).length).toBeGreaterThan(0);
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getPerson).mockRejectedValue(new Error('Gone'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/customRoutes.tsx
+import type { ReactElement } from 'react';
+import type { IconName } from './icons';
+
+/** A page beyond the CRUD ones; a label also puts it in the menu, with its icon. */
+export interface CustomRoute {
+  path: string;
+  element: ReactElement;
+  label?: string;
+  icon?: IconName;
+}
+
+/** The app's own pages, routed after the CRUD ones. */
+export const customRoutes: CustomRoute[] = [];
+
+=== FILE: src/customDashboard.tsx
+import type { ReactElement } from 'react';
+
+/** A card the app adds to the dashboard, after the counts; link goes to its full page. */
+export interface DashboardCard {
+  key: string;
+  title: string;
+  element: ReactElement;
+  link?: string;
+}
+
+/** The app's own dashboard cards. */
+export const dashboardCards: DashboardCard[] = [];
+
+=== FILE: src/icons.tsx
+/** The icons the app draws: simple strokes in the text colour. */
+export type IconName = 'dashboard' | 'list' | 'person' | 'people' | 'pet' | 'calendar' | 'clock' | 'syringe' | 'heart' | 'money' | 'receipt' | 'box' | 'cart' | 'book' | 'ticket' | 'building' | 'home' | 'briefcase' | 'tag' | 'clipboard' | 'chart' | 'star' | 'bell';
+
+const PATHS: Record<IconName, string> = {
+  dashboard: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.5M3.5 12h.5M3.5 18h.5',
+  person: 'M8 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M4 21a8 8 0 0 1 16 0',
+  people: 'M5 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a6 6 0 0 1 4 7',
+  pet: 'M4.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M8.2 6a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M12.2 6a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M16.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M8 17c0-3 2-5 4-5s4 2 4 5-2 3-4 3-4 0-4-3z',
+  calendar: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4',
+  clock: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 7v5l3 2',
+  syringe: 'M14 4l6 6M17 7l-9 9H4v-4l9-9M9 10l5 5M4 20l2-2',
+  heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.5A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
+  money: 'M3 6h18v12H3zM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
+  receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
+  box: 'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10',
+  cart: 'M3 4h2l2.5 11h11L21 7H6.5M7.5 20a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M15.5 20a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0',
+  book: 'M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z',
+  ticket: 'M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zM14 7v10',
+  building: 'M5 21V3h10v18M15 9h4v12M3 21h18M8 7h4M8 11h4M8 15h4',
+  home: 'M3 11l9-7 9 7M5 9v12h14V9M10 21v-6h4v6',
+  briefcase: 'M3 7h18v13H3zM8 7V4h8v3M3 12h18',
+  tag: 'M3 3h8l10 10-8 8L3 11zM7 7h.5',
+  clipboard: 'M8 3h8v3H8zM6 4H5v17h14V4h-1M8 11h8M8 15h6',
+  chart: 'M4 4v16h16M8 16v-5M12 16V8M16 16v-3',
+  star: 'M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
+};
+
+/** Every icon's name. */
+export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+
+/** One icon, hidden from screen readers: its link or button has the words. */
+export function Icon({ name }: { name: IconName }) {
+  return (
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      width="20"
+      height="20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
+
+=== FILE: src/icons.test.tsx
+import { render } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { ICON_NAMES, Icon } from './icons';
+
+describe('Icon', () => {
+  it('draws every icon', () => {
+    for (const name of ICON_NAMES) {
+      const { container, unmount } = render(<Icon name={name} />);
+      expect(container.querySelector('path')?.getAttribute('d')).toBeTruthy();
+      unmount();
+    }
+  });
+});
+
+=== FILE: src/pages/DashboardPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { listRecipes } from '@app/core/api/recipes';
+import { listIngredients } from '@app/core/api/ingredients';
+import { listMealPlans } from '@app/core/api/mealPlans';
+import { listTables } from '@app/core/api/tables';
+import { listPeople } from '@app/core/api/people';
+import { dashboardCards } from '../customDashboard';
+import { message, show } from '@app/core/format';
+import { mealPlanLabel } from '@app/core/labels';
+import type { MealPlan } from '@app/core/types';
+
+interface Counts {
+  recipes: number;
+  ingredients: number;
+  mealPlans: number;
+  tables: number;
+  people: number;
+}
+
+/** The home page: how many of each there are, the app's own cards and the latest meal plans. */
+export function DashboardPage() {
+  const [counts, setCounts] = useState<Counts | null>(null);
+  const [recent, setRecent] = useState<MealPlan[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([listRecipes(), listIngredients(), listMealPlans(), listTables(), listPeople()])
+      .then(([recipes, ingredients, mealPlans, tables, people]) => {
+        setCounts({ recipes: recipes.length, ingredients: ingredients.length, mealPlans: mealPlans.length, tables: tables.length, people: people.length });
+        setRecent([...mealPlans].sort((a, b) => (b.dateValue ?? '').localeCompare(a.dateValue ?? '')).slice(0, 5));
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  return (
+    <section>
+      <p className="eyebrow">Meals</p>
+      <h1>Dashboard</h1>
+      <p className="subtitle">Everything at a glance.</p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="stats">
+        <Link className="stat card" to="/recipes">
+          <span className="stat-label">Recipes</span>
+          <span className="stat-value">{counts ? counts.recipes : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+        <Link className="stat card" to="/ingredients">
+          <span className="stat-label">Ingredients</span>
+          <span className="stat-value">{counts ? counts.ingredients : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+        <Link className="stat card" to="/meal-plans">
+          <span className="stat-label">Meal plans</span>
+          <span className="stat-value">{counts ? counts.mealPlans : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+        <Link className="stat card" to="/tables">
+          <span className="stat-label">Tables</span>
+          <span className="stat-value">{counts ? counts.tables : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+        <Link className="stat card" to="/people">
+          <span className="stat-label">People</span>
+          <span className="stat-value">{counts ? counts.people : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+      </div>
+      {dashboardCards.length > 0 && (
+        <div className="cards">
+          {dashboardCards.map((card) => (
+            <article key={card.key} className="card">
+              <header className="card-header">
+                <h2>{card.title}</h2>
+                {card.link && <Link to={card.link}>View all →</Link>}
+              </header>
+              {card.element}
+            </article>
+          ))}
+        </div>
+      )}
+      <article className="card">
+        <header className="card-header">
+          <h2>Recent meal plans</h2>
+          <Link to="/meal-plans">All</Link>
+        </header>
+        {recent.length === 0 ? (
+          <p className="muted">No meal plans yet.</p>
+        ) : (
+          <ul className="recent">
+            {recent.map((row) => (
+              <li key={row.id}>
+                <Link to={`/meal-plans/${row.id}/edit`}>{mealPlanLabel(row)}</Link>
+                <span className="muted">{show(row.dateValue)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    </section>
+  );
+}
+
+=== FILE: src/pages/DashboardPage.test.tsx
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listRecipes } from '@app/core/api/recipes';
+import { listIngredients } from '@app/core/api/ingredients';
+import { listMealPlans } from '@app/core/api/mealPlans';
+import { listTables } from '@app/core/api/tables';
+import { listPeople } from '@app/core/api/people';
+import { dashboardCards } from '../customDashboard';
+import { sampleIngredient, sampleMealPlan, samplePerson, sampleRecipe, sampleTable } from '@app/core/test/samples';
+import { DashboardPage } from './DashboardPage';
+
+vi.mock('@app/core/api/recipes');
+vi.mock('@app/core/api/ingredients');
+vi.mock('@app/core/api/mealPlans');
+vi.mock('@app/core/api/tables');
+vi.mock('@app/core/api/people');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <DashboardPage />
+    </MemoryRouter>,
+  );
+}
+
+// The app's own cards have their own tests; these set them aside.
+const ownCards = [...dashboardCards];
+
+describe('DashboardPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    dashboardCards.splice(0);
+    vi.mocked(listRecipes).mockResolvedValue([sampleRecipe(1), sampleRecipe(2)]);
+    vi.mocked(listIngredients).mockResolvedValue([sampleIngredient(1)]);
+    vi.mocked(listMealPlans).mockResolvedValue([sampleMealPlan(1)]);
+    vi.mocked(listTables).mockResolvedValue([sampleTable(1)]);
+    vi.mocked(listPeople).mockResolvedValue([samplePerson(1)]);
+  });
+
+  afterEach(() => {
+    dashboardCards.splice(0, dashboardCards.length, ...ownCards);
+  });
+
+  it('counts each kind and lists the latest', async () => {
+    renderPage();
+
+    expect(await screen.findByText('2')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Recipes/ })).toHaveAttribute('href', '/recipes');
+    expect((await screen.findAllByText('Notes text 1')).length).toBeGreaterThan(0);
+  });
+
+  it('says when there are none yet', async () => {
+    vi.mocked(listMealPlans).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No meal plans yet.')).toBeInTheDocument();
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listRecipes).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+
+  it("shows the app's own cards", async () => {
+    dashboardCards.push({ key: 'test-card', title: 'Extra', link: '/extra', element: <p>Extra card</p> });
+    renderPage();
+
+    expect(await screen.findByText('Extra card')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View all →' })).toHaveAttribute('href', '/extra');
+  });
+});
+
+=== FILE: src/App.tsx
+import { BrowserRouter, NavLink, Route, Routes } from 'react-router';
+import { customRoutes } from './customRoutes';
+import { Icon } from './icons';
+import { DashboardPage } from './pages/DashboardPage';
+import { RecipeFormPage } from './pages/RecipeFormPage';
+import { RecipeListPage } from './pages/RecipeListPage';
+import { RecipeDetailPage } from './pages/RecipeDetailPage';
+import { IngredientFormPage } from './pages/IngredientFormPage';
+import { IngredientListPage } from './pages/IngredientListPage';
+import { MealPlanFormPage } from './pages/MealPlanFormPage';
+import { MealPlanListPage } from './pages/MealPlanListPage';
+import { TableFormPage } from './pages/TableFormPage';
+import { TableListPage } from './pages/TableListPage';
+import { PersonFormPage } from './pages/PersonFormPage';
+import { PersonListPage } from './pages/PersonListPage';
+import { PersonDetailPage } from './pages/PersonDetailPage';
+import './index.css';
+
+/** The sidebar and every page, inside whatever router the caller gives. */
+export function AppRoutes() {
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">M</span>
+          <span className="brand-name">Meals</span>
+        </div>
+        <nav className="nav">
+          <NavLink to="/" end>
+            <Icon name="dashboard" />
+            Dashboard
+          </NavLink>
+          <NavLink to="/recipes">
+            <Icon name="list" />
+            Recipes
+          </NavLink>
+          <NavLink to="/ingredients">
+            <Icon name="list" />
+            Ingredients
+          </NavLink>
+          <NavLink to="/meal-plans">
+            <Icon name="list" />
+            Meal plans
+          </NavLink>
+          <NavLink to="/tables">
+            <Icon name="list" />
+            Tables
+          </NavLink>
+          <NavLink to="/people">
+            <Icon name="list" />
+            People
+          </NavLink>
+          {customRoutes
+            .filter((route) => route.label)
+            .map((route) => (
+              <NavLink key={route.path} to={route.path}>
+                <Icon name={route.icon ?? 'list'} />
+                {route.label}
+              </NavLink>
+            ))}
+        </nav>
+      </aside>
+      <main className="content">
+        <Routes>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/recipes" element={<RecipeListPage />} />
+          <Route path="/recipes/new" element={<RecipeFormPage />} />
+          <Route path="/recipes/:id/edit" element={<RecipeFormPage />} />
+          <Route path="/recipes/:id" element={<RecipeDetailPage />} />
+          <Route path="/ingredients" element={<IngredientListPage />} />
+          <Route path="/ingredients/new" element={<IngredientFormPage />} />
+          <Route path="/ingredients/:id/edit" element={<IngredientFormPage />} />
+          <Route path="/meal-plans" element={<MealPlanListPage />} />
+          <Route path="/meal-plans/new" element={<MealPlanFormPage />} />
+          <Route path="/meal-plans/:id/edit" element={<MealPlanFormPage />} />
+          <Route path="/tables" element={<TableListPage />} />
+          <Route path="/tables/new" element={<TableFormPage />} />
+          <Route path="/tables/:id/edit" element={<TableFormPage />} />
+          <Route path="/people" element={<PersonListPage />} />
+          <Route path="/people/new" element={<PersonFormPage />} />
+          <Route path="/people/:id/edit" element={<PersonFormPage />} />
+          <Route path="/people/:id" element={<PersonDetailPage />} />
+          {customRoutes.map((route) => (
+            <Route key={route.path} path={route.path} element={route.element} />
+          ))}
+          <Route path="*" element={<p>Page not found.</p>} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+/** The app, routed by the browser's address. */
+export function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
+  );
+}
+
+=== FILE: src/App.test.tsx
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App, AppRoutes } from './App';
+import { dashboardCards } from './customDashboard';
+import { customRoutes } from './customRoutes';
+import { listRecipes } from '@app/core/api/recipes';
+import { listIngredients } from '@app/core/api/ingredients';
+import { listMealPlans } from '@app/core/api/mealPlans';
+import { listTables } from '@app/core/api/tables';
+import { listPeople } from '@app/core/api/people';
+
+vi.mock('@app/core/api/recipes');
+vi.mock('@app/core/api/ingredients');
+vi.mock('@app/core/api/mealPlans');
+vi.mock('@app/core/api/tables');
+vi.mock('@app/core/api/people');
+
+// The app's own dashboard cards have their own tests; these set them aside.
+const ownCards = [...dashboardCards];
+
+describe('App', () => {
+  beforeEach(() => {
+    dashboardCards.splice(0);
+    vi.mocked(listRecipes).mockResolvedValue([]);
+    vi.mocked(listIngredients).mockResolvedValue([]);
+    vi.mocked(listMealPlans).mockResolvedValue([]);
+    vi.mocked(listTables).mockResolvedValue([]);
+    vi.mocked(listPeople).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    dashboardCards.splice(0, dashboardCards.length, ...ownCards);
+  });
+
+  it('opens on the dashboard', async () => {
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+  });
+
+  it('has a menu entry per entity', () => {
+    render(
+      <MemoryRouter initialEntries={['/nowhere']}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('Page not found.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Recipes' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ingredients' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Meal plans' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Tables' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'People' })).toBeInTheDocument();
+  });
+
+  it('routes the app\'s own pages, with a menu entry when labelled', () => {
+    customRoutes.push(
+      { path: '/extra-test-page', element: <p>Extra test page</p>, label: 'Extra test page' },
+      { path: '/hidden-test-page', element: <p>Hidden</p> },
+    );
+    try {
+      render(
+        <MemoryRouter initialEntries={['/extra-test-page']}>
+          <AppRoutes />
+        </MemoryRouter>,
+      );
+
+      expect(screen.getByRole('link', { name: 'Extra test page' })).toBeInTheDocument();
+      expect(screen.getByText('Extra test page', { selector: 'p' })).toBeInTheDocument();
+    } finally {
+      customRoutes.splice(customRoutes.length - 2, 2);
+    }
+  });
+});
+
+=== FILE: src/index.css
+:root {
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #1e293b;
+  background: #f6f8fa;
+  --accent: #0f8b7d;
+  --accent-soft: #e6f4f2;
+  --border: #e2e8f0;
+  --muted: #64748b;
+  --card: #fff;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  width: 15rem;
+  padding: 1.25rem 1rem;
+  background: var(--card);
+  border-right: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 1.5rem;
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 0.6rem;
+  background: var(--accent);
+  color: #fff;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.nav a {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.5rem;
+  color: #334155;
+  text-decoration: none;
+}
+
+.nav a:hover {
+  background: #f1f5f9;
+}
+
+.nav a.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.icon {
+  flex: none;
+}
+
+.content {
+  flex: 1;
+  padding: 2rem 2.5rem;
+  max-width: 72rem;
+}
+
+h1 {
+  margin: 0.2rem 0 0.4rem;
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.subtitle,
+.muted {
+  color: var(--muted);
+}
+
+.subtitle {
+  margin: 0 0 1.5rem;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.stat {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stat-value {
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.stat-note {
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: 1.25rem;
+}
+
+.recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recent li {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.table-card {
+  padding: 0.75rem 1.25rem;
+}
+
+.filter {
+  width: 100%;
+  max-width: 20rem;
+  margin: 0.5rem 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+th {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+a {
+  color: var(--accent);
+}
+
+td a,
+.recent a,
+.card-header a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+button,
+.button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.6rem 1.1rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.6rem;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.button.secondary {
+  background: var(--card);
+  color: #1e293b;
+  border-color: var(--border);
+}
+
+.actions button {
+  padding: 0.3rem 0.7rem;
+  background: var(--card);
+  color: #b42318;
+  border-color: #f2c7c3;
+}
+
+.back {
+  display: inline-block;
+  margin-bottom: 0.75rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.form {
+  display: grid;
+  gap: 1.1rem;
+  max-width: 34rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field-check {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.hint {
+  color: var(--muted);
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: #fff;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.form-actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.badge.ok {
+  background: #ecfdf3;
+  color: #067647;
+}
+
+.badge.warn {
+  background: #fffaeb;
+  color: #b54708;
+}
+
+.badge.danger {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.error {
+  color: #b42318;
+  background: #fef3f2;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.6rem;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1.5rem;
+}
+
+.details dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+=== FILE: docs/README.md
+# meals-app
+
+Meals
+
+**Stack:** React 19 with TypeScript, Vite and React Router; tests with Vitest and Testing Library.
+
+<!-- git-agent:run start -->
+## Run it
+
+```bash
+npm install
+npm run dev     # http://localhost:5173
+npm test        # the tests (vitest run)
+npm run build   # type check, then the production build in dist/
+```
+
+The dev server sends `/api` → http://localhost:8180. Start meals-api first (`./gradlew bootRun` in its folder). `npm test` fails unless the tests cover at least 60% of lines (Vitest).
+
+The API is described by `openapi.yaml`, which meals-api has too: change it with the code, in both repos.
+
+<!-- git-agent:run end -->
+
+<!-- git-agent:entities start -->
+## Entities
+
+| Entity | What it is for | Fields |
+|---|---|---|
+| Recipe |  | title string required unique, servings int required positive, prepMinutes int positive, category Category [BREAKFAST, LUNCH, DINNER], vegetarian boolean |
+| Ingredient |  | recipe → Recipe required, name string required, quantity decimal required positive, unit Unit [G, ML, PIECE] required |
+| MealPlan |  | dateValue date required, slot Category [BREAKFAST, LUNCH, DINNER] required, recipe → Recipe required, at datetime, notes text |
+| Table |  | order int unique, kind EnumType [ROUND, SQUARE], column string |
+| Person |  | email email unique, manager → Person |
+
+<!-- git-agent:entities end -->
+
+<!-- git-agent:pages start -->
+## Pages
+
+| Path | Page |
+|---|---|
+| `/` | Dashboard |
+| `/recipes` | Recipe list |
+| `/recipes/new` | Recipe form |
+| `/recipes/:id/edit` | Recipe form |
+| `/recipes/:id` | Recipe detail |
+| `/ingredients` | Ingredient list |
+| `/ingredients/new` | Ingredient form |
+| `/ingredients/:id/edit` | Ingredient form |
+| `/meal-plans` | Meal plan list |
+| `/meal-plans/new` | Meal plan form |
+| `/meal-plans/:id/edit` | Meal plan form |
+| `/tables` | Table list |
+| `/tables/new` | Table form |
+| `/tables/:id/edit` | Table form |
+| `/people` | Person list |
+| `/people/new` | Person form |
+| `/people/:id/edit` | Person form |
+| `/people/:id` | Person detail |
+
+<!-- git-agent:pages end -->
+
+Generated by git-agent's `create_app`; the blocks marked `git-agent:` are rewritten by `enhance_app`, the rest is yours to edit.
+
+=== FILE: docs/CLAUDE.md
+# meals-app
+
+Meals
+
+Stack: React 19 with TypeScript, Vite and React Router; tests with Vitest and Testing Library. How to run it: README.md.
+
+<!-- git-agent:commands start -->
+## Build and test
+
+- `npm test`: Vitest, with the coverage gate: at least 60% of lines.
+- `npm run build`: `tsc --noEmit`, then `vite build`.
+- `npx vitest run src/pages/SomePage.test.tsx` runs one file.
+
+<!-- git-agent:commands end -->
+
+<!-- git-agent:layout start -->
+## Layout
+
+- `src/` — App, customDashboard, customRoutes, icons, main, setupTests
+- `pages/`: routed pages — DashboardPage, IngredientFormPage, IngredientListPage, MealPlanFormPage, MealPlanListPage, PersonDetailPage, PersonFormPage, PersonListPage, RecipeDetailPage, RecipeFormPage, RecipeListPage, TableFormPage, … (13 in all)
+- Each file's test sits beside it as `<name>.test.ts(x)`.
+
+<!-- git-agent:layout end -->
+
+<!-- git-agent:conventions start -->
+## Conventions
+
+- TypeScript is strict; `@/` imports from `src/`. Use named exports: `src/main.tsx` renders `<App />` from `./App`, so `src/App.tsx` must `export function App`.
+- A new page goes in `src/pages/` and is listed in `src/customRoutes.tsx`; a `label` puts it in the sidebar, with an `icon` from `src/icons.tsx`.
+- A dashboard card is a component in `src/components/`, listed in `src/customDashboard.tsx`.
+- Styles are in `src/index.css` (`.card`, `.badge` with `.ok`/`.warn`/`.danger`, `.button`, `.muted`); add a CSS module only where a component needs its own.
+- Tests: Vitest with Testing Library in jsdom (`src/setupTests.ts` adds jest-dom and stubs what jsdom lacks). Mock API modules with `vi.mock`, render pages in a `MemoryRouter`, and wait for loaded data with `findBy…`.
+- `openapi.yaml` is the API contract, shared with meals-api: change `openapi.yaml` and meals-api together.
+
+<!-- git-agent:conventions end -->
+
+The blocks marked `git-agent:` are rewritten by git-agent's `enhance_app`; write your own notes outside them.
+

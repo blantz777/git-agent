@@ -88,4 +88,21 @@ class ReviewReportTest {
     assertThat(f.correctness()).containsExactly("Null on line 3.");
     assertThat(f.design()).isEmpty();
   }
+
+  @Test
+  void oneHeadingAloneIsNotASplit() {
+    assertThat(ReviewReport.split("## Current file\n1. Bug.\n"))
+        .isEqualTo(new ReviewReport.Parts("", "## Current file\n1. Bug."));
+    assertThat(ReviewReport.split("## Proposed change\n1. Bug.\n"))
+        .isEqualTo(new ReviewReport.Parts("", "## Proposed change\n1. Bug."));
+  }
+
+  @Test
+  void blankItemsDropAndLongOnesCutJustPastTheLimit() {
+    assertThat(ReviewReport.items("1.  \n2. Real one.")).containsExactly("Real one.");
+    String limit = "x".repeat(ReviewReport.MAX_ITEM);
+    assertThat(ReviewReport.flat(limit)).isEqualTo(limit);
+    assertThat(ReviewReport.flat(limit + "y"))
+        .isEqualTo("x".repeat(ReviewReport.MAX_ITEM - 1) + "…");
+  }
 }

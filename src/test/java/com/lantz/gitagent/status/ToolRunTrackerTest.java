@@ -219,6 +219,19 @@ class ToolRunTrackerTest {
   }
 
   @Test
+  void argumentsAtTheirLimitsAreKeptWhole_arraysAsJson() {
+    ObjectNode a = JsonNodeFactory.instance.objectNode();
+    a.putArray("files").add("a.java");
+    a.put("exact", "x".repeat(ToolRunTracker.MAX_TEXT));
+    assertThat(ToolRunTracker.summarise(a))
+        .isEqualTo("files=[\"a.java\"] · exact=" + "x".repeat(ToolRunTracker.MAX_TEXT));
+    ObjectNode b = JsonNodeFactory.instance.objectNode();
+    b.put("exact", "z".repeat(ToolRunTracker.MAX_FULL_TEXT));
+    assertThat(ToolRunTracker.fullArgs(b).get("exact"))
+        .isEqualTo("z".repeat(ToolRunTracker.MAX_FULL_TEXT));
+  }
+
+  @Test
   void headline_cases() {
     assertThat(ToolRunTracker.headline(null)).isEqualTo("(empty report)");
     assertThat(ToolRunTracker.headline(" \n\n## \n")).isEqualTo("(empty report)");

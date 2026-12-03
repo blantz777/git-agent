@@ -19,12 +19,16 @@ import com.lantz.gitagent.forgejo.ForgejoClient.Pull;
 import com.lantz.gitagent.forgejo.ForgejoClient.PullInfo;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import com.lantz.gitagent.status.ToolRunTracker;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,8 +49,27 @@ class AppIssuesTest {
   /** The repos the enhancer commits in; null makes it fail. */
   private Set<String> changes = Set.of();
 
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+  @AfterEach
+  void removeRegistry() {
+    Metrics.removeRegistry(registry);
+  }
+
+  /** The apps' pull-request answers with {@code outcome}. */
+  private double answers(String outcome) {
+    return registry
+        .find("gitagent.pulls.answers")
+        .tags("repos", "apps", "outcome", outcome)
+        .counters()
+        .stream()
+        .mapToDouble(Counter::count)
+        .sum();
+  }
+
   @BeforeEach
   void setUp() throws Exception {
+    Metrics.addRegistry(registry);
     fx = GitFixture.create(tmp.resolve("fx"));
     fx.props.getPulls().setEnabled(true);
     fx.props.getApps().setEnabled(true);
@@ -315,7 +338,15 @@ class AppIssuesTest {
             contains("revised this pull request for comment 11.\n\n<details>"));
     verify(forgejo)
         .comment(eq("vet-app"), eq(4), contains("<!-- git-agent answered=comment:11 -->"));
+    verify(forgejo)
+        .comment(
+            eq("vet-app"),
+            eq(4),
+            contains("<summary>enhance_app's report</summary>\n\n# App enhanced: vet-app\n\n"));
     verify(forgejo).deleteBranch("vet-app", "gone");
+    assertThat(answers("revised")).isEqualTo(1);
+    // The clone is gone.
+    assertThat(new File(fx.props.getWorkspace(), "work/apps").list()).isEmpty();
     // Nothing asked of #5 but by the same turn's first task: it waits. Labels unchanged.
     verify(forgejo, never()).setLabels(eq("vet-app"), eq(4), org.mockito.ArgumentMatchers.any());
   }
@@ -354,6 +385,9 @@ class AppIssuesTest {
             eq("vet-api"), eq(1), contains("revision for comment 3 failed: the coder is down"));
     verify(forgejo).comment(eq("vet-api"), eq(1), contains("`mallory` isn't one of them"));
     verify(forgejo).comment(eq("vet-api"), eq(1), contains(PullTriage.CAP_MARKER));
+    assertThat(answers("unchanged")).isEqualTo(1);
+    assertThat(answers("failed")).isEqualTo(1);
+    assertThat(answers("declined")).isEqualTo(2);
     // No task left: the pull request waits on you.
     when(forgejo.comments("vet-api", 1)).thenReturn(List.of());
     assertThat(apps.reviseNext()).isFalse();
@@ -405,5 +439,145 @@ class AppIssuesTest {
     Thread.currentThread().interrupt();
     assertThatThrownBy(() -> pause.accept(1000)).hasMessageContaining("Interrupted");
     assertThat(Thread.interrupted()).isTrue();
+  }
+
+  @Test
+  void offMeansNoReposAreRead() {
+    fx.props.getApps().setEnabled(false);
+    assertThat(apps.enabled()).isFalse();
+    assertThat(apps.workNext()).isFalse();
+    assertThat(apps.reviseNext()).isFalse();
+    verify(forgejo, never()).orgRepos();
+  }
+
+  @Test
+  void issuesWithAPullRequestOrOnHoldAreNotWaiting() {
+    when(forgejo.openIssues("vet-app", "git-agent"))
+        .thenReturn(
+            List.of(issue("vet-app", 7, "x", "pr-open"), issue("vet-app", 8, "x", "on-hold")));
+
+    assertThat(apps.workNext()).isFalse();
+
+    verify(forgejo, never()).comment(anyString(), anyInt(), anyString());
+    assertThat(registry.find("gitagent.issues.queued").tag("queue", "app-issues").gauge().value())
+        .isZero();
+  }
+
+  @Test
+  void theIssueInProgressGoesFirstWhateverItsRepo() {
+    when(forgejo.openIssues("vet-api", "git-agent"))
+        .thenReturn(
+            List.of(
+                new Issue("vet-api", 1, "x", "y", List.of("git-agent"), "u", "mallory"),
+                new Issue("vet-api", 2, "x", "y", List.of("git-agent"), "u", "mallory")));
+    when(forgejo.openIssues("vet-app", "git-agent"))
+        .thenReturn(
+            List.of(
+                new Issue(
+                    "vet-app", 9, "x", "y", List.of("git-agent", "in-progress"), "u", "mallory")));
+
+    assertThat(apps.workNext()).isTrue();
+
+    verify(forgejo).comment(eq("vet-app"), eq(9), contains("`mallory` isn't one of them"));
+    verify(forgejo, never()).comment(eq("vet-api"), anyInt(), anyString());
+    assertThat(registry.find("gitagent.issues.queued").tag("queue", "app-issues").gauge().value())
+        .isEqualTo(3);
+  }
+
+  @Test
+  void aClaimedIssueKeepsOneInProgressLabel() {
+    when(forgejo.openIssues("other", "git-agent"))
+        .thenReturn(List.of(issue("other", 1, "x", "in-progress")));
+
+    assertThat(apps.workNext()).isTrue();
+
+    verify(forgejo).setLabels("other", 1, List.of("git-agent", "in-progress"));
+    verify(forgejo).setLabels("other", 1, List.of("needs-you"));
+  }
+
+  @Test
+  void aWorkspaceThatCantBeMadeGoesBack() throws Exception {
+    Path file = Files.writeString(tmp.resolve("a-file"), "x");
+    fx.props.setWorkspace(file.toString());
+    when(forgejo.openIssues("vet-app", "git-agent")).thenReturn(List.of(issue("vet-app", 2, "x")));
+
+    assertThat(apps.workNext()).isTrue();
+
+    verify(forgejo)
+        .comment(
+            eq("vet-app"),
+            eq(2),
+            contains("git-agent couldn't change the app: Can't create " + file + "/work/apps/"));
+    assertThat(asked).isEmpty();
+  }
+
+  @Test
+  void aBranchForgejoNeverKnowsIsTriedSixTimesAndOtherErrorsOnce() {
+    changes = Set.of("vet-app");
+    when(forgejo.openIssues("vet-app", "git-agent"))
+        .thenReturn(List.of(issue("vet-app", 2, "x")))
+        .thenReturn(List.of(issue("vet-app", 3, "x")));
+    when(forgejo.createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenThrow(new ForgejoException("not found", 404, null));
+    List<Long> waits = new ArrayList<>();
+    apps.setPause(waits::add);
+
+    assertThat(apps.workNext()).isTrue();
+
+    assertThat(waits).containsExactly(2000L, 4000L, 6000L, 8000L, 10000L);
+    verify(forgejo, org.mockito.Mockito.times(AppIssues.PULL_ATTEMPTS))
+        .createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString());
+
+    org.mockito.Mockito.doThrow(new ForgejoException("refused", 409, null))
+        .when(forgejo)
+        .createPullInRepo(anyString(), anyString(), anyString(), anyString(), anyString());
+    waits.clear();
+    assertThat(apps.workNext()).isTrue();
+    assertThat(waits).isEmpty();
+    verify(forgejo).comment(eq("vet-app"), eq(3), contains("couldn't change the app: refused"));
+  }
+
+  @Test
+  void aTitleThatJustFitsIsKept() throws Exception {
+    changes = Set.of("vet-app");
+    String fits = "t".repeat(AppIssues.MAX_TITLE - "enhance_app: ".length());
+    when(forgejo.openIssues("vet-app", "git-agent"))
+        .thenReturn(
+            List.of(new Issue("vet-app", 2, fits, "x", List.of("git-agent"), "u", "brian")));
+
+    apps.workNext();
+
+    verify(forgejo)
+        .createPullInRepo(
+            eq("vet-app"), anyString(), anyString(), eq("enhance_app: " + fits), anyString());
+  }
+
+  @Test
+  void aBlankDescriptionIsNotTheChangeAndALoneRepoIsItsOwnApp() {
+    assertThat(AppIssues.change(issue("r", 1, "### Description\n\n   \n### Other\n\nno")))
+        .isEqualTo("Search\n\n### Description\n\n   \n### Other\n\nno");
+    assertThat(AppIssues.siblings("new", List.of())).containsExactly("new");
+    assertThat(AppIssues.siblings("new-web", List.of("new-api", "new-web-api")))
+        .containsExactly("new-web", "new-web-api", "new-api");
+  }
+
+  @Test
+  void aReviewAskingForChangesIsRevisedWithItsLineComments() {
+    when(forgejo.openPulls("vet-app")).thenReturn(List.of(pull("vet-app", 4, "master")));
+    when(forgejo.reviews("vet-app", 4))
+        .thenReturn(
+            List.of(new ForgejoClient.Review(3, "REQUEST_CHANGES", "Please fix", "brian", false)));
+    when(forgejo.reviewComments("vet-app", 4, 3))
+        .thenReturn(List.of(new ForgejoClient.LineComment("README.md", 1, "typo here")));
+
+    assertThat(apps.reviseNext()).isTrue();
+
+    assertThat(asked)
+        .singleElement()
+        .asString()
+        .startsWith("vet-app [vet-app] ")
+        .contains("typo here");
+    verify(forgejo)
+        .comment(eq("vet-app"), eq(4), contains("looked at review 3 and changed nothing"));
   }
 }

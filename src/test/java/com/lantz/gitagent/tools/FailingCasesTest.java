@@ -177,4 +177,103 @@ class FailingCasesTest {
     assertThat(FailingCases.missingTextHint("Unable to find an element with text: !!!", files))
         .isEmpty();
   }
+
+  @Test
+  @DisplayName("a JS/TS case goes with its indentation, semicolon and line, nothing more")
+  void dropScript_exactCuts() {
+    assertThat(FailingCases.drop("a.test.ts", "x;\n  it('goes', () => {});\ny", Set.of("goes")))
+        .isEqualTo("x;\ny");
+    assertThat(FailingCases.drop("a.test.ts", "it('goes', () => {}) // c\nx", Set.of("goes")))
+        .isEqualTo(" // c\nx");
+    assertThat(FailingCases.drop("a.test.ts", "x; it('goes', () => {}); y\nz", Set.of("goes")))
+        .isEqualTo("x;  y\nz");
+    // A title with a bracket in it: the call's own bracket is the one matched.
+    assertThat(
+            FailingCases.drop(
+                "a.test.ts",
+                "it('(x) goes', () => {});\nit('keeps', () => {});\n",
+                Set.of("(x) goes")))
+        .isEqualTo("it('keeps', () => {});\n");
+  }
+
+  @Test
+  @DisplayName("string literals: each quote opens one, a template with ${} is none")
+  void literals() {
+    assertThat(FailingCases.literal("x", 0)).isNull();
+    assertThat(FailingCases.literal("x y x", 0)).isNull();
+    assertThat(FailingCases.literal("'a'", 0)).isEqualTo("a");
+    assertThat(FailingCases.literal("\"a\"", 0)).isEqualTo("a");
+    assertThat(FailingCases.literal("`a`", 0)).isEqualTo("a");
+    assertThat(FailingCases.literal("'a${b}'", 0)).isEqualTo("a${b}");
+    assertThat(FailingCases.literal("\"a${b}\"", 0)).isEqualTo("a${b}");
+    assertThat(FailingCases.literal("`a${b}`", 0)).isNull();
+    assertThat(FailingCases.literal("`a\\${b}`", 0)).isEqualTo("a${b}");
+  }
+
+  @Test
+  @DisplayName("brackets in any string, comment or text block don't count")
+  void matching_skipsStringsAndComments() {
+    assertThat(FailingCases.matching("('a)' )", 0)).isEqualTo(6);
+    assertThat(FailingCases.matching("(\"a)\" )", 0)).isEqualTo(6);
+    assertThat(FailingCases.matching("(`a)` )", 0)).isEqualTo(6);
+    assertThat(FailingCases.matching("('a\\')' )", 0)).isEqualTo(8);
+    assertThat(FailingCases.matching("x ('\\\\' )", 2)).isEqualTo(8);
+    assertThat(FailingCases.matching("( */* ) */)", 0)).isEqualTo(10);
+    assertThat(FailingCases.matching("{ \"\"\"\n a\"} \"\"\" }", 0)).isEqualTo(15);
+    assertThat(FailingCases.matching("( '''a''' )", 0)).isEqualTo(10);
+  }
+
+  @Test
+  @DisplayName("a Java method goes with the blank line before it, and only that")
+  void dropJava_exact() {
+    String test =
+        "class FooTest {\n  @Test\n  void keeps() {}\n\n  @Test\n  void goes() {\n  }\n}\n";
+    assertThat(FailingCases.drop("FooTest.java", test, Set.of("FooTest#goes")))
+        .isEqualTo("class FooTest {\n  @Test\n  void keeps() {}\n}\n");
+    assertThat(FailingCases.drop("FooTest.java", "\n\nvoid goes() {}\nx", Set.of("FooTest#goes")))
+        .isEqualTo("\nx");
+    assertThat(FailingCases.drop("FooTest.java", "a\nvoid goes() {}\nb", Set.of("FooTest#goes")))
+        .isEqualTo("a\nb");
+    assertThat(FailingCases.drop("FooTest.java", "a\n\nvoid goes() {}\nb", Set.of("FooTest#goes")))
+        .isEqualTo("a\nb");
+    String unbalanced = "class FooTest {\n  void goes() {\n";
+    assertThat(FailingCases.drop("FooTest.java", unbalanced, Set.of("FooTest#goes")))
+        .isEqualTo(unbalanced);
+    String abstractOnly = "interface FooTest {\n  void goes();\n}\n";
+    assertThat(FailingCases.drop("FooTest.java", abstractOnly, Set.of("FooTest#goes")))
+        .isEqualTo(abstractOnly);
+  }
+
+  @Test
+  @DisplayName("the closest text: app scripts only, by shared words over all words")
+  void missingTextHint_scoring() {
+    String output = "Unable to find an element with text: Save changes now";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/a.test.tsx", "'Save changes now please'");
+    files.put("docs/a.md", "'Save changes now please'");
+    files.put("src/__tests__/b.tsx", "'Save changes now please'");
+    assertThat(FailingCases.missingTextHint(output, files)).isEmpty();
+
+    files.put("src/A.tsx", "<p>Save changes now please</p>");
+    files.put(
+        "src/B.tsx",
+        "'Save changes and a lot of other unrelated words appear here'\n"
+            + "'Save changes now later'");
+    assertThat(FailingCases.missingTextHint(output, files))
+        .isEqualTo(
+            "\n\nText the tests look for:\n- The test looks for the text \"Save changes now\","
+                + " which the app never shows; the closest text in the app is \"Save changes now"
+                + " please\" (src/A.tsx).\nAssert the text the app shows (a template's ${…} is the"
+                + " value it renders), unless the description asks for the test's wording.");
+  }
+
+  @Test
+  @DisplayName("a text sharing exactly 40% of the words is not close enough")
+  void missingTextHint_threshold() {
+    Map<String, String> files = Map.of("src/A.tsx", "'alpha beta delta epsilon'");
+    assertThat(
+            FailingCases.missingTextHint(
+                "Unable to find an element with text: alpha beta gamma", files))
+        .isEmpty();
+  }
 }

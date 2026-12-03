@@ -1,0 +1,2006 @@
+=== FILE: src/main/java/com/example/tasks/model/Priority.java
+package com.example.tasks.model;
+
+/** The values of priority. */
+public enum Priority {
+    LOW,
+    MEDIUM,
+    HIGH
+}
+
+=== FILE: src/main/java/com/example/tasks/model/TaskStatus.java
+package com.example.tasks.model;
+
+/** The values of task status. */
+public enum TaskStatus {
+    TODO,
+    IN_PROGRESS,
+    DONE
+}
+
+=== FILE: src/main/java/com/example/tasks/model/Member.java
+package com.example.tasks.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.Data;
+
+/** A member, stored in the members table. */
+@Data
+@Entity
+@Table(name = "members")
+public class Member {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String name;
+
+    @Column(nullable = false, unique = true)
+    private String email;
+}
+
+=== FILE: src/main/java/com/example/tasks/dto/MemberDto.java
+package com.example.tasks.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+/** A member as the API reads and writes it; id is null in a request to create one. */
+public record MemberDto(
+        Long id,
+        @NotBlank @Size(max = 255) String name,
+        @NotBlank @Email @Size(max = 255) String email) {}
+
+=== FILE: src/main/java/com/example/tasks/repository/MemberRepository.java
+package com.example.tasks.repository;
+
+import com.example.tasks.model.Member;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes members. */
+public interface MemberRepository extends JpaRepository<Member, Long> {
+
+    boolean existsByEmail(String email);
+
+    boolean existsByEmailAndIdNot(String email, Long id);
+}
+
+=== FILE: src/main/java/com/example/tasks/service/MemberRules.java
+package com.example.tasks.service;
+
+import com.example.tasks.model.Member;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a member, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class MemberRules {
+
+    /**
+     * Checks a member before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Member before, Member after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/service/MemberService.java
+package com.example.tasks.service;
+
+import com.example.tasks.dto.MemberDto;
+import com.example.tasks.model.Member;
+import com.example.tasks.repository.MemberRepository;
+import com.example.tasks.repository.TaskRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes members. */
+@Service
+@Transactional
+public class MemberService {
+
+    private final MemberRepository repository;
+    private final TaskRepository taskRepository;
+    private final MemberRules rules;
+
+    public MemberService(
+            MemberRepository repository,
+            TaskRepository taskRepository,
+            MemberRules rules) {
+        this.repository = repository;
+        this.taskRepository = taskRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The members.
+     */
+    @Transactional(readOnly = true)
+    public List<MemberDto> list() {
+        return repository.findAll().stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One member; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public MemberDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a member. */
+    public MemberDto create(MemberDto dto) {
+        if (dto.email() != null && repository.existsByEmail(dto.email())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A member with this email exists");
+        }
+        Member entity = new Member();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a member's fields; 404 if there is none with this id. */
+    public MemberDto update(Long id, MemberDto dto) {
+        Member before = find(id);
+        if (dto.email() != null && repository.existsByEmailAndIdNot(dto.email(), id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A member with this email exists");
+        }
+        Member entity = new Member();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a member; 404 if there is none, 409 if other rows still refer to it. */
+    public void delete(Long id) {
+        Member entity = find(id);
+        if (taskRepository.existsByAssigneeId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This member still has tasks");
+        }
+        repository.delete(entity);
+    }
+
+    /** The stored member; 404 if there is none with this id. */
+    public Member find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Member " + id + " not found"));
+    }
+
+    /** The member as the API shows it. */
+    public MemberDto toDto(Member entity) {
+        return new MemberDto(
+                entity.getId(),
+                entity.getName(),
+                entity.getEmail());
+    }
+
+    private void apply(MemberDto dto, Member entity) {
+        entity.setName(dto.name());
+        entity.setEmail(dto.email());
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/controller/MemberController.java
+package com.example.tasks.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.tasks.dto.MemberDto;
+import com.example.tasks.service.MemberService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for members at /api/members. */
+@RestController
+@Tag(name = "Member")
+@RequestMapping("/api/members")
+public class MemberController {
+
+    private final MemberService service;
+
+    public MemberController(MemberService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List members")
+    @GetMapping
+    public List<MemberDto> list() {
+        return service.list();
+    }
+
+    @Operation(summary = "Get a member")
+    @ApiResponse(responseCode = "404", description = "No such member")
+    @GetMapping("/{id}")
+    public MemberDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a member")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public MemberDto create(@Valid @RequestBody MemberDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a member")
+    @ApiResponse(responseCode = "404", description = "No such member")
+    @PutMapping("/{id}")
+    public MemberDto update(@PathVariable("id") Long id, @Valid @RequestBody MemberDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a member")
+    @ApiResponse(responseCode = "404", description = "No such member")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/service/MemberServiceTest.java
+package com.example.tasks.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.tasks.dto.MemberDto;
+import com.example.tasks.model.Member;
+import com.example.tasks.repository.MemberRepository;
+import com.example.tasks.repository.TaskRepository;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class MemberServiceTest {
+
+    @Mock MemberRepository repository;
+    @Mock TaskRepository taskRepository;
+    @Mock MemberRules rules;
+
+    private MemberService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new MemberService(repository, taskRepository, rules);
+    }
+
+    private Member entity(Long id) {
+        Member entity = new Member();
+        entity.setId(id);
+        entity.setName("Name 1");
+        entity.setEmail("member1@example.com");
+        return entity;
+    }
+
+    private MemberDto dto() {
+        return new MemberDto(
+                null,
+                "Name 1",
+                "member1@example.com");
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list()).extracting(MemberDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(repository.save(any(Member.class))).thenAnswer(call -> {
+            Member saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        MemberDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Member.class));
+    }
+
+    @Test
+    void createRejectsDuplicateEmail() {
+        when(repository.existsByEmail("member1@example.com")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updateRejectsDuplicateEmail() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.existsByEmailAndIdNot("member1@example.com", 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.update(1L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.save(any(Member.class))).thenAnswer(call -> {
+            Member saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Member.class), any(Member.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Member entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteStillReferredToIsConflict() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(taskRepository.existsByAssigneeId(1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/controller/MemberControllerTest.java
+package com.example.tasks.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.tasks.dto.MemberDto;
+import com.example.tasks.service.MemberService;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(MemberController.class)
+class MemberControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private MemberService service;
+
+    private MemberDto dto(Long id) {
+        return new MemberDto(
+                id,
+                "Name 1",
+                "member1@example.com");
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list()).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/members"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/members/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/members/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(MemberDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/members").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(MemberDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/members/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/members/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/model/Project.java
+package com.example.tasks.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.LocalDate;
+import lombok.Data;
+
+/** A project, stored in the projects table. */
+@Data
+@Entity
+@Table(name = "projects")
+public class Project {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, unique = true)
+    private String name;
+
+    @Column(length = 4000)
+    private String description;
+
+    private LocalDate dueDate;
+}
+
+=== FILE: src/main/java/com/example/tasks/dto/ProjectDto.java
+package com.example.tasks.dto;
+
+import jakarta.validation.constraints.FutureOrPresent;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
+
+/** A project as the API reads and writes it; id is null in a request to create one. */
+public record ProjectDto(
+        Long id,
+        @NotBlank @Size(max = 255) String name,
+        @Size(max = 4000) String description,
+        @FutureOrPresent LocalDate dueDate) {}
+
+=== FILE: src/main/java/com/example/tasks/repository/ProjectRepository.java
+package com.example.tasks.repository;
+
+import com.example.tasks.model.Project;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes projects. */
+public interface ProjectRepository extends JpaRepository<Project, Long> {
+
+    boolean existsByName(String name);
+
+    boolean existsByNameAndIdNot(String name, Long id);
+}
+
+=== FILE: src/main/java/com/example/tasks/service/ProjectRules.java
+package com.example.tasks.service;
+
+import com.example.tasks.model.Project;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a project, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class ProjectRules {
+
+    /**
+     * Checks a project before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Project before, Project after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/service/ProjectService.java
+package com.example.tasks.service;
+
+import com.example.tasks.dto.ProjectDto;
+import com.example.tasks.model.Project;
+import com.example.tasks.repository.ProjectRepository;
+import com.example.tasks.repository.TaskRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes projects. */
+@Service
+@Transactional
+public class ProjectService {
+
+    private final ProjectRepository repository;
+    private final TaskRepository taskRepository;
+    private final ProjectRules rules;
+
+    public ProjectService(
+            ProjectRepository repository,
+            TaskRepository taskRepository,
+            ProjectRules rules) {
+        this.repository = repository;
+        this.taskRepository = taskRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The projects.
+     */
+    @Transactional(readOnly = true)
+    public List<ProjectDto> list() {
+        return repository.findAll().stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One project; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public ProjectDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a project. */
+    public ProjectDto create(ProjectDto dto) {
+        if (dto.name() != null && repository.existsByName(dto.name())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A project with this name exists");
+        }
+        Project entity = new Project();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a project's fields; 404 if there is none with this id. */
+    public ProjectDto update(Long id, ProjectDto dto) {
+        Project before = find(id);
+        if (dto.name() != null && repository.existsByNameAndIdNot(dto.name(), id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A project with this name exists");
+        }
+        Project entity = new Project();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a project; 404 if there is none, 409 if other rows still refer to it. */
+    public void delete(Long id) {
+        Project entity = find(id);
+        if (taskRepository.existsByProjectId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This project still has tasks");
+        }
+        repository.delete(entity);
+    }
+
+    /** The stored project; 404 if there is none with this id. */
+    public Project find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Project " + id + " not found"));
+    }
+
+    /** The project as the API shows it. */
+    public ProjectDto toDto(Project entity) {
+        return new ProjectDto(
+                entity.getId(),
+                entity.getName(),
+                entity.getDescription(),
+                entity.getDueDate());
+    }
+
+    private void apply(ProjectDto dto, Project entity) {
+        entity.setName(dto.name());
+        entity.setDescription(dto.description());
+        entity.setDueDate(dto.dueDate());
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/controller/ProjectController.java
+package com.example.tasks.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.tasks.dto.ProjectDto;
+import com.example.tasks.service.ProjectService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for projects at /api/projects. */
+@RestController
+@Tag(name = "Project")
+@RequestMapping("/api/projects")
+public class ProjectController {
+
+    private final ProjectService service;
+
+    public ProjectController(ProjectService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List projects")
+    @GetMapping
+    public List<ProjectDto> list() {
+        return service.list();
+    }
+
+    @Operation(summary = "Get a project")
+    @ApiResponse(responseCode = "404", description = "No such project")
+    @GetMapping("/{id}")
+    public ProjectDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a project")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public ProjectDto create(@Valid @RequestBody ProjectDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a project")
+    @ApiResponse(responseCode = "404", description = "No such project")
+    @PutMapping("/{id}")
+    public ProjectDto update(@PathVariable("id") Long id, @Valid @RequestBody ProjectDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a project")
+    @ApiResponse(responseCode = "404", description = "No such project")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/service/ProjectServiceTest.java
+package com.example.tasks.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.tasks.dto.ProjectDto;
+import com.example.tasks.model.Project;
+import com.example.tasks.repository.ProjectRepository;
+import com.example.tasks.repository.TaskRepository;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class ProjectServiceTest {
+
+    @Mock ProjectRepository repository;
+    @Mock TaskRepository taskRepository;
+    @Mock ProjectRules rules;
+
+    private ProjectService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new ProjectService(repository, taskRepository, rules);
+    }
+
+    private Project entity(Long id) {
+        Project entity = new Project();
+        entity.setId(id);
+        entity.setName("Name 1");
+        entity.setDescription("Description text 1");
+        entity.setDueDate(LocalDate.now().plusDays(1));
+        return entity;
+    }
+
+    private ProjectDto dto() {
+        return new ProjectDto(
+                null,
+                "Name 1",
+                "Description text 1",
+                LocalDate.now().plusDays(1));
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list()).extracting(ProjectDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(repository.save(any(Project.class))).thenAnswer(call -> {
+            Project saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        ProjectDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Project.class));
+    }
+
+    @Test
+    void createRejectsDuplicateName() {
+        when(repository.existsByName("Name 1")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updateRejectsDuplicateName() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.existsByNameAndIdNot("Name 1", 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.update(1L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.save(any(Project.class))).thenAnswer(call -> {
+            Project saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Project.class), any(Project.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Project entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteStillReferredToIsConflict() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(taskRepository.existsByProjectId(1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/controller/ProjectControllerTest.java
+package com.example.tasks.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.tasks.dto.ProjectDto;
+import com.example.tasks.service.ProjectService;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(ProjectController.class)
+class ProjectControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private ProjectService service;
+
+    private ProjectDto dto(Long id) {
+        return new ProjectDto(
+                id,
+                "Name 1",
+                "Description text 1",
+                LocalDate.now().plusDays(1));
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list()).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/projects"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/projects/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/projects/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(ProjectDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/projects")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/projects").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(ProjectDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/projects/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/projects/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/model/Task.java
+package com.example.tasks.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import java.math.BigDecimal;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
+
+/** A task, stored in the tasks table. */
+@Data
+@Entity
+@Table(name = "tasks")
+public class Task {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "project_id")
+    private Project project;
+
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @ManyToOne
+    @JoinColumn(name = "assignee_id")
+    private Member assignee;
+
+    @Column(nullable = false)
+    private String title;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private Priority priority;
+
+    @Enumerated(EnumType.STRING)
+    private TaskStatus status;
+
+    @Column(precision = 19, scale = 2)
+    private BigDecimal estimateHours;
+}
+
+=== FILE: src/main/java/com/example/tasks/dto/TaskDto.java
+package com.example.tasks.dto;
+
+import com.example.tasks.model.Priority;
+import com.example.tasks.model.TaskStatus;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+
+/** A task as the API reads and writes it; id is null in a request to create one. */
+public record TaskDto(
+        Long id,
+        @NotNull Long projectId,
+        Long assigneeId,
+        @NotBlank @Size(max = 255) String title,
+        @NotNull Priority priority,
+        TaskStatus status,
+        @Positive BigDecimal estimateHours) {}
+
+=== FILE: src/main/java/com/example/tasks/repository/TaskRepository.java
+package com.example.tasks.repository;
+
+import com.example.tasks.model.Task;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes tasks. */
+public interface TaskRepository extends JpaRepository<Task, Long> {
+
+    boolean existsByProjectId(Long projectId);
+
+    boolean existsByAssigneeId(Long assigneeId);
+}
+
+=== FILE: src/main/java/com/example/tasks/service/TaskRules.java
+package com.example.tasks.service;
+
+import com.example.tasks.model.Task;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a task, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class TaskRules {
+
+    /**
+     * Checks a task before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Task before, Task after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/service/TaskService.java
+package com.example.tasks.service;
+
+import com.example.tasks.dto.TaskDto;
+import com.example.tasks.model.Task;
+import com.example.tasks.repository.MemberRepository;
+import com.example.tasks.repository.ProjectRepository;
+import com.example.tasks.repository.TaskRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes tasks. */
+@Service
+@Transactional
+public class TaskService {
+
+    private final TaskRepository repository;
+    private final ProjectRepository projectRepository;
+    private final MemberRepository memberRepository;
+    private final TaskRules rules;
+
+    public TaskService(
+            TaskRepository repository,
+            ProjectRepository projectRepository,
+            MemberRepository memberRepository,
+            TaskRules rules) {
+        this.repository = repository;
+        this.projectRepository = projectRepository;
+        this.memberRepository = memberRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The tasks, optionally only those of the given references.
+     */
+    @Transactional(readOnly = true)
+    public List<TaskDto> list(Long projectId, Long assigneeId) {
+        return repository.findAll().stream()
+                .filter(e -> projectId == null
+                        || e.getProject() != null && projectId.equals(e.getProject().getId()))
+                .filter(e -> assigneeId == null
+                        || e.getAssignee() != null && assigneeId.equals(e.getAssignee().getId()))
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One task; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public TaskDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a task. */
+    public TaskDto create(TaskDto dto) {
+        Task entity = new Task();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a task's fields; 404 if there is none with this id. */
+    public TaskDto update(Long id, TaskDto dto) {
+        Task before = find(id);
+        Task entity = new Task();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a task; 404 if there is none. */
+    public void delete(Long id) {
+        Task entity = find(id);
+        repository.delete(entity);
+    }
+
+    /** The stored task; 404 if there is none with this id. */
+    public Task find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Task " + id + " not found"));
+    }
+
+    /** The task as the API shows it. */
+    public TaskDto toDto(Task entity) {
+        return new TaskDto(
+                entity.getId(),
+                entity.getProject() == null ? null : entity.getProject().getId(),
+                entity.getAssignee() == null ? null : entity.getAssignee().getId(),
+                entity.getTitle(),
+                entity.getPriority(),
+                entity.getStatus(),
+                entity.getEstimateHours());
+    }
+
+    private void apply(TaskDto dto, Task entity) {
+        entity.setProject(dto.projectId() == null
+                ? null
+                : projectRepository.findById(dto.projectId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST, "Project " + dto.projectId() + " not found")));
+        entity.setAssignee(dto.assigneeId() == null
+                ? null
+                : memberRepository.findById(dto.assigneeId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST, "Member " + dto.assigneeId() + " not found")));
+        entity.setTitle(dto.title());
+        entity.setPriority(dto.priority());
+        entity.setStatus(dto.status());
+        entity.setEstimateHours(dto.estimateHours());
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/controller/TaskController.java
+package com.example.tasks.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.tasks.dto.TaskDto;
+import com.example.tasks.service.TaskService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for tasks at /api/tasks. */
+@RestController
+@Tag(name = "Task")
+@RequestMapping("/api/tasks")
+public class TaskController {
+
+    private final TaskService service;
+
+    public TaskController(TaskService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List tasks")
+    @GetMapping
+    public List<TaskDto> list(
+            @RequestParam(name = "projectId", required = false) Long projectId,
+            @RequestParam(name = "assigneeId", required = false) Long assigneeId) {
+        return service.list(projectId, assigneeId);
+    }
+
+    @Operation(summary = "Get a task")
+    @ApiResponse(responseCode = "404", description = "No such task")
+    @GetMapping("/{id}")
+    public TaskDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a task")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public TaskDto create(@Valid @RequestBody TaskDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a task")
+    @ApiResponse(responseCode = "404", description = "No such task")
+    @PutMapping("/{id}")
+    public TaskDto update(@PathVariable("id") Long id, @Valid @RequestBody TaskDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a task")
+    @ApiResponse(responseCode = "404", description = "No such task")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/service/TaskServiceTest.java
+package com.example.tasks.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.tasks.dto.TaskDto;
+import com.example.tasks.model.Member;
+import com.example.tasks.model.Priority;
+import com.example.tasks.model.Project;
+import com.example.tasks.model.Task;
+import com.example.tasks.model.TaskStatus;
+import com.example.tasks.repository.MemberRepository;
+import com.example.tasks.repository.ProjectRepository;
+import com.example.tasks.repository.TaskRepository;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class TaskServiceTest {
+
+    @Mock TaskRepository repository;
+    @Mock ProjectRepository projectRepository;
+    @Mock MemberRepository memberRepository;
+    @Mock TaskRules rules;
+
+    private TaskService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new TaskService(repository, projectRepository, memberRepository, rules);
+    }
+
+    private Task entity(Long id) {
+        Task entity = new Task();
+        entity.setId(id);
+        Project projectRef = new Project();
+        projectRef.setId(1L);
+        entity.setProject(projectRef);
+        Member assigneeRef = new Member();
+        assigneeRef.setId(1L);
+        entity.setAssignee(assigneeRef);
+        entity.setTitle("Title 1");
+        entity.setPriority(Priority.LOW);
+        entity.setStatus(TaskStatus.TODO);
+        entity.setEstimateHours(BigDecimal.valueOf(15, 1));
+        return entity;
+    }
+
+    private TaskDto dto() {
+        return new TaskDto(
+                null,
+                1L,
+                1L,
+                "Title 1",
+                Priority.LOW,
+                TaskStatus.TODO,
+                BigDecimal.valueOf(15, 1));
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(null, null)).extracting(TaskDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void listsByProject() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(1L, null)).hasSize(1);
+        assertThat(service.list(2L, null)).isEmpty();
+    }
+
+    @Test
+    void listsByAssignee() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(null, 1L)).hasSize(1);
+        assertThat(service.list(null, 2L)).isEmpty();
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(projectRepository.findById(1L)).thenReturn(Optional.of(new Project()));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(new Member()));
+        when(repository.save(any(Task.class))).thenAnswer(call -> {
+            Task saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        TaskDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Task.class));
+    }
+
+    @Test
+    void createWithMissingProjectIsBadRequest() {
+        when(projectRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(projectRepository.findById(1L)).thenReturn(Optional.of(new Project()));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(new Member()));
+        when(repository.save(any(Task.class))).thenAnswer(call -> {
+            Task saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Task.class), any(Task.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Task entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/controller/TaskControllerTest.java
+package com.example.tasks.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.tasks.dto.TaskDto;
+import com.example.tasks.model.Priority;
+import com.example.tasks.model.TaskStatus;
+import com.example.tasks.service.TaskService;
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(TaskController.class)
+class TaskControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private TaskService service;
+
+    private TaskDto dto(Long id) {
+        return new TaskDto(
+                id,
+                1L,
+                1L,
+                "Title 1",
+                Priority.LOW,
+                TaskStatus.TODO,
+                BigDecimal.valueOf(15, 1));
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list(null, null)).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/tasks"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void listsByProject() throws Exception {
+        when(service.list(eq(1L), any())).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/tasks").param("projectId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/tasks/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/tasks/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(TaskDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/tasks")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/tasks").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(TaskDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/tasks/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/tasks/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/exception/ApiExceptionHandler.java
+package com.example.tasks.exception;
+
+import java.util.stream.Collectors;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Turns the API's errors into {"status": 404, "message": "..."} JSON. */
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    /**
+     * An error as the API returns it.
+     *
+     * @param status the HTTP status
+     * @param message what went wrong, for the user
+     */
+    public record ApiError(int status, String message) {}
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiError> status(ResponseStatusException e) {
+        int status = e.getStatusCode().value();
+        String message = e.getReason() == null ? e.getMessage() : e.getReason();
+        return ResponseEntity.status(status).body(new ApiError(status, message));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiError> invalid(MethodArgumentNotValidException e) {
+        String message = e.getBindingResult().getFieldErrors().stream()
+                .map(f -> f.getField() + " " + f.getDefaultMessage())
+                .sorted()
+                .collect(Collectors.joining("; "));
+        return ResponseEntity.badRequest().body(new ApiError(400, message));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException e) {
+        return ResponseEntity.badRequest()
+                .body(new ApiError(400, "The request body is not valid for this resource"));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> conflict(DataIntegrityViolationException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ApiError(409, "The change conflicts with other data"));
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/exception/ApiExceptionHandlerTest.java
+package com.example.tasks.exception;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.web.server.ResponseStatusException;
+
+class ApiExceptionHandlerTest {
+
+    private final ApiExceptionHandler handler = new ApiExceptionHandler();
+
+    @Test
+    void statusKeepsTheReason() {
+        var answer = handler.status(new ResponseStatusException(HttpStatus.CONFLICT, "Taken"));
+        assertThat(answer.getStatusCode().value()).isEqualTo(409);
+        assertThat(answer.getBody().message()).isEqualTo("Taken");
+    }
+
+    @Test
+    void statusWithoutReason() {
+        var answer = handler.status(new ResponseStatusException(HttpStatus.NOT_FOUND));
+        assertThat(answer.getBody().status()).isEqualTo(404);
+    }
+
+    @Test
+    void unreadableIsBadRequest() {
+        var answer = handler.unreadable(
+                new HttpMessageNotReadableException("x", new MockHttpInputMessage(new byte[0])));
+        assertThat(answer.getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void integrityIsConflict() {
+        var answer = handler.conflict(new DataIntegrityViolationException("x"));
+        assertThat(answer.getStatusCode().value()).isEqualTo(409);
+    }
+}
+
+=== FILE: src/main/java/com/example/tasks/config/DataSeeder.java
+package com.example.tasks.config;
+
+import com.example.tasks.model.Member;
+import com.example.tasks.model.Priority;
+import com.example.tasks.model.Project;
+import com.example.tasks.model.Task;
+import com.example.tasks.model.TaskStatus;
+import com.example.tasks.repository.MemberRepository;
+import com.example.tasks.repository.ProjectRepository;
+import com.example.tasks.repository.TaskRepository;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.stereotype.Component;
+
+/** Seeds a few rows of every entity when the database starts empty. */
+@Component
+public class DataSeeder implements CommandLineRunner {
+
+    private static final int ROWS = 3;
+
+    private final MemberRepository memberRepository;
+    private final ProjectRepository projectRepository;
+    private final TaskRepository taskRepository;
+
+    public DataSeeder(
+            MemberRepository memberRepository,
+            ProjectRepository projectRepository,
+            TaskRepository taskRepository) {
+        this.memberRepository = memberRepository;
+        this.projectRepository = projectRepository;
+        this.taskRepository = taskRepository;
+    }
+
+    @Override
+    public void run(String... args) {
+        if (memberRepository.count() > 0) {
+            return;
+        }
+        List<Member> members = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Member row = new Member();
+            row.setName("Member " + i);
+            row.setEmail("member" + i + "@example.com");
+            members.add(memberRepository.save(row));
+        }
+        List<Project> projects = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Project row = new Project();
+            row.setName("Project " + i);
+            row.setDescription("Description for project " + i);
+            row.setDueDate(LocalDate.now().plusDays(i));
+            projects.add(projectRepository.save(row));
+        }
+        List<Task> tasks = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Task row = new Task();
+            row.setProject(projects.get((i - 1) % projects.size()));
+            row.setAssignee(members.get((i - 1) % members.size()));
+            row.setTitle("Task " + i);
+            row.setPriority(Priority.values()[(i - 1) % Priority.values().length]);
+            row.setStatus(TaskStatus.values()[(i - 1) % TaskStatus.values().length]);
+            row.setEstimateHours(BigDecimal.valueOf(i * 10L + 5, 1));
+            tasks.add(taskRepository.save(row));
+        }
+    }
+}
+
+=== FILE: src/test/java/com/example/tasks/OpenApiPathsTest.java
+package com.example.tasks;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+
+/** Every entity's CRUD is documented in the OpenAPI spec. */
+@SpringBootTest
+@AutoConfigureMockMvc
+class OpenApiPathsTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Test
+    void everyEntityIsDocumented() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/members'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/members/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/projects'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/projects/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/tasks'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/tasks/{id}'].delete").exists())
+                ;
+    }
+}
+
+=== FILE: docs/README.md
+# tasks-api
+
+Tasks
+
+**Stack:** Spring Boot 4.2.0 on Java 21, built with Gradle; Spring Data JPA on an in-memory H2 database.
+
+<!-- git-agent:run start -->
+## Run it
+
+```bash
+./gradlew bootRun   # http://localhost:8180
+./gradlew test      # the tests
+./gradlew build     # compile, tests and the coverage gate, then the jar in build/libs
+```
+
+Needs a JDK for Gradle; the wrapper downloads Gradle itself. `./gradlew build` fails unless the tests cover at least 80% of lines (JaCoCo). The H2 database lives in memory: data is reset at each start. Swagger UI: http://localhost:8180/swagger-ui.html (the spec: /v3/api-docs).
+
+The API is described by `openapi.yaml`, which tasks-app has too: change it with the code, in both repos.
+
+<!-- git-agent:run end -->
+
+<!-- git-agent:entities start -->
+## Entities
+
+| Entity | What it is for | Fields |
+|---|---|---|
+| Member | Add someone to the team so tasks can be assigned to them. | name string required, email email required unique |
+| Project |  | name string required unique, description text, dueDate date not past |
+| Task |  | project → Project required, assignee → Member, title string required, priority Priority [LOW, MEDIUM, HIGH] required, status TaskStatus [TODO, IN_PROGRESS, DONE], estimateHours decimal positive |
+
+<!-- git-agent:entities end -->
+
+<!-- git-agent:endpoints start -->
+## Endpoints
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/members` | List |
+| POST | `/api/members` | Create |
+| GET | `/api/members/{id}` | Get |
+| PUT | `/api/members/{id}` | Update |
+| DELETE | `/api/members/{id}` | Delete |
+| GET | `/api/projects` | List |
+| POST | `/api/projects` | Create |
+| GET | `/api/projects/{id}` | Get |
+| PUT | `/api/projects/{id}` | Update |
+| DELETE | `/api/projects/{id}` | Delete |
+| GET | `/api/tasks` | List |
+| POST | `/api/tasks` | Create |
+| GET | `/api/tasks/{id}` | Get |
+| PUT | `/api/tasks/{id}` | Update |
+| DELETE | `/api/tasks/{id}` | Delete |
+
+<!-- git-agent:endpoints end -->
+
+Generated by git-agent's `create_app`; the blocks marked `git-agent:` are rewritten by `enhance_app`, the rest is yours to edit.
+
+=== FILE: docs/CLAUDE.md
+# tasks-api
+
+Tasks
+
+Stack: Spring Boot 4.2.0 on Java 21, built with Gradle; Spring Data JPA on an in-memory H2 database. How to run it: README.md.
+
+<!-- git-agent:commands start -->
+## Build and test
+
+- `./gradlew build`: compile (Spotless formats first), tests, and the coverage gate: at least 80% of lines.
+- `./gradlew test --tests '*ServiceTest'` runs the matching test classes.
+
+<!-- git-agent:commands end -->
+
+<!-- git-agent:layout start -->
+## Layout
+
+- `com.example.tasks` — Application
+- `config/`: configuration: CORS for the dev server, the startup data seeder — CorsConfig, DataSeeder, OpenApiConfig
+- `controller/`: REST controllers under `/api` — MemberController, ProjectController, TaskController
+- `dto/`: the API's request and response records — MemberDto, ProjectDto, TaskDto
+- `exception/`: error handling: errors as `{status, message}` JSON — ApiExceptionHandler
+- `model/`: JPA entities and enums — Member, Priority, Project, Task, TaskStatus
+- `repository/`: Spring Data repositories — MemberRepository, ProjectRepository, TaskRepository
+- `service/`: business logic — MemberRules, MemberService, ProjectRules, ProjectService, TaskRules, TaskService
+- Tests mirror these packages under `src/test/java`.
+
+<!-- git-agent:layout end -->
+
+<!-- git-agent:conventions start -->
+## Conventions
+
+- Everything is in the package `com.example.tasks`; use no library the build file doesn't have.
+- Spotless (google-java-format) reformats the code before every compile and never fails the build: don't hand-format.
+- Lombok wherever it fits; entities are `@Data`, with references left out of toString/equals. DTOs are Java records.
+- Business rules go in `service/<Entity>Rules.check(before, after)`, which the service calls before every save (`before` is null when creating); refuse with `ResponseStatusException` (400 or 409) and a message for the user.
+- Throw `ResponseStatusException` for errors; `ApiExceptionHandler` turns it into `{status, message}` JSON.
+- `config/DataSeeder` puts sample rows in the in-memory database at startup.
+- Tests: JUnit 5, Mockito and AssertJ. Controller tests are `@WebMvcTest` with `@MockitoBean` services and Spring's `ObjectMapper` (autowired, so dates work), never `new ObjectMapper()`; a stub throws what the service throws.
+- Spring Boot 4: `@WebMvcTest`/`@AutoConfigureMockMvc` are in `org.springframework.boot.webmvc.test.autoconfigure`, `@DataJpaTest` in `org.springframework.boot.data.jpa.test.autoconfigure`, but `MockMvcRequestBuilders` and `MockMvcResultMatchers` stay in `org.springframework.test.web.servlet.request` and `.result`; there is no `@MockBean` or `TestRestTemplate`. JSON is Jackson 3: `tools.jackson.databind.ObjectMapper`, `JacksonException` (unchecked); the annotations stay in `com.fasterxml.jackson.annotation`.
+- Don't edit `gradlew` or `gradle/wrapper/`.
+- `openapi.yaml` is the API contract, shared with tasks-app: change `openapi.yaml` and tasks-app together.
+
+<!-- git-agent:conventions end -->
+
+The blocks marked `git-agent:` are rewritten by git-agent's `enhance_app`; write your own notes outside them.
+

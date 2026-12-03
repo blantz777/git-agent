@@ -196,8 +196,8 @@ final class LayerCheck {
     if (AppGenerator.isTestFile(pendingPath)) {
       return false;
     }
-    int at = error.indexOf(": error");
-    String message = at < 0 ? error : error.substring(at);
+    // Every error starts with its location then ": error" (ERROR_START).
+    String message = error.substring(error.indexOf(": error"));
     String name = pendingPath.substring(pendingPath.lastIndexOf('/') + 1);
     String stem = name.contains(".") ? name.substring(0, name.indexOf('.')) : name;
     return Pattern.compile("\\b" + Pattern.quote(stem) + "\\b").matcher(message).find();

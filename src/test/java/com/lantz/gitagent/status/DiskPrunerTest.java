@@ -177,6 +177,28 @@ class DiskPrunerTest {
   }
 
   @Test
+  void aKeptRunLeftEmptyOrWithOnlyFindersFileGoes() throws IOException {
+    Files.createDirectories(runs.resolve("apps/run7"));
+    Files.writeString(Files.createDirectories(runs.resolve("apps/run8")).resolve(".DS_Store"), "");
+    app("run9", "vet-api");
+    Files.writeString(runs.resolve("apps/run9/.DS_Store"), "");
+
+    assertThat(pruner.pruneRuns()).isZero();
+
+    assertThat(runs.resolve("apps/run7")).doesNotExist();
+    assertThat(runs.resolve("apps/run8")).doesNotExist();
+    assertThat(runs.resolve("apps/run9/vet-api")).exists();
+  }
+
+  @Test
+  void theRootItselfIsNotDeleted() throws IOException {
+    Files.createDirectories(work);
+    Files.writeString(work.resolve("f.txt"), "f");
+    assertThat(DiskPruner.delete(work, work.toAbsolutePath().normalize())).isFalse();
+    assertThat(work.resolve("f.txt")).exists();
+  }
+
+  @Test
   void nothingOutsideTheRootIsDeleted() {
     assertThat(DiskPruner.delete(outside, work)).isFalse();
     assertThat(DiskPruner.delete(work.resolve("../../outside"), work)).isFalse();

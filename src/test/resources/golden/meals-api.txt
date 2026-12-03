@@ -1,0 +1,3142 @@
+=== FILE: src/main/java/com/example/meals/model/Category.java
+package com.example.meals.model;
+
+/** The values of category. */
+public enum Category {
+    BREAKFAST,
+    LUNCH,
+    DINNER
+}
+
+=== FILE: src/main/java/com/example/meals/model/Unit.java
+package com.example.meals.model;
+
+/** The values of unit. */
+public enum Unit {
+    G,
+    ML,
+    PIECE
+}
+
+=== FILE: src/main/java/com/example/meals/model/EnumType.java
+package com.example.meals.model;
+
+/** The values of enum type. */
+public enum EnumType {
+    ROUND,
+    SQUARE
+}
+
+=== FILE: src/main/java/com/example/meals/model/Recipe.java
+package com.example.meals.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import lombok.Data;
+
+/** A recipe, stored in the recipes table. */
+@Data
+@Entity
+@jakarta.persistence.Table(name = "recipes")
+public class Recipe {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, unique = true)
+    private String title;
+
+    @Column(nullable = false)
+    private Integer servings;
+
+    private Integer prepMinutes;
+
+    @Enumerated(jakarta.persistence.EnumType.STRING)
+    private Category category;
+
+    private Boolean vegetarian;
+}
+
+=== FILE: src/main/java/com/example/meals/dto/RecipeDto.java
+package com.example.meals.dto;
+
+import com.example.meals.model.Category;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
+/** A recipe as the API reads and writes it; id is null in a request to create one. */
+public record RecipeDto(
+        Long id,
+        @NotBlank @Size(max = 255) String title,
+        @NotNull @Positive Integer servings,
+        @Positive Integer prepMinutes,
+        Category category,
+        Boolean vegetarian) {}
+
+=== FILE: src/main/java/com/example/meals/repository/RecipeRepository.java
+package com.example.meals.repository;
+
+import com.example.meals.model.Recipe;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes recipes. */
+public interface RecipeRepository extends JpaRepository<Recipe, Long> {
+
+    boolean existsByTitle(String title);
+
+    boolean existsByTitleAndIdNot(String title, Long id);
+}
+
+=== FILE: src/main/java/com/example/meals/service/RecipeRules.java
+package com.example.meals.service;
+
+import com.example.meals.model.Recipe;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a recipe, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class RecipeRules {
+
+    /**
+     * Checks a recipe before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Recipe before, Recipe after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/service/RecipeService.java
+package com.example.meals.service;
+
+import com.example.meals.dto.RecipeDto;
+import com.example.meals.model.Recipe;
+import com.example.meals.repository.IngredientRepository;
+import com.example.meals.repository.MealPlanRepository;
+import com.example.meals.repository.RecipeRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes recipes. */
+@Service
+@Transactional
+public class RecipeService {
+
+    private final RecipeRepository repository;
+    private final IngredientRepository ingredientRepository;
+    private final MealPlanRepository mealPlanRepository;
+    private final RecipeRules rules;
+
+    public RecipeService(
+            RecipeRepository repository,
+            IngredientRepository ingredientRepository,
+            MealPlanRepository mealPlanRepository,
+            RecipeRules rules) {
+        this.repository = repository;
+        this.ingredientRepository = ingredientRepository;
+        this.mealPlanRepository = mealPlanRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The recipes.
+     */
+    @Transactional(readOnly = true)
+    public List<RecipeDto> list() {
+        return repository.findAll().stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One recipe; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public RecipeDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a recipe. */
+    public RecipeDto create(RecipeDto dto) {
+        if (dto.title() != null && repository.existsByTitle(dto.title())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A recipe with this title exists");
+        }
+        Recipe entity = new Recipe();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a recipe's fields; 404 if there is none with this id. */
+    public RecipeDto update(Long id, RecipeDto dto) {
+        Recipe before = find(id);
+        if (dto.title() != null && repository.existsByTitleAndIdNot(dto.title(), id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A recipe with this title exists");
+        }
+        Recipe entity = new Recipe();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a recipe; 404 if there is none, 409 if other rows still refer to it. */
+    public void delete(Long id) {
+        Recipe entity = find(id);
+        if (ingredientRepository.existsByRecipeId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This recipe still has ingredients");
+        }
+        if (mealPlanRepository.existsByRecipeId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This recipe still has meal plans");
+        }
+        repository.delete(entity);
+    }
+
+    /** The stored recipe; 404 if there is none with this id. */
+    public Recipe find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Recipe " + id + " not found"));
+    }
+
+    /** The recipe as the API shows it. */
+    public RecipeDto toDto(Recipe entity) {
+        return new RecipeDto(
+                entity.getId(),
+                entity.getTitle(),
+                entity.getServings(),
+                entity.getPrepMinutes(),
+                entity.getCategory(),
+                entity.getVegetarian());
+    }
+
+    private void apply(RecipeDto dto, Recipe entity) {
+        entity.setTitle(dto.title());
+        entity.setServings(dto.servings());
+        entity.setPrepMinutes(dto.prepMinutes());
+        entity.setCategory(dto.category());
+        entity.setVegetarian(dto.vegetarian());
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/controller/RecipeController.java
+package com.example.meals.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.meals.dto.RecipeDto;
+import com.example.meals.service.RecipeService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for recipes at /api/recipes. */
+@RestController
+@Tag(name = "Recipe")
+@RequestMapping("/api/recipes")
+public class RecipeController {
+
+    private final RecipeService service;
+
+    public RecipeController(RecipeService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List recipes")
+    @GetMapping
+    public List<RecipeDto> list() {
+        return service.list();
+    }
+
+    @Operation(summary = "Get a recipe")
+    @ApiResponse(responseCode = "404", description = "No such recipe")
+    @GetMapping("/{id}")
+    public RecipeDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a recipe")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public RecipeDto create(@Valid @RequestBody RecipeDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a recipe")
+    @ApiResponse(responseCode = "404", description = "No such recipe")
+    @PutMapping("/{id}")
+    public RecipeDto update(@PathVariable("id") Long id, @Valid @RequestBody RecipeDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a recipe")
+    @ApiResponse(responseCode = "404", description = "No such recipe")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/service/RecipeServiceTest.java
+package com.example.meals.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.meals.dto.RecipeDto;
+import com.example.meals.model.Category;
+import com.example.meals.model.Recipe;
+import com.example.meals.repository.IngredientRepository;
+import com.example.meals.repository.MealPlanRepository;
+import com.example.meals.repository.RecipeRepository;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class RecipeServiceTest {
+
+    @Mock RecipeRepository repository;
+    @Mock IngredientRepository ingredientRepository;
+    @Mock MealPlanRepository mealPlanRepository;
+    @Mock RecipeRules rules;
+
+    private RecipeService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new RecipeService(repository, ingredientRepository, mealPlanRepository, rules);
+    }
+
+    private Recipe entity(Long id) {
+        Recipe entity = new Recipe();
+        entity.setId(id);
+        entity.setTitle("Title 1");
+        entity.setServings(1);
+        entity.setPrepMinutes(1);
+        entity.setCategory(Category.BREAKFAST);
+        entity.setVegetarian(true);
+        return entity;
+    }
+
+    private RecipeDto dto() {
+        return new RecipeDto(
+                null,
+                "Title 1",
+                1,
+                1,
+                Category.BREAKFAST,
+                true);
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list()).extracting(RecipeDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(repository.save(any(Recipe.class))).thenAnswer(call -> {
+            Recipe saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        RecipeDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Recipe.class));
+    }
+
+    @Test
+    void createRejectsDuplicateTitle() {
+        when(repository.existsByTitle("Title 1")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updateRejectsDuplicateTitle() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.existsByTitleAndIdNot("Title 1", 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.update(1L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.save(any(Recipe.class))).thenAnswer(call -> {
+            Recipe saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Recipe.class), any(Recipe.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Recipe entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteStillReferredToIsConflict() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(ingredientRepository.existsByRecipeId(1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/controller/RecipeControllerTest.java
+package com.example.meals.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.meals.dto.RecipeDto;
+import com.example.meals.model.Category;
+import com.example.meals.service.RecipeService;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(RecipeController.class)
+class RecipeControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private RecipeService service;
+
+    private RecipeDto dto(Long id) {
+        return new RecipeDto(
+                id,
+                "Title 1",
+                1,
+                1,
+                Category.BREAKFAST,
+                true);
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list()).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/recipes"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/recipes/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/recipes/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(RecipeDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/recipes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/recipes").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(RecipeDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/recipes/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/recipes/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/model/Ingredient.java
+package com.example.meals.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import java.math.BigDecimal;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
+
+/** A ingredient, stored in the ingredients table. */
+@Data
+@Entity
+@jakarta.persistence.Table(name = "ingredients")
+public class Ingredient {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "recipe_id")
+    private Recipe recipe;
+
+    @Column(nullable = false)
+    private String name;
+
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal quantity;
+
+    @Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(nullable = false)
+    private Unit unit;
+}
+
+=== FILE: src/main/java/com/example/meals/dto/IngredientDto.java
+package com.example.meals.dto;
+
+import com.example.meals.model.Unit;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+
+/** A ingredient as the API reads and writes it; id is null in a request to create one. */
+public record IngredientDto(
+        Long id,
+        @NotNull Long recipeId,
+        @NotBlank @Size(max = 255) String name,
+        @NotNull @Positive BigDecimal quantity,
+        @NotNull Unit unit) {}
+
+=== FILE: src/main/java/com/example/meals/repository/IngredientRepository.java
+package com.example.meals.repository;
+
+import com.example.meals.model.Ingredient;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes ingredients. */
+public interface IngredientRepository extends JpaRepository<Ingredient, Long> {
+
+    boolean existsByRecipeId(Long recipeId);
+}
+
+=== FILE: src/main/java/com/example/meals/service/IngredientRules.java
+package com.example.meals.service;
+
+import com.example.meals.model.Ingredient;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a ingredient, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class IngredientRules {
+
+    /**
+     * Checks a ingredient before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Ingredient before, Ingredient after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/service/IngredientService.java
+package com.example.meals.service;
+
+import com.example.meals.dto.IngredientDto;
+import com.example.meals.model.Ingredient;
+import com.example.meals.repository.IngredientRepository;
+import com.example.meals.repository.RecipeRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes ingredients. */
+@Service
+@Transactional
+public class IngredientService {
+
+    private final IngredientRepository repository;
+    private final RecipeRepository recipeRepository;
+    private final IngredientRules rules;
+
+    public IngredientService(
+            IngredientRepository repository,
+            RecipeRepository recipeRepository,
+            IngredientRules rules) {
+        this.repository = repository;
+        this.recipeRepository = recipeRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The ingredients, optionally only those of the given references.
+     */
+    @Transactional(readOnly = true)
+    public List<IngredientDto> list(Long recipeId) {
+        return repository.findAll().stream()
+                .filter(e -> recipeId == null
+                        || e.getRecipe() != null && recipeId.equals(e.getRecipe().getId()))
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One ingredient; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public IngredientDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a ingredient. */
+    public IngredientDto create(IngredientDto dto) {
+        Ingredient entity = new Ingredient();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a ingredient's fields; 404 if there is none with this id. */
+    public IngredientDto update(Long id, IngredientDto dto) {
+        Ingredient before = find(id);
+        Ingredient entity = new Ingredient();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a ingredient; 404 if there is none. */
+    public void delete(Long id) {
+        Ingredient entity = find(id);
+        repository.delete(entity);
+    }
+
+    /** The stored ingredient; 404 if there is none with this id. */
+    public Ingredient find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Ingredient " + id + " not found"));
+    }
+
+    /** The ingredient as the API shows it. */
+    public IngredientDto toDto(Ingredient entity) {
+        return new IngredientDto(
+                entity.getId(),
+                entity.getRecipe() == null ? null : entity.getRecipe().getId(),
+                entity.getName(),
+                entity.getQuantity(),
+                entity.getUnit());
+    }
+
+    private void apply(IngredientDto dto, Ingredient entity) {
+        entity.setRecipe(dto.recipeId() == null
+                ? null
+                : recipeRepository.findById(dto.recipeId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST, "Recipe " + dto.recipeId() + " not found")));
+        entity.setName(dto.name());
+        entity.setQuantity(dto.quantity());
+        entity.setUnit(dto.unit());
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/controller/IngredientController.java
+package com.example.meals.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.meals.dto.IngredientDto;
+import com.example.meals.service.IngredientService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for ingredients at /api/ingredients. */
+@RestController
+@Tag(name = "Ingredient")
+@RequestMapping("/api/ingredients")
+public class IngredientController {
+
+    private final IngredientService service;
+
+    public IngredientController(IngredientService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List ingredients")
+    @GetMapping
+    public List<IngredientDto> list(
+            @RequestParam(name = "recipeId", required = false) Long recipeId) {
+        return service.list(recipeId);
+    }
+
+    @Operation(summary = "Get an ingredient")
+    @ApiResponse(responseCode = "404", description = "No such ingredient")
+    @GetMapping("/{id}")
+    public IngredientDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create an ingredient")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public IngredientDto create(@Valid @RequestBody IngredientDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update an ingredient")
+    @ApiResponse(responseCode = "404", description = "No such ingredient")
+    @PutMapping("/{id}")
+    public IngredientDto update(@PathVariable("id") Long id, @Valid @RequestBody IngredientDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete an ingredient")
+    @ApiResponse(responseCode = "404", description = "No such ingredient")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/service/IngredientServiceTest.java
+package com.example.meals.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.meals.dto.IngredientDto;
+import com.example.meals.model.Ingredient;
+import com.example.meals.model.Recipe;
+import com.example.meals.model.Unit;
+import com.example.meals.repository.IngredientRepository;
+import com.example.meals.repository.RecipeRepository;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class IngredientServiceTest {
+
+    @Mock IngredientRepository repository;
+    @Mock RecipeRepository recipeRepository;
+    @Mock IngredientRules rules;
+
+    private IngredientService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new IngredientService(repository, recipeRepository, rules);
+    }
+
+    private Ingredient entity(Long id) {
+        Ingredient entity = new Ingredient();
+        entity.setId(id);
+        Recipe recipeRef = new Recipe();
+        recipeRef.setId(1L);
+        entity.setRecipe(recipeRef);
+        entity.setName("Name 1");
+        entity.setQuantity(BigDecimal.valueOf(15, 1));
+        entity.setUnit(Unit.G);
+        return entity;
+    }
+
+    private IngredientDto dto() {
+        return new IngredientDto(
+                null,
+                1L,
+                "Name 1",
+                BigDecimal.valueOf(15, 1),
+                Unit.G);
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(null)).extracting(IngredientDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void listsByRecipe() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(1L)).hasSize(1);
+        assertThat(service.list(2L)).isEmpty();
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(recipeRepository.findById(1L)).thenReturn(Optional.of(new Recipe()));
+        when(repository.save(any(Ingredient.class))).thenAnswer(call -> {
+            Ingredient saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        IngredientDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Ingredient.class));
+    }
+
+    @Test
+    void createWithMissingRecipeIsBadRequest() {
+        when(recipeRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(recipeRepository.findById(1L)).thenReturn(Optional.of(new Recipe()));
+        when(repository.save(any(Ingredient.class))).thenAnswer(call -> {
+            Ingredient saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Ingredient.class), any(Ingredient.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Ingredient entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/controller/IngredientControllerTest.java
+package com.example.meals.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.meals.dto.IngredientDto;
+import com.example.meals.model.Unit;
+import com.example.meals.service.IngredientService;
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(IngredientController.class)
+class IngredientControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private IngredientService service;
+
+    private IngredientDto dto(Long id) {
+        return new IngredientDto(
+                id,
+                1L,
+                "Name 1",
+                BigDecimal.valueOf(15, 1),
+                Unit.G);
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list(null)).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/ingredients"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void listsByRecipe() throws Exception {
+        when(service.list(eq(1L))).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/ingredients").param("recipeId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/ingredients/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/ingredients/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(IngredientDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/ingredients")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/ingredients").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(IngredientDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/ingredients/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/ingredients/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/model/MealPlan.java
+package com.example.meals.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
+
+/** A meal plan, stored in the meal_plans table. */
+@Data
+@Entity
+@jakarta.persistence.Table(name = "meal_plans")
+public class MealPlan {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private LocalDate dateValue;
+
+    @Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(nullable = false)
+    private Category slot;
+
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "recipe_id")
+    private Recipe recipe;
+
+    private LocalDateTime at;
+
+    @Column(length = 4000)
+    private String notes;
+}
+
+=== FILE: src/main/java/com/example/meals/dto/MealPlanDto.java
+package com.example.meals.dto;
+
+import com.example.meals.model.Category;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/** A meal plan as the API reads and writes it; id is null in a request to create one. */
+public record MealPlanDto(
+        Long id,
+        @NotNull LocalDate dateValue,
+        @NotNull Category slot,
+        @NotNull Long recipeId,
+        LocalDateTime at,
+        @Size(max = 4000) String notes) {}
+
+=== FILE: src/main/java/com/example/meals/repository/MealPlanRepository.java
+package com.example.meals.repository;
+
+import com.example.meals.model.MealPlan;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes meal plans. */
+public interface MealPlanRepository extends JpaRepository<MealPlan, Long> {
+
+    boolean existsByRecipeId(Long recipeId);
+}
+
+=== FILE: src/main/java/com/example/meals/service/MealPlanRules.java
+package com.example.meals.service;
+
+import com.example.meals.model.MealPlan;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a meal plan, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class MealPlanRules {
+
+    /**
+     * Checks a meal plan before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(MealPlan before, MealPlan after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/service/MealPlanService.java
+package com.example.meals.service;
+
+import com.example.meals.dto.MealPlanDto;
+import com.example.meals.model.MealPlan;
+import com.example.meals.repository.MealPlanRepository;
+import com.example.meals.repository.RecipeRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes meal plans. */
+@Service
+@Transactional
+public class MealPlanService {
+
+    private final MealPlanRepository repository;
+    private final RecipeRepository recipeRepository;
+    private final MealPlanRules rules;
+
+    public MealPlanService(
+            MealPlanRepository repository,
+            RecipeRepository recipeRepository,
+            MealPlanRules rules) {
+        this.repository = repository;
+        this.recipeRepository = recipeRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The meal plans, optionally only those of the given references.
+     */
+    @Transactional(readOnly = true)
+    public List<MealPlanDto> list(Long recipeId) {
+        return repository.findAll().stream()
+                .filter(e -> recipeId == null
+                        || e.getRecipe() != null && recipeId.equals(e.getRecipe().getId()))
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One meal plan; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public MealPlanDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a meal plan. */
+    public MealPlanDto create(MealPlanDto dto) {
+        MealPlan entity = new MealPlan();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a meal plan's fields; 404 if there is none with this id. */
+    public MealPlanDto update(Long id, MealPlanDto dto) {
+        MealPlan before = find(id);
+        MealPlan entity = new MealPlan();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a meal plan; 404 if there is none. */
+    public void delete(Long id) {
+        MealPlan entity = find(id);
+        repository.delete(entity);
+    }
+
+    /** The stored meal plan; 404 if there is none with this id. */
+    public MealPlan find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Meal plan " + id + " not found"));
+    }
+
+    /** The meal plan as the API shows it. */
+    public MealPlanDto toDto(MealPlan entity) {
+        return new MealPlanDto(
+                entity.getId(),
+                entity.getDateValue(),
+                entity.getSlot(),
+                entity.getRecipe() == null ? null : entity.getRecipe().getId(),
+                entity.getAt(),
+                entity.getNotes());
+    }
+
+    private void apply(MealPlanDto dto, MealPlan entity) {
+        entity.setDateValue(dto.dateValue());
+        entity.setSlot(dto.slot());
+        entity.setRecipe(dto.recipeId() == null
+                ? null
+                : recipeRepository.findById(dto.recipeId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST, "Recipe " + dto.recipeId() + " not found")));
+        entity.setAt(dto.at());
+        entity.setNotes(dto.notes());
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/controller/MealPlanController.java
+package com.example.meals.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.meals.dto.MealPlanDto;
+import com.example.meals.service.MealPlanService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for meal plans at /api/meal-plans. */
+@RestController
+@Tag(name = "Meal plan")
+@RequestMapping("/api/meal-plans")
+public class MealPlanController {
+
+    private final MealPlanService service;
+
+    public MealPlanController(MealPlanService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List meal plans")
+    @GetMapping
+    public List<MealPlanDto> list(
+            @RequestParam(name = "recipeId", required = false) Long recipeId) {
+        return service.list(recipeId);
+    }
+
+    @Operation(summary = "Get a meal plan")
+    @ApiResponse(responseCode = "404", description = "No such meal plan")
+    @GetMapping("/{id}")
+    public MealPlanDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a meal plan")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public MealPlanDto create(@Valid @RequestBody MealPlanDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a meal plan")
+    @ApiResponse(responseCode = "404", description = "No such meal plan")
+    @PutMapping("/{id}")
+    public MealPlanDto update(@PathVariable("id") Long id, @Valid @RequestBody MealPlanDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a meal plan")
+    @ApiResponse(responseCode = "404", description = "No such meal plan")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/service/MealPlanServiceTest.java
+package com.example.meals.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.meals.dto.MealPlanDto;
+import com.example.meals.model.Category;
+import com.example.meals.model.MealPlan;
+import com.example.meals.model.Recipe;
+import com.example.meals.repository.MealPlanRepository;
+import com.example.meals.repository.RecipeRepository;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class MealPlanServiceTest {
+
+    @Mock MealPlanRepository repository;
+    @Mock RecipeRepository recipeRepository;
+    @Mock MealPlanRules rules;
+
+    private MealPlanService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new MealPlanService(repository, recipeRepository, rules);
+    }
+
+    private MealPlan entity(Long id) {
+        MealPlan entity = new MealPlan();
+        entity.setId(id);
+        entity.setDateValue(LocalDate.now().plusDays(1));
+        entity.setSlot(Category.BREAKFAST);
+        Recipe recipeRef = new Recipe();
+        recipeRef.setId(1L);
+        entity.setRecipe(recipeRef);
+        entity.setAt(LocalDateTime.now().plusDays(1).withNano(0));
+        entity.setNotes("Notes text 1");
+        return entity;
+    }
+
+    private MealPlanDto dto() {
+        return new MealPlanDto(
+                null,
+                LocalDate.now().plusDays(1),
+                Category.BREAKFAST,
+                1L,
+                LocalDateTime.now().plusDays(1).withNano(0),
+                "Notes text 1");
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(null)).extracting(MealPlanDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void listsByRecipe() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(1L)).hasSize(1);
+        assertThat(service.list(2L)).isEmpty();
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(recipeRepository.findById(1L)).thenReturn(Optional.of(new Recipe()));
+        when(repository.save(any(MealPlan.class))).thenAnswer(call -> {
+            MealPlan saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        MealPlanDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(MealPlan.class));
+    }
+
+    @Test
+    void createWithMissingRecipeIsBadRequest() {
+        when(recipeRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(recipeRepository.findById(1L)).thenReturn(Optional.of(new Recipe()));
+        when(repository.save(any(MealPlan.class))).thenAnswer(call -> {
+            MealPlan saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(MealPlan.class), any(MealPlan.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        MealPlan entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/controller/MealPlanControllerTest.java
+package com.example.meals.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.meals.dto.MealPlanDto;
+import com.example.meals.model.Category;
+import com.example.meals.service.MealPlanService;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(MealPlanController.class)
+class MealPlanControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private MealPlanService service;
+
+    private MealPlanDto dto(Long id) {
+        return new MealPlanDto(
+                id,
+                LocalDate.now().plusDays(1),
+                Category.BREAKFAST,
+                1L,
+                LocalDateTime.now().plusDays(1).withNano(0),
+                "Notes text 1");
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list(null)).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/meal-plans"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void listsByRecipe() throws Exception {
+        when(service.list(eq(1L))).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/meal-plans").param("recipeId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/meal-plans/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/meal-plans/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(MealPlanDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/meal-plans")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/meal-plans").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(MealPlanDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/meal-plans/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/meal-plans/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/model/Table.java
+package com.example.meals.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import lombok.Data;
+
+/** A table, stored in the tables table. */
+@Data
+@Entity
+@jakarta.persistence.Table(name = "tables")
+public class Table {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(unique = true)
+    private Integer order;
+
+    @Enumerated(jakarta.persistence.EnumType.STRING)
+    private EnumType kind;
+
+    private String column;
+}
+
+=== FILE: src/main/java/com/example/meals/dto/TableDto.java
+package com.example.meals.dto;
+
+import com.example.meals.model.EnumType;
+import jakarta.validation.constraints.Size;
+
+/** A table as the API reads and writes it; id is null in a request to create one. */
+public record TableDto(
+        Long id,
+        Integer order,
+        EnumType kind,
+        @Size(max = 255) String column) {}
+
+=== FILE: src/main/java/com/example/meals/repository/TableRepository.java
+package com.example.meals.repository;
+
+import com.example.meals.model.Table;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes tables. */
+public interface TableRepository extends JpaRepository<Table, Long> {
+
+    boolean existsByOrder(Integer order);
+
+    boolean existsByOrderAndIdNot(Integer order, Long id);
+}
+
+=== FILE: src/main/java/com/example/meals/service/TableRules.java
+package com.example.meals.service;
+
+import com.example.meals.model.Table;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a table, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class TableRules {
+
+    /**
+     * Checks a table before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Table before, Table after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/service/TableService.java
+package com.example.meals.service;
+
+import com.example.meals.dto.TableDto;
+import com.example.meals.model.Table;
+import com.example.meals.repository.TableRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes tables. */
+@Service
+@Transactional
+public class TableService {
+
+    private final TableRepository repository;
+    private final TableRules rules;
+
+    public TableService(
+            TableRepository repository,
+            TableRules rules) {
+        this.repository = repository;
+        this.rules = rules;
+    }
+
+    /**
+     * The tables.
+     */
+    @Transactional(readOnly = true)
+    public List<TableDto> list() {
+        return repository.findAll().stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One table; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public TableDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a table. */
+    public TableDto create(TableDto dto) {
+        if (dto.order() != null && repository.existsByOrder(dto.order())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A table with this order exists");
+        }
+        Table entity = new Table();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a table's fields; 404 if there is none with this id. */
+    public TableDto update(Long id, TableDto dto) {
+        Table before = find(id);
+        if (dto.order() != null && repository.existsByOrderAndIdNot(dto.order(), id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A table with this order exists");
+        }
+        Table entity = new Table();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a table; 404 if there is none. */
+    public void delete(Long id) {
+        Table entity = find(id);
+        repository.delete(entity);
+    }
+
+    /** The stored table; 404 if there is none with this id. */
+    public Table find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Table " + id + " not found"));
+    }
+
+    /** The table as the API shows it. */
+    public TableDto toDto(Table entity) {
+        return new TableDto(
+                entity.getId(),
+                entity.getOrder(),
+                entity.getKind(),
+                entity.getColumn());
+    }
+
+    private void apply(TableDto dto, Table entity) {
+        entity.setOrder(dto.order());
+        entity.setKind(dto.kind());
+        entity.setColumn(dto.column());
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/controller/TableController.java
+package com.example.meals.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.meals.dto.TableDto;
+import com.example.meals.service.TableService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for tables at /api/tables. */
+@RestController
+@Tag(name = "Table")
+@RequestMapping("/api/tables")
+public class TableController {
+
+    private final TableService service;
+
+    public TableController(TableService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List tables")
+    @GetMapping
+    public List<TableDto> list() {
+        return service.list();
+    }
+
+    @Operation(summary = "Get a table")
+    @ApiResponse(responseCode = "404", description = "No such table")
+    @GetMapping("/{id}")
+    public TableDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a table")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public TableDto create(@Valid @RequestBody TableDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a table")
+    @ApiResponse(responseCode = "404", description = "No such table")
+    @PutMapping("/{id}")
+    public TableDto update(@PathVariable("id") Long id, @Valid @RequestBody TableDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a table")
+    @ApiResponse(responseCode = "404", description = "No such table")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/service/TableServiceTest.java
+package com.example.meals.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.meals.dto.TableDto;
+import com.example.meals.model.EnumType;
+import com.example.meals.model.Table;
+import com.example.meals.repository.TableRepository;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class TableServiceTest {
+
+    @Mock TableRepository repository;
+    @Mock TableRules rules;
+
+    private TableService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new TableService(repository, rules);
+    }
+
+    private Table entity(Long id) {
+        Table entity = new Table();
+        entity.setId(id);
+        entity.setOrder(1);
+        entity.setKind(EnumType.ROUND);
+        entity.setColumn("Column 1");
+        return entity;
+    }
+
+    private TableDto dto() {
+        return new TableDto(
+                null,
+                1,
+                EnumType.ROUND,
+                "Column 1");
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list()).extracting(TableDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(repository.save(any(Table.class))).thenAnswer(call -> {
+            Table saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        TableDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Table.class));
+    }
+
+    @Test
+    void createRejectsDuplicateOrder() {
+        when(repository.existsByOrder(1)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updateRejectsDuplicateOrder() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.existsByOrderAndIdNot(1, 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.update(1L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.save(any(Table.class))).thenAnswer(call -> {
+            Table saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Table.class), any(Table.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Table entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/controller/TableControllerTest.java
+package com.example.meals.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.meals.dto.TableDto;
+import com.example.meals.model.EnumType;
+import com.example.meals.service.TableService;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(TableController.class)
+class TableControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private TableService service;
+
+    private TableDto dto(Long id) {
+        return new TableDto(
+                id,
+                1,
+                EnumType.ROUND,
+                "Column 1");
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list()).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/tables"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/tables/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/tables/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(TableDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/tables")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(TableDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/tables/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/tables/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/model/Person.java
+package com.example.meals.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
+
+/** A person, stored in the people table. */
+@Data
+@Entity
+@jakarta.persistence.Table(name = "people")
+public class Person {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(unique = true)
+    private String email;
+
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @ManyToOne
+    @JoinColumn(name = "manager_id")
+    private Person manager;
+}
+
+=== FILE: src/main/java/com/example/meals/dto/PersonDto.java
+package com.example.meals.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Size;
+
+/** A person as the API reads and writes it; id is null in a request to create one. */
+public record PersonDto(
+        Long id,
+        @Email @Size(max = 255) String email,
+        Long managerId) {}
+
+=== FILE: src/main/java/com/example/meals/repository/PersonRepository.java
+package com.example.meals.repository;
+
+import com.example.meals.model.Person;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes people. */
+public interface PersonRepository extends JpaRepository<Person, Long> {
+
+    boolean existsByEmail(String email);
+
+    boolean existsByEmailAndIdNot(String email, Long id);
+
+    boolean existsByManagerId(Long managerId);
+}
+
+=== FILE: src/main/java/com/example/meals/service/PersonRules.java
+package com.example.meals.service;
+
+import com.example.meals.model.Person;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a person, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class PersonRules {
+
+    /**
+     * Checks a person before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Person before, Person after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/service/PersonService.java
+package com.example.meals.service;
+
+import com.example.meals.dto.PersonDto;
+import com.example.meals.model.Person;
+import com.example.meals.repository.PersonRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes people. */
+@Service
+@Transactional
+public class PersonService {
+
+    private final PersonRepository repository;
+    private final PersonRules rules;
+
+    public PersonService(
+            PersonRepository repository,
+            PersonRules rules) {
+        this.repository = repository;
+        this.rules = rules;
+    }
+
+    /**
+     * The people, optionally only those of the given references.
+     */
+    @Transactional(readOnly = true)
+    public List<PersonDto> list(Long managerId) {
+        return repository.findAll().stream()
+                .filter(e -> managerId == null
+                        || e.getManager() != null && managerId.equals(e.getManager().getId()))
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One person; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public PersonDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a person. */
+    public PersonDto create(PersonDto dto) {
+        if (dto.email() != null && repository.existsByEmail(dto.email())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A person with this email exists");
+        }
+        Person entity = new Person();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a person's fields; 404 if there is none with this id. */
+    public PersonDto update(Long id, PersonDto dto) {
+        Person before = find(id);
+        if (dto.email() != null && repository.existsByEmailAndIdNot(dto.email(), id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A person with this email exists");
+        }
+        Person entity = new Person();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a person; 404 if there is none, 409 if other rows still refer to it. */
+    public void delete(Long id) {
+        Person entity = find(id);
+        if (repository.existsByManagerId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This person still has people");
+        }
+        repository.delete(entity);
+    }
+
+    /** The stored person; 404 if there is none with this id. */
+    public Person find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Person " + id + " not found"));
+    }
+
+    /** The person as the API shows it. */
+    public PersonDto toDto(Person entity) {
+        return new PersonDto(
+                entity.getId(),
+                entity.getEmail(),
+                entity.getManager() == null ? null : entity.getManager().getId());
+    }
+
+    private void apply(PersonDto dto, Person entity) {
+        entity.setEmail(dto.email());
+        entity.setManager(dto.managerId() == null
+                ? null
+                : repository.findById(dto.managerId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST, "Person " + dto.managerId() + " not found")));
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/controller/PersonController.java
+package com.example.meals.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.meals.dto.PersonDto;
+import com.example.meals.service.PersonService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for people at /api/people. */
+@RestController
+@Tag(name = "Person")
+@RequestMapping("/api/people")
+public class PersonController {
+
+    private final PersonService service;
+
+    public PersonController(PersonService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List people")
+    @GetMapping
+    public List<PersonDto> list(
+            @RequestParam(name = "managerId", required = false) Long managerId) {
+        return service.list(managerId);
+    }
+
+    @Operation(summary = "Get a person")
+    @ApiResponse(responseCode = "404", description = "No such person")
+    @GetMapping("/{id}")
+    public PersonDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a person")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public PersonDto create(@Valid @RequestBody PersonDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a person")
+    @ApiResponse(responseCode = "404", description = "No such person")
+    @PutMapping("/{id}")
+    public PersonDto update(@PathVariable("id") Long id, @Valid @RequestBody PersonDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a person")
+    @ApiResponse(responseCode = "404", description = "No such person")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/service/PersonServiceTest.java
+package com.example.meals.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.meals.dto.PersonDto;
+import com.example.meals.model.Person;
+import com.example.meals.repository.PersonRepository;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class PersonServiceTest {
+
+    @Mock PersonRepository repository;
+    @Mock PersonRules rules;
+
+    private PersonService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new PersonService(repository, rules);
+    }
+
+    private Person entity(Long id) {
+        Person entity = new Person();
+        entity.setId(id);
+        entity.setEmail("person1@example.com");
+        Person managerRef = new Person();
+        managerRef.setId(1L);
+        entity.setManager(managerRef);
+        return entity;
+    }
+
+    private PersonDto dto() {
+        return new PersonDto(
+                null,
+                "person1@example.com",
+                1L);
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(null)).extracting(PersonDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void listsByManager() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(1L)).hasSize(1);
+        assertThat(service.list(2L)).isEmpty();
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(new Person()));
+        when(repository.save(any(Person.class))).thenAnswer(call -> {
+            Person saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        PersonDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Person.class));
+    }
+
+    @Test
+    void createRejectsDuplicateEmail() {
+        when(repository.existsByEmail("person1@example.com")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void updateRejectsDuplicateEmail() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.existsByEmailAndIdNot("person1@example.com", 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.update(1L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void createWithMissingManagerIsBadRequest() {
+        when(repository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.findById(1L)).thenReturn(Optional.of(new Person()));
+        when(repository.save(any(Person.class))).thenAnswer(call -> {
+            Person saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Person.class), any(Person.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Person entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteStillReferredToIsConflict() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.existsByManagerId(1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/controller/PersonControllerTest.java
+package com.example.meals.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.meals.dto.PersonDto;
+import com.example.meals.service.PersonService;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(PersonController.class)
+class PersonControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private PersonService service;
+
+    private PersonDto dto(Long id) {
+        return new PersonDto(
+                id,
+                "person1@example.com",
+                1L);
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list(null)).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/people"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void listsByManager() throws Exception {
+        when(service.list(eq(1L))).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/people").param("managerId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/people/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/people/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(PersonDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/people")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(PersonDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/people/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/people/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/exception/ApiExceptionHandler.java
+package com.example.meals.exception;
+
+import java.util.stream.Collectors;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Turns the API's errors into {"status": 404, "message": "..."} JSON. */
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    /**
+     * An error as the API returns it.
+     *
+     * @param status the HTTP status
+     * @param message what went wrong, for the user
+     */
+    public record ApiError(int status, String message) {}
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiError> status(ResponseStatusException e) {
+        int status = e.getStatusCode().value();
+        String message = e.getReason() == null ? e.getMessage() : e.getReason();
+        return ResponseEntity.status(status).body(new ApiError(status, message));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiError> invalid(MethodArgumentNotValidException e) {
+        String message = e.getBindingResult().getFieldErrors().stream()
+                .map(f -> f.getField() + " " + f.getDefaultMessage())
+                .sorted()
+                .collect(Collectors.joining("; "));
+        return ResponseEntity.badRequest().body(new ApiError(400, message));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException e) {
+        return ResponseEntity.badRequest()
+                .body(new ApiError(400, "The request body is not valid for this resource"));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> conflict(DataIntegrityViolationException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ApiError(409, "The change conflicts with other data"));
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/exception/ApiExceptionHandlerTest.java
+package com.example.meals.exception;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.web.server.ResponseStatusException;
+
+class ApiExceptionHandlerTest {
+
+    private final ApiExceptionHandler handler = new ApiExceptionHandler();
+
+    @Test
+    void statusKeepsTheReason() {
+        var answer = handler.status(new ResponseStatusException(HttpStatus.CONFLICT, "Taken"));
+        assertThat(answer.getStatusCode().value()).isEqualTo(409);
+        assertThat(answer.getBody().message()).isEqualTo("Taken");
+    }
+
+    @Test
+    void statusWithoutReason() {
+        var answer = handler.status(new ResponseStatusException(HttpStatus.NOT_FOUND));
+        assertThat(answer.getBody().status()).isEqualTo(404);
+    }
+
+    @Test
+    void unreadableIsBadRequest() {
+        var answer = handler.unreadable(
+                new HttpMessageNotReadableException("x", new MockHttpInputMessage(new byte[0])));
+        assertThat(answer.getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void integrityIsConflict() {
+        var answer = handler.conflict(new DataIntegrityViolationException("x"));
+        assertThat(answer.getStatusCode().value()).isEqualTo(409);
+    }
+}
+
+=== FILE: src/main/java/com/example/meals/config/DataSeeder.java
+package com.example.meals.config;
+
+import com.example.meals.model.Category;
+import com.example.meals.model.EnumType;
+import com.example.meals.model.Ingredient;
+import com.example.meals.model.MealPlan;
+import com.example.meals.model.Person;
+import com.example.meals.model.Recipe;
+import com.example.meals.model.Table;
+import com.example.meals.model.Unit;
+import com.example.meals.repository.IngredientRepository;
+import com.example.meals.repository.MealPlanRepository;
+import com.example.meals.repository.PersonRepository;
+import com.example.meals.repository.RecipeRepository;
+import com.example.meals.repository.TableRepository;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.stereotype.Component;
+
+/** Seeds a few rows of every entity when the database starts empty. */
+@Component
+public class DataSeeder implements CommandLineRunner {
+
+    private static final int ROWS = 3;
+
+    private final RecipeRepository recipeRepository;
+    private final IngredientRepository ingredientRepository;
+    private final MealPlanRepository mealPlanRepository;
+    private final TableRepository tableRepository;
+    private final PersonRepository personRepository;
+
+    public DataSeeder(
+            RecipeRepository recipeRepository,
+            IngredientRepository ingredientRepository,
+            MealPlanRepository mealPlanRepository,
+            TableRepository tableRepository,
+            PersonRepository personRepository) {
+        this.recipeRepository = recipeRepository;
+        this.ingredientRepository = ingredientRepository;
+        this.mealPlanRepository = mealPlanRepository;
+        this.tableRepository = tableRepository;
+        this.personRepository = personRepository;
+    }
+
+    @Override
+    public void run(String... args) {
+        if (recipeRepository.count() > 0) {
+            return;
+        }
+        List<Recipe> recipes = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Recipe row = new Recipe();
+            row.setTitle("Recipe " + i);
+            row.setServings(i);
+            row.setPrepMinutes(i);
+            row.setCategory(Category.values()[(i - 1) % Category.values().length]);
+            row.setVegetarian(i % 2 == 1);
+            recipes.add(recipeRepository.save(row));
+        }
+        List<Ingredient> ingredients = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Ingredient row = new Ingredient();
+            row.setRecipe(recipes.get((i - 1) % recipes.size()));
+            row.setName("Ingredient " + i);
+            row.setQuantity(BigDecimal.valueOf(i * 10L + 5, 1));
+            row.setUnit(Unit.values()[(i - 1) % Unit.values().length]);
+            ingredients.add(ingredientRepository.save(row));
+        }
+        List<MealPlan> mealPlans = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            MealPlan row = new MealPlan();
+            row.setDateValue(LocalDate.now().plusDays(i));
+            row.setSlot(Category.values()[(i - 1) % Category.values().length]);
+            row.setRecipe(recipes.get((i - 1) % recipes.size()));
+            row.setAt(LocalDateTime.now().plusDays(i).withHour(9).withMinute(0).withSecond(0).withNano(0));
+            row.setNotes("Notes for meal plan " + i);
+            mealPlans.add(mealPlanRepository.save(row));
+        }
+        List<Table> tables = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Table row = new Table();
+            row.setOrder(i);
+            row.setKind(EnumType.values()[(i - 1) % EnumType.values().length]);
+            row.setColumn("Table " + i);
+            tables.add(tableRepository.save(row));
+        }
+        List<Person> people = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Person row = new Person();
+            row.setEmail("person" + i + "@example.com");
+            people.add(personRepository.save(row));
+        }
+    }
+}
+
+=== FILE: src/test/java/com/example/meals/OpenApiPathsTest.java
+package com.example.meals;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+
+/** Every entity's CRUD is documented in the OpenAPI spec. */
+@SpringBootTest
+@AutoConfigureMockMvc
+class OpenApiPathsTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Test
+    void everyEntityIsDocumented() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/recipes'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/recipes/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/ingredients'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/ingredients/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/meal-plans'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/meal-plans/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/tables'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/tables/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/people'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/people/{id}'].delete").exists())
+                ;
+    }
+}
+
+=== FILE: docs/README.md
+# meals-api
+
+Meals
+
+**Stack:** Spring Boot 4.2.0 on Java 21, built with Gradle; Spring Data JPA on an in-memory H2 database.
+
+<!-- git-agent:run start -->
+## Run it
+
+```bash
+./gradlew bootRun   # http://localhost:8180
+./gradlew test      # the tests
+./gradlew build     # compile, tests and the coverage gate, then the jar in build/libs
+```
+
+Needs a JDK for Gradle; the wrapper downloads Gradle itself. `./gradlew build` fails unless the tests cover at least 80% of lines (JaCoCo). The H2 database lives in memory: data is reset at each start. Swagger UI: http://localhost:8180/swagger-ui.html (the spec: /v3/api-docs).
+
+The API is described by `openapi.yaml`, which meals-app has too: change it with the code, in both repos.
+
+<!-- git-agent:run end -->
+
+<!-- git-agent:entities start -->
+## Entities
+
+| Entity | What it is for | Fields |
+|---|---|---|
+| Recipe |  | title string required unique, servings int required positive, prepMinutes int positive, category Category [BREAKFAST, LUNCH, DINNER], vegetarian boolean |
+| Ingredient |  | recipe → Recipe required, name string required, quantity decimal required positive, unit Unit [G, ML, PIECE] required |
+| MealPlan |  | dateValue date required, slot Category [BREAKFAST, LUNCH, DINNER] required, recipe → Recipe required, at datetime, notes text |
+| Table |  | order int unique, kind EnumType [ROUND, SQUARE], column string |
+| Person |  | email email unique, manager → Person |
+
+<!-- git-agent:entities end -->
+
+<!-- git-agent:endpoints start -->
+## Endpoints
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/ingredients` | List |
+| POST | `/api/ingredients` | Create |
+| GET | `/api/ingredients/{id}` | Get |
+| PUT | `/api/ingredients/{id}` | Update |
+| DELETE | `/api/ingredients/{id}` | Delete |
+| GET | `/api/meal-plans` | List |
+| POST | `/api/meal-plans` | Create |
+| GET | `/api/meal-plans/{id}` | Get |
+| PUT | `/api/meal-plans/{id}` | Update |
+| DELETE | `/api/meal-plans/{id}` | Delete |
+| GET | `/api/people` | List |
+| POST | `/api/people` | Create |
+| GET | `/api/people/{id}` | Get |
+| PUT | `/api/people/{id}` | Update |
+| DELETE | `/api/people/{id}` | Delete |
+| GET | `/api/recipes` | List |
+| POST | `/api/recipes` | Create |
+| GET | `/api/recipes/{id}` | Get |
+| PUT | `/api/recipes/{id}` | Update |
+| DELETE | `/api/recipes/{id}` | Delete |
+| GET | `/api/tables` | List |
+| POST | `/api/tables` | Create |
+| GET | `/api/tables/{id}` | Get |
+| PUT | `/api/tables/{id}` | Update |
+| DELETE | `/api/tables/{id}` | Delete |
+
+<!-- git-agent:endpoints end -->
+
+Generated by git-agent's `create_app`; the blocks marked `git-agent:` are rewritten by `enhance_app`, the rest is yours to edit.
+
+=== FILE: docs/CLAUDE.md
+# meals-api
+
+Meals
+
+Stack: Spring Boot 4.2.0 on Java 21, built with Gradle; Spring Data JPA on an in-memory H2 database. How to run it: README.md.
+
+<!-- git-agent:commands start -->
+## Build and test
+
+- `./gradlew build`: compile (Spotless formats first), tests, and the coverage gate: at least 80% of lines.
+- `./gradlew test --tests '*ServiceTest'` runs the matching test classes.
+
+<!-- git-agent:commands end -->
+
+<!-- git-agent:layout start -->
+## Layout
+
+- `com.example.meals` — Application
+- `config/`: configuration: CORS for the dev server, the startup data seeder — CorsConfig, DataSeeder, OpenApiConfig
+- `controller/`: REST controllers under `/api` — IngredientController, MealPlanController, PersonController, RecipeController, TableController
+- `dto/`: the API's request and response records — IngredientDto, MealPlanDto, PersonDto, RecipeDto, TableDto
+- `exception/`: error handling: errors as `{status, message}` JSON — ApiExceptionHandler
+- `model/`: JPA entities and enums — Category, EnumType, Ingredient, MealPlan, Person, Recipe, Table, Unit
+- `repository/`: Spring Data repositories — IngredientRepository, MealPlanRepository, PersonRepository, RecipeRepository, TableRepository
+- `service/`: business logic — IngredientRules, IngredientService, MealPlanRules, MealPlanService, PersonRules, PersonService, RecipeRules, RecipeService, TableRules, TableService
+- Tests mirror these packages under `src/test/java`.
+
+<!-- git-agent:layout end -->
+
+<!-- git-agent:conventions start -->
+## Conventions
+
+- Everything is in the package `com.example.meals`; use no library the build file doesn't have.
+- Spotless (google-java-format) reformats the code before every compile and never fails the build: don't hand-format.
+- Lombok wherever it fits; entities are `@Data`, with references left out of toString/equals. DTOs are Java records.
+- Business rules go in `service/<Entity>Rules.check(before, after)`, which the service calls before every save (`before` is null when creating); refuse with `ResponseStatusException` (400 or 409) and a message for the user.
+- Throw `ResponseStatusException` for errors; `ApiExceptionHandler` turns it into `{status, message}` JSON.
+- `config/DataSeeder` puts sample rows in the in-memory database at startup.
+- Tests: JUnit 5, Mockito and AssertJ. Controller tests are `@WebMvcTest` with `@MockitoBean` services and Spring's `ObjectMapper` (autowired, so dates work), never `new ObjectMapper()`; a stub throws what the service throws.
+- Spring Boot 4: `@WebMvcTest`/`@AutoConfigureMockMvc` are in `org.springframework.boot.webmvc.test.autoconfigure`, `@DataJpaTest` in `org.springframework.boot.data.jpa.test.autoconfigure`, but `MockMvcRequestBuilders` and `MockMvcResultMatchers` stay in `org.springframework.test.web.servlet.request` and `.result`; there is no `@MockBean` or `TestRestTemplate`. JSON is Jackson 3: `tools.jackson.databind.ObjectMapper`, `JacksonException` (unchecked); the annotations stay in `com.fasterxml.jackson.annotation`.
+- Don't edit `gradlew` or `gradle/wrapper/`.
+- `openapi.yaml` is the API contract, shared with meals-app: change `openapi.yaml` and meals-app together.
+
+<!-- git-agent:conventions end -->
+
+The blocks marked `git-agent:` are rewritten by git-agent's `enhance_app`; write your own notes outside them.
+

@@ -386,4 +386,73 @@ class BuildScoreTest {
     assertThat(hidden.progressedFrom(syntax)).isTrue();
     assertThat(syntax.progressedFrom(hidden)).isFalse();
   }
+
+  @Test
+  void gradleTestsAloneMeanSetupWorks() {
+    BuildScore s = failed("5 tests completed, 2 failed\nCould not find x.y:z:1.0\n");
+    assertThat(s.stage()).isEqualTo(BuildScore.LATER);
+    assertThat(s.errors()).isEqualTo(2);
+  }
+
+  @Test
+  void failingTestsBeforeAShortCoverage() {
+    String gate =
+        "Rule violated for bundle a: lines covered ratio is 0.5, but expected minimum is 0.8\n";
+    BuildScore gradle = failed("3 tests completed, 1 failed\n" + gate);
+    assertThat(gradle.stage()).isEqualTo(BuildScore.LATER);
+    assertThat(gradle.errors()).isEqualTo(1);
+    BuildScore vitest =
+        failed(
+            "FAIL src/a.test.tsx > A\n"
+                + "ERROR: Coverage for lines (50%) does not meet global threshold (80%)\n");
+    assertThat(vitest.stage()).isEqualTo(BuildScore.LATER);
+    BuildScore coverage = failed(gate);
+    assertThat(coverage.stage()).isEqualTo(BuildScore.COVERAGE);
+    assertThat(coverage.errors()).isEqualTo(30);
+  }
+
+  private static final BuildScore SYNTAX =
+      new BuildScore(BuildScore.CODE, 1, List.of("A.java:1: error: ';' expected"), true);
+
+  private static BuildScore real(int stage, int errors) {
+    return new BuildScore(stage, errors, List.of("A.java:1: error: cannot find symbol"), false);
+  }
+
+  @Test
+  void theSyntaxExceptionNeedsTheSameStepAndHiddenErrorsShown() {
+    BuildScore setup = real(BuildScore.SETUP, 1);
+    assertThat(setup.worseThan(SYNTAX)).isTrue();
+    assertThat(setup.progressedFrom(SYNTAX)).isFalse();
+    BuildScore code5 = real(BuildScore.CODE, 5);
+    assertThat(code5.worseThan(real(BuildScore.CODE, 1))).isTrue();
+    assertThat(code5.progressedFrom(real(BuildScore.CODE, 1))).isFalse();
+    BuildScore syntax3 =
+        new BuildScore(BuildScore.CODE, 3, List.of("A.java:1: error: ';' expected"), true);
+    assertThat(syntax3.worseThan(SYNTAX)).isTrue();
+    assertThat(syntax3.progressedFrom(SYNTAX)).isFalse();
+    assertThat(code5.worseThan(SYNTAX)).isFalse();
+    assertThat(code5.progressedFrom(SYNTAX)).isTrue();
+    assertThat(real(BuildScore.CODE, 2).betterThan(real(BuildScore.CODE, 2))).isFalse();
+  }
+
+  @Test
+  void describe_everyStepAndUnit() {
+    assertThat(new BuildScore(BuildScore.PASSED, 3, List.of()).describe()).isEqualTo("passes");
+    assertThat(new BuildScore(BuildScore.LATER, 0, List.of()).describe())
+        .isEqualTo("compiles; a later step fails");
+    assertThat(new BuildScore(BuildScore.COVERAGE, 1, List.of()).describe())
+        .isEqualTo("all tests pass; coverage is 1 point short");
+    assertThat(new BuildScore(BuildScore.COVERAGE, 4, List.of()).describe())
+        .isEqualTo("all tests pass; coverage is 4 points short");
+    assertThat(new BuildScore(BuildScore.LATER, 1, List.of("× renders")).describe())
+        .isEqualTo("compiles; a later step fails, 1 failed test");
+    assertThat(new BuildScore(BuildScore.LATER, 2, List.of("x", "FAILED a.B B.c")).describe())
+        .isEqualTo("compiles; a later step fails, 2 failed tests");
+    assertThat(new BuildScore(BuildScore.LATER, 2, List.of("Error: boom")).describe())
+        .isEqualTo("compiles; a later step fails, 2 error lines");
+    assertThat(new BuildScore(BuildScore.BUNDLE, 1, List.of("FAILED a.B B.c")).describe())
+        .isEqualTo("compiles; a build step fails, 1 error line");
+    assertThat(new BuildScore(BuildScore.SETUP, 2, List.of("npm error x")).describe())
+        .isEqualTo("dependencies or build setup fail, 2 error lines");
+  }
 }

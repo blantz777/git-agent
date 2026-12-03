@@ -164,7 +164,7 @@ public class RepoContext {
         || path.matches(".*\\.(test|spec)\\.\\w+$")) {
       return 2;
     }
-    if (path.startsWith("src/main/") || path.contains("/src/main/") || path.startsWith("src/")) {
+    if (path.contains("/src/main/") || path.startsWith("src/")) {
       return 0;
     }
     return 1;

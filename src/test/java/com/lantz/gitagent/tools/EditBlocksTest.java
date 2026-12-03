@@ -242,4 +242,18 @@ class EditBlocksTest {
         .contains("=======")
         .contains(">>>>>>> REPLACE");
   }
+
+  @Test
+  void exactMatchAtTheStartOfTheFile() {
+    Result r = EditBlocks.apply("abc def", List.of(new Edit("abc", "x")));
+    assertThat(r.content()).isEqualTo("x def");
+    assertThat(r.problems()).isEmpty();
+  }
+
+  @Test
+  void looseMatchOnTheLastLine() {
+    Result r = EditBlocks.apply("a\n  b", List.of(new Edit("b  ", "c")));
+    assertThat(r.content()).isEqualTo("a\n  c");
+    assertThat(r.problems()).isEmpty();
+  }
 }

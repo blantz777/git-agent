@@ -65,6 +65,19 @@ class BuildVerifierIncludedBuildTest {
   }
 
   @Test
+  void includedSiblings_namedTwiceCountOnce_noWorkspaceLinksNothing() throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("twice"));
+    Files.writeString(dir.resolve("settings.gradle"), "includeBuild '../build-logic'\n");
+    Files.writeString(
+        dir.resolve("settings.gradle.kts"),
+        "includeBuild(\"../build-logic\")\nincludeBuild(\"../build-logic\")\n");
+    assertThat(BuildVerifier.includedSiblings(dir.toFile())).containsExactly("build-logic");
+    new BuildVerifier(new com.lantz.gitagent.config.GitAgentProperties())
+        .linkIncludedBuilds(dir.toFile());
+    assertThat(tmp.resolve("build-logic")).doesNotExist();
+  }
+
+  @Test
   void verify_linksTheSharedCloneNextToTheTree_soTheBuildSeesIt() throws Exception {
     File tree = treeWithSettings("t/1", "settings.gradle", "includeBuild '../build-logic'\n");
     Files.writeString(tree.toPath().resolve("check.sh"), "cat ../build-logic/PLUGIN.txt\n");

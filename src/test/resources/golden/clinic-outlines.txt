@@ -1,0 +1,797 @@
+=== FILE: build.gradle.kts
+plugins {
+    java
+    id("org.springframework.boot") version "4.2.0"
+    id("io.spring.dependency-management") version "1.1.7"
+    id("com.diffplug.spotless") version "8.12.0"
+    jacoco
+}
+
+group = "com.example"
+version = "0.0.1-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 3.x is the Boot 4 line.
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+    // git-agent:optional start — there just in case; git-agent removes the ones the app doesn't
+    // use once it builds (git-agent#28). Only starters that do nothing until code uses them.
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-cache")
+    implementation("org.springframework.boot:spring-boot-starter-aspectj")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
+    implementation("org.apache.commons:commons-lang3")
+    // git-agent:optional end
+    compileOnly("org.projectlombok:lombok")
+    annotationProcessor("org.projectlombok:lombok")
+    testCompileOnly("org.projectlombok:lombok")
+    testAnnotationProcessor("org.projectlombok:lombok")
+    runtimeOnly("com.h2database:h2")
+=== FILE: settings.gradle.kts
+rootProject.name = "clinic-api"
+=== FILE: src/main/resources/application.properties
+spring.application.name=clinic-api
+server.port=8180
+
+# In-memory H2: Hibernate creates the tables, then data.sql (if any) seeds them.
+spring.datasource.url=jdbc:h2:mem:appdb;DB_CLOSE_DELAY=-1
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=create-drop
+spring.jpa.defer-datasource-initialization=true
+spring.jpa.open-in-view=false
+spring.h2.console.enabled=true
+=== FILE: src/main/java/com/example/clinic/Application.java
+package com.example.clinic;
+public class Application
+public static void main(String[] args)
+=== FILE: src/main/java/com/example/clinic/config/CorsConfig.java
+package com.example.clinic.config;
+@Configuration
+public class CorsConfig implements WebMvcConfigurer
+public void addCorsMappings(CorsRegistry registry)
+=== FILE: src/main/java/com/example/clinic/config/OpenApiConfig.java
+package com.example.clinic.config;
+@Configuration
+public class OpenApiConfig
+public OpenAPI openApi()
+=== FILE: src/test/java/com/example/clinic/ApplicationTests.java
+package com.example.clinic;
+class ApplicationTests
+=== FILE: src/test/java/com/example/clinic/OpenApiDocsTest.java
+package com.example.clinic;
+class OpenApiDocsTest
+private MockMvc mvc;
+=== FILE: lombok.config
+config.stopBubbling = true
+# Lombok's generated methods are marked @Generated, so JaCoCo's coverage leaves them out.
+lombok.addLombokGeneratedAnnotation = true
+=== FILE: src/main/java/com/example/clinic/model/Pet.java
+package com.example.clinic.model;
+@Entity
+@Table(name = "pets")
+public class Pet
+private Long id;
+private String name;
+=== FILE: src/main/java/com/example/clinic/dto/PetDto.java
+package com.example.clinic.dto;
+public record PetDto(
+=== FILE: src/main/java/com/example/clinic/repository/PetRepository.java
+package com.example.clinic.repository;
+public interface PetRepository extends JpaRepository<Pet, Long>
+=== FILE: src/main/java/com/example/clinic/service/PetRules.java
+package com.example.clinic.service;
+@Component
+public class PetRules
+public void check(Pet before, Pet after)
+=== FILE: src/main/java/com/example/clinic/service/PetService.java
+package com.example.clinic.service;
+@Service
+public class PetService
+private final PetRepository repository;
+private final VisitRepository visitRepository;
+private final DoseRepository doseRepository;
+private final PetRules rules;
+public PetService(
+public List<PetDto> list()
+public PetDto get(Long id)
+public PetDto create(PetDto dto)
+public PetDto update(Long id, PetDto dto)
+public void delete(Long id)
+public Pet find(Long id)
+public PetDto toDto(Pet entity)
+private void apply(PetDto dto, Pet entity)
+=== FILE: src/main/java/com/example/clinic/controller/PetController.java
+package com.example.clinic.controller;
+@RestController
+@RequestMapping("/api/pets")
+public class PetController
+private final PetService service;
+public PetController(PetService service)
+@GetMapping
+public List<PetDto> list()
+@GetMapping("/{id}")
+public PetDto get(@PathVariable("id") Long id)
+@PostMapping
+public PetDto create(@Valid @RequestBody PetDto dto)
+@PutMapping("/{id}")
+public PetDto update(@PathVariable("id") Long id, @Valid @RequestBody PetDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/clinic/service/PetServiceTest.java
+package com.example.clinic.service;
+class PetServiceTest
+private PetService service;
+private Pet entity(Long id)
+private PetDto dto()
+=== FILE: src/test/java/com/example/clinic/controller/PetControllerTest.java
+package com.example.clinic.controller;
+class PetControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private PetService service;
+private PetDto dto(Long id)
+=== FILE: src/main/java/com/example/clinic/model/Visit.java
+package com.example.clinic.model;
+@Entity
+@Table(name = "visits")
+public class Visit
+private Long id;
+private Pet pet;
+private LocalDate visitDate;
+private String reason;
+private BigDecimal cost;
+=== FILE: src/main/java/com/example/clinic/dto/VisitDto.java
+package com.example.clinic.dto;
+public record VisitDto(
+=== FILE: src/main/java/com/example/clinic/repository/VisitRepository.java
+package com.example.clinic.repository;
+public interface VisitRepository extends JpaRepository<Visit, Long>
+=== FILE: src/main/java/com/example/clinic/service/VisitRules.java
+package com.example.clinic.service;
+@Component
+public class VisitRules
+public void check(Visit before, Visit after)
+=== FILE: src/main/java/com/example/clinic/service/VisitService.java
+package com.example.clinic.service;
+@Service
+public class VisitService
+private final VisitRepository repository;
+private final PetRepository petRepository;
+private final VisitRules rules;
+public VisitService(
+public List<VisitDto> list(Long petId)
+public VisitDto get(Long id)
+public VisitDto create(VisitDto dto)
+public VisitDto update(Long id, VisitDto dto)
+public void delete(Long id)
+public Visit find(Long id)
+public VisitDto toDto(Visit entity)
+private void apply(VisitDto dto, Visit entity)
+=== FILE: src/main/java/com/example/clinic/controller/VisitController.java
+package com.example.clinic.controller;
+@RestController
+@RequestMapping("/api/visits")
+public class VisitController
+private final VisitService service;
+public VisitController(VisitService service)
+@GetMapping
+public List<VisitDto> list(
+@GetMapping("/{id}")
+public VisitDto get(@PathVariable("id") Long id)
+@PostMapping
+public VisitDto create(@Valid @RequestBody VisitDto dto)
+@PutMapping("/{id}")
+public VisitDto update(@PathVariable("id") Long id, @Valid @RequestBody VisitDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/clinic/service/VisitServiceTest.java
+package com.example.clinic.service;
+class VisitServiceTest
+private VisitService service;
+private Visit entity(Long id)
+private VisitDto dto()
+=== FILE: src/test/java/com/example/clinic/controller/VisitControllerTest.java
+package com.example.clinic.controller;
+class VisitControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private VisitService service;
+private VisitDto dto(Long id)
+=== FILE: src/main/java/com/example/clinic/model/Dose.java
+package com.example.clinic.model;
+@Entity
+@Table(name = "doses")
+public class Dose
+private Long id;
+private Pet pet;
+private LocalDate givenOn;
+=== FILE: src/main/java/com/example/clinic/dto/DoseDto.java
+package com.example.clinic.dto;
+public record DoseDto(
+=== FILE: src/main/java/com/example/clinic/repository/DoseRepository.java
+package com.example.clinic.repository;
+public interface DoseRepository extends JpaRepository<Dose, Long>
+=== FILE: src/main/java/com/example/clinic/service/DoseRules.java
+package com.example.clinic.service;
+@Component
+public class DoseRules
+public void check(Dose before, Dose after)
+=== FILE: src/main/java/com/example/clinic/service/DoseService.java
+package com.example.clinic.service;
+@Service
+public class DoseService
+private final DoseRepository repository;
+private final PetRepository petRepository;
+private final DoseRules rules;
+public DoseService(
+public List<DoseDto> list(Long petId)
+public DoseDto get(Long id)
+public DoseDto create(DoseDto dto)
+public DoseDto update(Long id, DoseDto dto)
+public void delete(Long id)
+public Dose find(Long id)
+public DoseDto toDto(Dose entity)
+private void apply(DoseDto dto, Dose entity)
+=== FILE: src/main/java/com/example/clinic/controller/DoseController.java
+package com.example.clinic.controller;
+@RestController
+@RequestMapping("/api/doses")
+public class DoseController
+private final DoseService service;
+public DoseController(DoseService service)
+@GetMapping
+public List<DoseDto> list(
+@GetMapping("/{id}")
+public DoseDto get(@PathVariable("id") Long id)
+@PostMapping
+public DoseDto create(@Valid @RequestBody DoseDto dto)
+@PutMapping("/{id}")
+public DoseDto update(@PathVariable("id") Long id, @Valid @RequestBody DoseDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/clinic/service/DoseServiceTest.java
+package com.example.clinic.service;
+class DoseServiceTest
+private DoseService service;
+private Dose entity(Long id)
+private DoseDto dto()
+=== FILE: src/test/java/com/example/clinic/controller/DoseControllerTest.java
+package com.example.clinic.controller;
+class DoseControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private DoseService service;
+private DoseDto dto(Long id)
+=== FILE: src/main/java/com/example/clinic/model/Slot.java
+package com.example.clinic.model;
+@Entity
+@Table(name = "slots")
+public class Slot
+private Long id;
+private LocalDateTime startsAt;
+=== FILE: src/main/java/com/example/clinic/dto/SlotDto.java
+package com.example.clinic.dto;
+public record SlotDto(
+=== FILE: src/main/java/com/example/clinic/repository/SlotRepository.java
+package com.example.clinic.repository;
+public interface SlotRepository extends JpaRepository<Slot, Long>
+=== FILE: src/main/java/com/example/clinic/service/SlotRules.java
+package com.example.clinic.service;
+@Component
+public class SlotRules
+public void check(Slot before, Slot after)
+=== FILE: src/main/java/com/example/clinic/service/SlotService.java
+package com.example.clinic.service;
+@Service
+public class SlotService
+private final SlotRepository repository;
+private final SlotRules rules;
+public SlotService(
+public List<SlotDto> list()
+public SlotDto get(Long id)
+public SlotDto create(SlotDto dto)
+public SlotDto update(Long id, SlotDto dto)
+public void delete(Long id)
+public Slot find(Long id)
+public SlotDto toDto(Slot entity)
+private void apply(SlotDto dto, Slot entity)
+=== FILE: src/main/java/com/example/clinic/controller/SlotController.java
+package com.example.clinic.controller;
+@RestController
+@RequestMapping("/api/slots")
+public class SlotController
+private final SlotService service;
+public SlotController(SlotService service)
+@GetMapping
+public List<SlotDto> list()
+@GetMapping("/{id}")
+public SlotDto get(@PathVariable("id") Long id)
+@PostMapping
+public SlotDto create(@Valid @RequestBody SlotDto dto)
+@PutMapping("/{id}")
+public SlotDto update(@PathVariable("id") Long id, @Valid @RequestBody SlotDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/clinic/service/SlotServiceTest.java
+package com.example.clinic.service;
+class SlotServiceTest
+private SlotService service;
+private Slot entity(Long id)
+private SlotDto dto()
+=== FILE: src/test/java/com/example/clinic/controller/SlotControllerTest.java
+package com.example.clinic.controller;
+class SlotControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private SlotService service;
+private SlotDto dto(Long id)
+=== FILE: src/main/java/com/example/clinic/exception/ApiExceptionHandler.java
+package com.example.clinic.exception;
+public class ApiExceptionHandler
+public record ApiError(int status, String message) {}
+public ResponseEntity<ApiError> status(ResponseStatusException e)
+public ResponseEntity<ApiError> invalid(MethodArgumentNotValidException e)
+public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException e)
+public ResponseEntity<ApiError> conflict(DataIntegrityViolationException e)
+=== FILE: src/test/java/com/example/clinic/exception/ApiExceptionHandlerTest.java
+package com.example.clinic.exception;
+class ApiExceptionHandlerTest
+private final ApiExceptionHandler handler = new ApiExceptionHandler();
+=== FILE: src/main/java/com/example/clinic/config/DataSeeder.java
+package com.example.clinic.config;
+@Component
+public class DataSeeder implements CommandLineRunner
+private static final int ROWS = 3;
+private final PetRepository petRepository;
+private final VisitRepository visitRepository;
+private final DoseRepository doseRepository;
+private final SlotRepository slotRepository;
+public DataSeeder(
+public void run(String... args)
+=== FILE: src/test/java/com/example/clinic/OpenApiPathsTest.java
+package com.example.clinic;
+class OpenApiPathsTest
+private MockMvc mvc;
+=== FILE: packages/core/src/types.ts
+export interface Pet
+  id: number;
+  name: string;
+}
+export type PetInput = Omit<Pet, 'id'>;
+export interface Visit
+  id: number;
+  petId: number;
+  visitDate: string;
+  reason: string;
+  cost: number | null;
+}
+export type VisitInput = Omit<Visit, 'id'>;
+export interface Dose
+  id: number;
+  petId: number | null;
+  givenOn: string;
+}
+export type DoseInput = Omit<Dose, 'id'>;
+export interface Slot
+  id: number;
+  startsAt: string | null;
+}
+export type SlotInput = Omit<Slot, 'id'>;
+=== FILE: packages/core/src/labels.ts
+export function petLabel(row: Pet): string
+export function visitLabel(row: Visit): string
+export function doseLabel(row: Dose): string
+export function slotLabel(row: Slot): string
+=== FILE: packages/core/src/labels.test.ts
+
+=== FILE: packages/core/src/format.ts
+export function message(error: unknown): string
+export function show(value: string | number | boolean | null | undefined): string
+export function words(value: string): string
+export function nameOf<T extends { id: number }>
+export function matches(row: object, filter: string): boolean
+=== FILE: packages/core/src/format.test.ts
+
+=== FILE: packages/core/src/api/client.ts
+export class ApiError extends Error
+  readonly status: number;
+  constructor(status: number, message: string)
+}
+export function setApiBase(base: string): void
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T>
+export function query(params: Record<string, string | number | null | undefined>): string
+=== FILE: packages/core/src/api/client.test.ts
+
+=== FILE: packages/core/src/test/samples.ts
+export function samplePet(n: number): Pet
+  returns { id, ...samplePetInput }
+export function samplePetInput(n = 1): PetInput
+  returns { name }
+export function sampleVisit(n: number): Visit
+  returns { id, ...sampleVisitInput }
+export function sampleVisitInput(n = 1): VisitInput
+  returns { petId, visitDate, reason, cost }
+export function sampleDose(n: number): Dose
+  returns { id, ...sampleDoseInput }
+export function sampleDoseInput(n = 1): DoseInput
+  returns { petId, givenOn }
+export function sampleSlot(n: number): Slot
+  returns { id, ...sampleSlotInput }
+export function sampleSlotInput(n = 1): SlotInput
+  returns { startsAt }
+=== FILE: packages/core/src/api/pets.ts
+export function listPets(): Promise<Pet[]>
+export function getPet(id: number): Promise<Pet>
+export function createPet(input: PetInput): Promise<Pet>
+export function updatePet(id: number, input: PetInput): Promise<Pet>
+export function deletePet(id: number): Promise<void>
+=== FILE: packages/core/src/api/pets.test.ts
+
+=== FILE: packages/core/src/api/visits.ts
+export interface VisitFilter
+  petId?: number;
+}
+export function listVisits(filter: VisitFilter = {}): Promise<Visit[]>
+export function getVisit(id: number): Promise<Visit>
+export function createVisit(input: VisitInput): Promise<Visit>
+export function updateVisit(id: number, input: VisitInput): Promise<Visit>
+export function deleteVisit(id: number): Promise<void>
+=== FILE: packages/core/src/api/visits.test.ts
+
+=== FILE: packages/core/src/api/doses.ts
+export interface DoseFilter
+  petId?: number;
+}
+export function listDoses(filter: DoseFilter = {}): Promise<Dose[]>
+export function getDose(id: number): Promise<Dose>
+export function createDose(input: DoseInput): Promise<Dose>
+export function updateDose(id: number, input: DoseInput): Promise<Dose>
+export function deleteDose(id: number): Promise<void>
+=== FILE: packages/core/src/api/doses.test.ts
+
+=== FILE: packages/core/src/api/slots.ts
+export function listSlots(): Promise<Slot[]>
+export function getSlot(id: number): Promise<Slot>
+export function createSlot(input: SlotInput): Promise<Slot>
+export function updateSlot(id: number, input: SlotInput): Promise<Slot>
+export function deleteSlot(id: number): Promise<void>
+=== FILE: packages/core/src/api/slots.test.ts
+
+=== FILE: package.json
+{
+  "name": "clinic-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-router": "8.5.2"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}
+=== FILE: tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "types": ["vitest/globals", "node"]
+  },
+  "include": ["src", "vite.config.ts"]
+}
+=== FILE: vite.config.ts
+export default defineConfig
+=== FILE: index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>clinic-app</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+=== FILE: src/main.tsx
+
+=== FILE: src/vite-env.d.ts
+
+=== FILE: src/setupTests.ts
+
+=== FILE: src/pages/PetListPage.tsx
+export function PetListPage()
+=== FILE: src/pages/PetListPage.test.tsx
+
+=== FILE: src/pages/PetFormPage.tsx
+interface Form
+  name: string;
+}
+export function PetFormPage()
+=== FILE: src/pages/PetFormPage.test.tsx
+
+=== FILE: src/pages/PetDetailPage.tsx
+export function PetDetailPage()
+=== FILE: src/pages/PetDetailPage.test.tsx
+
+=== FILE: src/pages/VisitListPage.tsx
+export function VisitListPage()
+=== FILE: src/pages/VisitListPage.test.tsx
+
+=== FILE: src/pages/VisitFormPage.tsx
+interface Form
+  petId: string;
+  visitDate: string;
+  reason: string;
+  cost: string;
+}
+export function VisitFormPage()
+=== FILE: src/pages/VisitFormPage.test.tsx
+
+=== FILE: src/pages/DoseListPage.tsx
+export function DoseListPage()
+=== FILE: src/pages/DoseListPage.test.tsx
+
+=== FILE: src/pages/DoseFormPage.tsx
+interface Form
+  petId: string;
+  givenOn: string;
+}
+export function DoseFormPage()
+=== FILE: src/pages/DoseFormPage.test.tsx
+
+=== FILE: src/pages/SlotListPage.tsx
+export function SlotListPage()
+=== FILE: src/pages/SlotListPage.test.tsx
+
+=== FILE: src/pages/SlotFormPage.tsx
+interface Form
+  startsAt: string;
+}
+export function SlotFormPage()
+=== FILE: src/pages/SlotFormPage.test.tsx
+
+=== FILE: src/customRoutes.tsx
+export interface CustomRoute
+  path: string;
+  element: ReactElement;
+  label?: string;
+  icon?: IconName;
+}
+export const customRoutes: CustomRoute[] = [];
+=== FILE: src/customDashboard.tsx
+export interface DashboardCard
+  key: string;
+  title: string;
+  element: ReactElement;
+  link?: string;
+}
+export const dashboardCards: DashboardCard[] = [];
+=== FILE: src/icons.tsx
+export type IconName = 'dashboard' | 'list' | 'person' | 'people' | 'pet' | 'calendar' | 'clock' | 'syringe' | 'heart' | 'money' | 'receipt' | 'box' | 'cart' | 'book' | 'ticket' | 'building' | 'home' | 'briefcase' | 'tag' | 'clipboard' | 'chart' | 'star' | 'bell';
+export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+export function Icon({ name }: { name: IconName })
+=== FILE: src/icons.test.tsx
+
+=== FILE: src/pages/DashboardPage.tsx
+interface Counts
+  pets: number;
+  visits: number;
+  doses: number;
+  slots: number;
+}
+export function DashboardPage()
+=== FILE: src/pages/DashboardPage.test.tsx
+
+=== FILE: src/App.tsx
+export function AppRoutes()
+export function App()
+=== FILE: src/App.test.tsx
+
+=== FILE: src/index.css
+classes: .app .sidebar .brand .brand-mark .nav .active .icon .content .eyebrow .subtitle .muted .card .card-header .stats .stat .stat-label .stat-value .stat-note .cards .recent .page-header .table-card .filter .actions .button .secondary .back .form .field .field-check .hint .form-actions .badge .ok .warn .danger .error .details
+=== FILE: mobile/package.json
+{
+  "name": "clinic-app-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo start --ios",
+    "test": "jest",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "@expo/metro-runtime": "~58.0.17",
+    "expo": "58.0.26",
+    "expo-constants": "~58.0.16",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.0.32",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.30.1"
+  },
+  "devDependencies": {
+    "@react-native/jest-preset": "0.88.1",
+    "@testing-library/react-native": "14.1.0",
+    "@types/jest": "29.5.14",
+    "@types/react": "~19.3.0",
+    "jest": "29.7.0",
+    "jest-expo": "~58.0.15",
+    "test-renderer": "^1.0.0",
+    "typescript": "7.0.2"
+  },
+  "jest": {
+    "preset": "jest-expo",
+    "moduleNameMapper": {
+      "^@app/core/(.*)$": "<rootDir>/../../packages/core/src/$1"
+    },
+=== FILE: mobile/app.json
+{
+  "expo": {
+    "name": "clinic-app",
+    "slug": "clinic-app",
+    "scheme": "clinic-app",
+    "ios": { "bundleIdentifier": "com.example.clinic" },
+    "plugins": ["expo-router"],
+    "experiments": { "tsconfigPaths": false },
+    "extra": { "apiUrl": "http://localhost:8180/api" }
+  }
+}
+=== FILE: mobile/tsconfig.json
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": ["jest"]
+  },
+  "include": ["app", "src", "test"]
+}
+=== FILE: mobile/metro.config.js
+
+=== FILE: mobile/app/_layout.tsx
+export default function Layout()
+=== FILE: mobile/src/apiBase.ts
+export const API_URL: string
+=== FILE: mobile/test/apiBase.test.ts
+
+=== FILE: mobile/src/form.ts
+export type Kind
+export interface FieldSpec
+  key: string;
+  label: string;
+  kind: Kind;
+  required: boolean;
+  choices?: readonly string[];
+  options?: () => Promise<{ value: number; label: string }[]>;
+}
+export type FormValues = Record<string, string | boolean>;
+export function toForm(fields: FieldSpec[], row?: Record<string, unknown>): FormValues
+export function fromForm
+  returns { input }
+=== FILE: mobile/test/form.test.ts
+
+=== FILE: mobile/src/components/EntityList.tsx
+interface Props<T extends { id: number }>
+  load: () => Promise<T[]>;
+  label: (row: T) => string;
+  href: (row: T) => string;
+  newHref: string;
+  empty: string;
+}
+export function EntityList<T extends { id: number }>({ load, label, href, newHref, empty }: Props<T>)
+=== FILE: mobile/test/EntityList.test.tsx
+
+=== FILE: mobile/src/components/EntityForm.tsx
+interface Props
+  fields: FieldSpec[];
+  load?: () => Promise<object>;
+  save: (input: Record<string, unknown>) => Promise<unknown>;
+  remove?: () => Promise<unknown>;
+  done: () => void;
+  submitLabel: string;
+}
+export function EntityForm({ fields, load, save, remove, done, submitLabel }: Props)
+=== FILE: mobile/test/EntityForm.test.tsx
+
+=== FILE: mobile/src/fields.ts
+export const petFields: FieldSpec[] = [
+export const visitFields: FieldSpec[] = [
+export const doseFields: FieldSpec[] = [
+export const slotFields: FieldSpec[] = [
+=== FILE: mobile/src/customScreens.ts
+export interface CustomScreen
+  href: string;
+  label: string;
+}
+export const customScreens: CustomScreen[] = [];
+=== FILE: mobile/app/index.tsx
+export default function Home()
+=== FILE: mobile/test/home.test.tsx
+
+=== FILE: mobile/app/pets/index.tsx
+export default function PetListScreen()
+=== FILE: mobile/app/pets/new.tsx
+export default function NewPetScreen()
+=== FILE: mobile/app/pets/[id].tsx
+export default function EditPetScreen()
+=== FILE: mobile/test/pets.test.tsx
+
+=== FILE: mobile/app/visits/index.tsx
+export default function VisitListScreen()
+=== FILE: mobile/app/visits/new.tsx
+export default function NewVisitScreen()
+=== FILE: mobile/app/visits/[id].tsx
+export default function EditVisitScreen()
+=== FILE: mobile/test/visits.test.tsx
+
+=== FILE: mobile/app/doses/index.tsx
+export default function DoseListScreen()
+=== FILE: mobile/app/doses/new.tsx
+export default function NewDoseScreen()
+=== FILE: mobile/app/doses/[id].tsx
+export default function EditDoseScreen()
+=== FILE: mobile/test/doses.test.tsx
+
+=== FILE: mobile/app/slots/index.tsx
+export default function SlotListScreen()
+=== FILE: mobile/app/slots/new.tsx
+export default function NewSlotScreen()
+=== FILE: mobile/app/slots/[id].tsx
+export default function EditSlotScreen()
+=== FILE: mobile/test/slots.test.tsx
+

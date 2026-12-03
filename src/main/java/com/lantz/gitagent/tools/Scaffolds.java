@@ -72,14 +72,11 @@ final class Scaffolds {
    *
    * @param type the app type
    * @param values what the placeholders become
-   * @return path → content, in {@code files.txt} order; empty for a stack without a scaffold
+   * @return path → content, in {@code files.txt} order
    */
   static Map<String, String> files(AppType type, Values values) {
     Map<String, String> files = new LinkedHashMap<>();
     String stack = stack(type);
-    if (stack == null) {
-      return files;
-    }
     String packagePath = values.javaPackage().replace('.', '/');
     for (String path : read(stack + "/files.txt").lines().map(String::strip).toList()) {
       if (!path.isEmpty()) {

@@ -207,4 +207,36 @@ class PullTriageTest {
     assertThat(decide("pending").task())
         .isEqualTo(new PullTriage.Task(PullTriage.Kind.IGNORE, "review:7", "mallory"));
   }
+
+  @Test
+  void aReviewWithTextAndLineComments() {
+    reviews.add(new Review(3, "REQUEST_CHANGES", " Fix these. ", "brian", false));
+    assertThat(decide("success").task().instructions())
+        .isEqualTo("Fix these.\n\n- src/A.java line 12: Too long");
+  }
+
+  @Test
+  void onlyAnAllowedSlashCommentAfterTheCapStartsTheCountAgain() {
+    for (int i = 0; i < 5; i++) {
+      reply(100 + i, "ci:sha" + i);
+    }
+    comments.add(new Comment(110, "git-agent", "Stopping. " + PullTriage.CAP_MARKER));
+    comments.add(new Comment(111, "brian", "Thanks, looking at it."));
+    comments.add(new Comment(112, "mallory", "/git-agent go on"));
+    comments.add(new Comment(113, "git-agent", PullTriage.ignoredMarker("comment:112")));
+
+    assertThat(decide("failure").task()).isNull();
+  }
+
+  @Test
+  void aSlashCommentBeforeTheCapDoesNotResetTheRounds() {
+    for (int i = 0; i < 4; i++) {
+      reply(100 + i, "ci:sha" + i);
+    }
+    comments.add(new Comment(105, "brian", "/git-agent rename it"));
+    reply(106, "comment:105");
+
+    assertThat(decide("failure").task())
+        .isEqualTo(new PullTriage.Task(PullTriage.Kind.CAP, "", ""));
+  }
 }

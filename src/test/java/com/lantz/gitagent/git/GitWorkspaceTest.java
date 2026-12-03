@@ -427,16 +427,75 @@ class GitWorkspaceTest {
   @Test
   void listFiles_truncatesLongListings() {
     GitFixture fx = GitFixture.create(tmp);
+    long[] now = {0};
+    fx.workspace.useNanoClock(() -> now[0]);
     File clone = fx.newClone();
-    for (int i = 0; i <= GitWorkspace.MAX_LIST; i++) {
+    for (int i = 0; i < GitWorkspace.MAX_LIST; i++) {
       GitFixture.write(clone, "many/f" + i + ".txt", "x");
     }
     fx.git.run(clone, "add", "-A");
     fx.git.run(clone, "commit", "--quiet", "-m", "many");
     fx.git.run(clone, "push", "--quiet", "origin", "main");
+    GitWorkspace.Listing full = fx.workspace.listFiles(GitRef.parse("demo:main:many"));
+    assertThat(full.paths()).hasSize(GitWorkspace.MAX_LIST);
+    assertThat(full.truncated()).isFalse();
+
+    GitFixture.write(clone, "many/one-more.txt", "x");
+    fx.git.run(clone, "add", "-A");
+    fx.git.run(clone, "commit", "--quiet", "-m", "one more");
+    fx.git.run(clone, "push", "--quiet", "origin", "main");
+    now[0] = GitWorkspace.READ_FRESH_NANOS + 1;
     GitWorkspace.Listing listing = fx.workspace.listFiles(GitRef.parse("demo:main:many"));
     assertThat(listing.paths()).hasSize(GitWorkspace.MAX_LIST);
     assertThat(listing.truncated()).isTrue();
+  }
+
+  @Test
+  void reads_areFreshForExactlyTheWindowAfterTheLastFetch() {
+    GitFixture fx = GitFixture.create(tmp);
+    long start = 10 * GitWorkspace.READ_FRESH_NANOS;
+    long[] now = {start};
+    fx.workspace.useNanoClock(() -> now[0]);
+    fx.workspace.listFiles(GitRef.parse("demo:main"));
+
+    fx.pushCommit("main", "LATER.txt", "later\n", "later");
+    now[0] = start + GitWorkspace.READ_FRESH_NANOS;
+    assertThat(fx.workspace.listFiles(GitRef.parse("demo:main")).paths())
+        .doesNotContain("LATER.txt");
+    now[0] = start + GitWorkspace.READ_FRESH_NANOS + 1;
+    assertThat(fx.workspace.listFiles(GitRef.parse("demo:main")).paths()).contains("LATER.txt");
+  }
+
+  @Test
+  void reads_fetchAgainWhenTheCacheIsGoneEvenIfFresh() {
+    GitFixture fx = GitFixture.create(tmp);
+    long[] now = {0};
+    fx.workspace.useNanoClock(() -> now[0]);
+    fx.workspace.listFiles(GitRef.parse("demo:main"));
+    fx.pushCommit("main", "LATER.txt", "later\n", "later");
+    GitWorkspace.deleteTree(new File(fx.props.getWorkspace(), "repos/demo.git").toPath());
+
+    assertThat(fx.workspace.listFiles(GitRef.parse("demo:main")).paths()).contains("LATER.txt");
+  }
+
+  @Test
+  void listFiles_aMissingPathIsTheWholeBranch() {
+    GitFixture fx = GitFixture.create(tmp);
+    assertThat(fx.workspace.listFiles(new GitRef("demo", "main", null)).paths())
+        .isEqualTo(fx.workspace.listFiles(GitRef.parse("demo:main")).paths())
+        .contains(GitFixture.FOO_PATH);
+  }
+
+  @Test
+  void readFile_aFileAtTheLimitIsReadAndANulAtTheStartIsBinary() {
+    GitFixture fx = GitFixture.create(tmp);
+    String limit = "y".repeat((int) GitWorkspace.MAX_READ_BYTES);
+    fx.pushCommit("main", "limit.txt", limit, "limit");
+    fx.pushCommit("main", "nul.dat", "\u0000ab", "nul");
+    assertThat(fx.workspace.readFile(GitRef.parse("demo:main:limit.txt")).content())
+        .isEqualTo(limit);
+    assertThatThrownBy(() -> fx.workspace.readFile(GitRef.parse("demo:main:nul.dat")))
+        .hasMessage("nul.dat is a binary file");
   }
 
   // ── proposal branch cleanup ──────────────────────────────────────────────────

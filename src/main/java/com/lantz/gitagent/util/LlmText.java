@@ -112,11 +112,8 @@ public final class LlmText {
     // class, then "add this import" in a block of its own, and joined in order the import landed
     // after the class.
     List<String> body = join(bodies);
-    int at = 0;
-    while (at < body.size() && body.get(at).isBlank()) {
-      at++;
-    }
-    at = at < body.size() && body.get(at).strip().startsWith("package ") ? at + 1 : 0;
+    // Blocks are trimmed and joined, so the body never starts with a blank line.
+    int at = !body.isEmpty() && body.get(0).strip().startsWith("package ") ? 1 : 0;
     List<String> out = new ArrayList<>(body.subList(0, at));
     int rest = at;
     while (at > 0 && rest < body.size() && body.get(rest).isBlank()) {
@@ -172,9 +169,12 @@ public final class LlmText {
 
   /** The first word after a fence's backticks, lower case ({@code ""} if none). */
   private static String language(String fence) {
-    String info = fence.strip().replaceFirst("^`{3,}|^~{3,}", "").strip();
-    int space = info.indexOf(' ');
-    return (space < 0 ? info : info.substring(0, space)).toLowerCase(java.util.Locale.ROOT);
+    // A fence line (FENCE_LINE) has one word at most after its backticks.
+    return fence
+        .strip()
+        .replaceFirst("^`{3,}|^~{3,}", "")
+        .strip()
+        .toLowerCase(java.util.Locale.ROOT);
   }
 
   /**

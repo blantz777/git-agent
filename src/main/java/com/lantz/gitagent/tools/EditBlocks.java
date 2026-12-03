@@ -89,7 +89,7 @@ final class EditBlocks {
    */
   static List<Edit> parse(String answer) {
     List<Edit> edits = new ArrayList<>();
-    if (answer == null || answer.isBlank()) {
+    if (answer == null) {
       return edits;
     }
     // Where the reader is: outside a block, in its SEARCH part, or in its REPLACE part.
@@ -136,7 +136,7 @@ final class EditBlocks {
   static Result apply(String content, List<Edit> edits) {
     String original = content == null ? "" : content;
     boolean crlf = original.contains(CRLF);
-    String text = crlf ? original.replace(CRLF, NL) : original;
+    String text = original.replace(CRLF, NL);
     List<String> problems = new ArrayList<>();
     for (Edit edit : edits == null ? List.<Edit>of() : edits) {
       if (edit == null) {

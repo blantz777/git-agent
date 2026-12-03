@@ -84,8 +84,8 @@ final class CoverageGate {
     while (v.find()) {
       gap = Math.max(gap, Double.parseDouble(v.group(2)) - Double.parseDouble(v.group(1)));
     }
-    // 1e-9: 0.80 - 0.72 is 0.0800000000000001 in doubles.
-    return gap <= 0 ? 0 : (int) Math.ceil(gap - 1e-9);
+    // 1e-9: 0.80 - 0.72 is 0.0800000000000001 in doubles (and a gap of 0 stays 0).
+    return (int) Math.ceil(gap - 1e-9);
   }
 
   /**

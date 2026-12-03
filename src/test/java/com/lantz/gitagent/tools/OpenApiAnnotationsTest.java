@@ -204,4 +204,110 @@ class OpenApiAnnotationsTest {
       Files.setPosixFilePermissions(build, PosixFilePermissions.fromString("rw-------"));
     }
   }
+
+  @Test
+  void theWholeAnnotatedFile() {
+    String source =
+        "package a;\n\n@RestController\npublic class PetController {\n"
+            + "    @GetMapping(\"/{id}\")\n\n    public Pet get(Long id) { return null; }\n}\n";
+
+    assertThat(OpenApiAnnotations.annotate(source))
+        .isEqualTo(
+            "package a;\n\n"
+                + "import io.swagger.v3.oas.annotations.Operation;\n"
+                + "import io.swagger.v3.oas.annotations.responses.ApiResponse;\n"
+                + "import io.swagger.v3.oas.annotations.tags.Tag;\n\n"
+                + "@RestController\n@Tag(name = \"Pet\")\npublic class PetController {\n"
+                + "    @Operation(summary = \"Get a pet\")\n"
+                + "    @ApiResponse(responseCode = \"404\", description = \"No such pet\")\n"
+                + "    @GetMapping(\"/{id}\")\n\n    public Pet get(Long id) { return null; }\n}\n");
+  }
+
+  @Test
+  void importsAlreadyThereAddNothingAndNoTrailingNewlineIsKept() {
+    String source =
+        "package a;\n\nimport io.swagger.v3.oas.annotations.Operation;\n"
+            + "import io.swagger.v3.oas.annotations.responses.ApiResponse;\n"
+            + "import io.swagger.v3.oas.annotations.tags.Tag;\n\n"
+            + "@RestController\n@Tag(name = \"T\")\nclass T {\n    @PostMapping\n    void create() {}\n}";
+
+    assertThat(OpenApiAnnotations.annotate(source))
+        .isEqualTo(
+            source.replace(
+                "    @PostMapping", "    @Operation(summary = \"Create a t\")\n    @PostMapping"));
+  }
+
+  @Test
+  void aPlainControllerOrAMentionIsNotARestController() {
+    String mvc =
+        "@Controller\nclass Pages {\n    @GetMapping\n    String home() { return \"\"; }\n}\n";
+    assertThat(OpenApiAnnotations.annotate(mvc)).isEqualTo(mvc);
+    String mention = "class Notes {\n    String s = \"a @RestController\";\n}\n";
+    assertThat(OpenApiAnnotations.annotate(mention)).isEqualTo(mention);
+  }
+
+  @Test
+  void aMappingAtTheEndOfTheFileStillGetsItsOperation() {
+    String cut =
+        "@RestController\n@Tag(name = \"T\")\nclass T {\n    @GetMapping\n    @ResponseBody";
+
+    assertThat(OpenApiAnnotations.annotate(cut))
+        .startsWith("import io.swagger.v3.oas.annotations.Operation;\n")
+        .endsWith(
+            "\n\n@RestController\n@Tag(name = \"T\")\nclass T {\n"
+                + "    @Operation(summary = \"Call\")\n    @GetMapping\n    @ResponseBody");
+  }
+
+  /** A controller whose second method's mapping has {@code between} above it. */
+  private static String twoMethods(String between) {
+    return "@RestController\n@Tag(name = \"T\")\nclass T {\n"
+        + "    @Operation(summary = \"First\")\n"
+        + between
+        + "    @GetMapping(\"/b\")\n    void b() {}\n}\n";
+  }
+
+  @Test
+  void theWalkUpStopsAtWhatEndsTheMemberBefore() {
+    for (String end :
+        new String[] {
+          "    abstract String a();\n",
+          "    void a() {\n    }\n",
+          "    // b, below\n",
+          "    /** B, below. */\n",
+          "\n"
+        }) {
+      assertThat(OpenApiAnnotations.annotate(twoMethods(end)))
+          .as(end)
+          .contains(end + "    @Operation(summary = \"B\")\n    @GetMapping(\"/b\")");
+    }
+  }
+
+  @Test
+  void theWalkUpGoesThroughAnAnnotationsOwnLines() {
+    for (String own :
+        new String[] {
+          "    @ApiResponses(value = {@ApiResponse(responseCode = \"200\")}\n    )\n",
+          "    @Tag(\n        name = \"x\",\n        extensions = {}\n    )\n"
+        }) {
+      String source = twoMethods(own);
+      assertThat(OpenApiAnnotations.annotate(source)).as(own).isEqualTo(source);
+    }
+  }
+
+  @Test
+  void aMethodAfterABlankLineNamesTheSummary() {
+    String source =
+        "@RestController\n@Tag(name = \"T\")\nclass UserController {\n    @GetMapping\n\n"
+            + "    List<User> list() { return null; }\n}\n";
+
+    assertThat(OpenApiAnnotations.annotate(source))
+        .contains("@Operation(summary = \"List users\")\n    @GetMapping\n\n");
+  }
+
+  @Test
+  void aFolderNamedLikeABuildFileIsSkipped(@TempDir Path repo) throws Exception {
+    Files.createDirectories(repo.resolve("build.gradle"));
+    Files.writeString(repo.resolve("pom.xml"), "<artifactId>springdoc-openapi</artifactId>");
+    assertThat(OpenApiAnnotations.usesSpringdoc(repo.toFile())).isTrue();
+  }
 }

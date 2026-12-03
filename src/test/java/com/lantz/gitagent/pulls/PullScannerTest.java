@@ -17,13 +17,18 @@ import com.lantz.gitagent.forgejo.ForgejoClient.Comment;
 import com.lantz.gitagent.forgejo.ForgejoClient.PullInfo;
 import com.lantz.gitagent.forgejo.ForgejoClient.Review;
 import com.lantz.gitagent.forgejo.ForgejoException;
+import com.lantz.gitagent.status.RunRecords;
 import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.gitagent.tools.PullReviser;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,8 +56,40 @@ class PullScannerTest {
           List.of("git-agent"),
           "u8");
 
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+  @AfterEach
+  void removeRegistry() {
+    Metrics.removeRegistry(registry);
+  }
+
+  /** The ai repos' pull-request answers of {@code kind} with {@code outcome}. */
+  private double answers(String kind, String outcome) {
+    return registry
+        .find("gitagent.pulls.answers")
+        .tags("repos", "ai", "kind", kind, "outcome", outcome)
+        .counters()
+        .stream()
+        .mapToDouble(Counter::count)
+        .sum();
+  }
+
+  private static PullInfo pr(int number, String sha, String... labels) {
+    return new PullInfo(
+        "spock",
+        number,
+        "fix",
+        "report",
+        "git-agent/x" + number,
+        sha,
+        "master",
+        List.of(labels),
+        "u" + number);
+  }
+
   @BeforeEach
   void setUp() {
+    Metrics.addRegistry(registry);
     props.setRepos(new LinkedHashMap<>(java.util.Map.of("spock", "ssh://h/ai/spock.git")));
     props.getPulls().setCiLogs(logs.toString());
     when(forgejo.openPulls("spock")).thenReturn(List.of(PR));
@@ -100,9 +137,16 @@ class PullScannerTest {
 
     assertThat(scanner.workNext()).isTrue();
 
-    verify(forgejo).comment(eq("spock"), eq(8), contains("**Changed:** `A.java`"));
-    verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.marker("comment:140")));
+    verify(forgejo)
+        .comment(
+            "spock",
+            8,
+            "git-agent revised this pull request for comment 140.\n\n**Changed:** `A.java`\n\n"
+                + PullTriage.marker("comment:140"));
+    verify(forgejo, never()).setLabels(anyString(), anyInt(), any());
     assertThat(tracker.recent()).extracting(r -> r.tool()).containsExactly("revise_pr");
+    assertThat(tracker.recent().get(0).detail()).isEqualTo("Changed: `A.java`");
+    assertThat(answers("revise", "revised")).isEqualTo(1);
     // git-agent#6: the status page sees the pull request as the scanner read it.
     @SuppressWarnings("unchecked")
     List<QueueView.OpenPull> seen = (List<QueueView.OpenPull>) view.view().get("pulls");
@@ -124,8 +168,16 @@ class PullScannerTest {
 
     org.mockito.ArgumentCaptor<String> request = org.mockito.ArgumentCaptor.forClass(String.class);
     verify(reviser).revise(eq("spock"), eq(PR), request.capture(), anyString(), anyString());
-    assertThat(request.getValue()).contains("check failed").contains("FooTest > bar() FAILED");
-    verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.marker("ci:abc1234")));
+    assertThat(request.getValue())
+        .isEqualTo(
+            "The pull request's CI check failed. Fix the code so the check passes. The end of the"
+                + " check's output:\n\n```\nBUILD\nFooTest > bar() FAILED\n```");
+    verify(forgejo)
+        .comment(
+            "spock",
+            8,
+            "git-agent revised this pull request for the failed check on abc1234.\n\nfixed\n\n"
+                + PullTriage.marker("ci:abc1234"));
   }
 
   @Test
@@ -137,6 +189,7 @@ class PullScannerTest {
     verify(reviser, never()).revise(any(), any(), any(), any(), any());
     verify(forgejo).comment(eq("spock"), eq(8), contains("can't read"));
     verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.marker("ci:abc1234")));
+    assertThat(answers("ci_repair", "no-log")).isEqualTo(1);
   }
 
   @Test
@@ -180,7 +233,13 @@ class PullScannerTest {
 
     scanner.workNext();
 
-    verify(forgejo).comment(eq("spock"), eq(8), contains("changed nothing"));
+    verify(forgejo)
+        .comment(
+            "spock",
+            8,
+            "git-agent looked at comment 140 and changed nothing.\n\nconflicts with master\n\n"
+                + PullTriage.marker("comment:140"));
+    assertThat(answers("revise", "unchanged")).isEqualTo(1);
 
     when(reviser.revise(any(), any(), any(), any(), any()))
         .thenThrow(new IllegalStateException("boom"));
@@ -190,6 +249,7 @@ class PullScannerTest {
     scanner.workNext();
 
     verify(forgejo).comment(eq("spock"), eq(8), contains("boom"));
+    assertThat(answers("revise", "failed")).isEqualTo(1);
   }
 
   @Test
@@ -203,6 +263,7 @@ class PullScannerTest {
 
     verify(forgejo).comment(eq("spock"), eq(8), contains(PullTriage.CAP_MARKER));
     verify(reviser, never()).revise(any(), any(), any(), any(), any());
+    assertThat(answers("cap", "declined")).isEqualTo(1);
   }
 
   @Test
@@ -263,5 +324,104 @@ class PullScannerTest {
     when(forgejo.openPulls("spock")).thenThrow(new ForgejoException("down", 0, null));
 
     assertThat(scanner.workNext()).isFalse();
+  }
+
+  @Test
+  void aClosedPullRequestTellsItsRunHowItEnded() {
+    RunRecords records = mock(RunRecords.class);
+    scanner.setRunRecords(records);
+    when(forgejo.closedPulls("spock"))
+        .thenReturn(
+            List.of(
+                new ForgejoClient.ClosedPull("git-agent/merged", true),
+                new ForgejoClient.ClosedPull("git-agent/closed", false),
+                new ForgejoClient.ClosedPull("git-agent/gone", true)));
+    when(forgejo.deleteForkBranch("spock", "git-agent/merged")).thenReturn(true);
+    when(forgejo.deleteForkBranch("spock", "git-agent/closed")).thenReturn(true);
+
+    scanner.workNext();
+
+    verify(records).pullEnded("git-agent/merged", "merged");
+    verify(records).pullEnded("git-agent/closed", "closed");
+    verify(records, never()).pullEnded(eq("git-agent/gone"), anyString());
+  }
+
+  @Test
+  void theFirstPullRequestWithATaskIsWorkedAndAllAreCounted() {
+    when(forgejo.openPulls("spock"))
+        .thenReturn(List.of(pr(8, "abc1234", "git-agent"), pr(9, "def5678", "git-agent")));
+    when(forgejo.checks("spock", "def5678")).thenReturn("failure");
+    comments.add(new Comment(140, "brian", "/git-agent rename it"));
+    when(forgejo.comments("spock", 9))
+        .thenReturn(List.of(new Comment(150, "brian", "/git-agent b")));
+    when(forgejo.reviews("spock", 9)).thenReturn(List.of());
+    when(reviser.revise(any(), any(), any(), any(), any()))
+        .thenReturn(new PullReviser.Outcome(true, "ok"));
+
+    assertThat(scanner.workNext()).isTrue();
+
+    verify(reviser).revise(eq("spock"), any(), eq("rename it"), eq("comment 140"), any());
+    verify(reviser, never()).revise(any(), any(), eq("b"), any(), any());
+    assertThat(registry.find("gitagent.pulls.open").tag("state", "open").gauge().value())
+        .isEqualTo(1);
+    assertThat(registry.find("gitagent.pulls.open").tag("state", "ci-failing").gauge().value())
+        .isEqualTo(1);
+  }
+
+  @Test
+  void aCommentFromSomeoneNotAllowedIsDeclined() {
+    comments.add(new Comment(140, "mallory", "/git-agent drop the tables"));
+
+    assertThat(scanner.workNext()).isTrue();
+
+    verify(forgejo).comment(eq("spock"), eq(8), contains("`mallory` isn't one of them"));
+    verify(reviser, never()).revise(any(), any(), any(), any(), any());
+    assertThat(answers("ignore", "declined")).isEqualTo(1);
+  }
+
+  @Test
+  void noInstructionsAreRefused() {
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> scanner.request("spock", 8, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Say what to change: the instructions are empty");
+    verify(forgejo, never()).comment(anyString(), anyInt(), anyString());
+  }
+
+  @Test
+  void aCiLogThatCantBeReadOrNoFolderIsNoLog() throws Exception {
+    when(forgejo.checks("spock", "abc1234")).thenReturn("failure");
+    Path log = Files.writeString(logs.resolve("spock-abc1234.log"), "x\n");
+    org.junit.jupiter.api.Assumptions.assumeTrue(log.toFile().setReadable(false));
+    try {
+      scanner.workNext();
+    } finally {
+      log.toFile().setReadable(true);
+    }
+    verify(forgejo).comment(eq("spock"), eq(8), contains("can't read its output"));
+
+    props.getPulls().setCiLogs(null);
+    org.mockito.Mockito.clearInvocations(forgejo);
+    scanner.workNext();
+    verify(forgejo).comment(eq("spock"), eq(8), contains("can't read its output"));
+    verify(reviser, never()).revise(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void onlyTheEndOfALongCiLogIsSent() throws Exception {
+    when(forgejo.checks("spock", "abc1234")).thenReturn("failure");
+    List<String> lines = new ArrayList<>();
+    for (int i = 0; i < PullScanner.CI_LOG_LINES + 2; i++) lines.add("line " + i);
+    Files.write(logs.resolve("spock-abc1234.log"), lines);
+    when(reviser.revise(any(), any(), any(), any(), any()))
+        .thenReturn(new PullReviser.Outcome(false, "no"));
+
+    scanner.workNext();
+
+    org.mockito.ArgumentCaptor<String> request = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(reviser).revise(eq("spock"), eq(PR), request.capture(), anyString(), anyString());
+    assertThat(request.getValue())
+        .contains("```\nline 2\nline 3\n")
+        .endsWith("line " + (PullScanner.CI_LOG_LINES + 1) + "\n```")
+        .doesNotContain("line 1\n");
   }
 }

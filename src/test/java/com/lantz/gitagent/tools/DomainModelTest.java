@@ -303,4 +303,165 @@ class DomainModelTest {
     assertThat(odd.entity("A").field("d").example()).isEmpty();
     assertThat(DomainModel.ICONS).contains("dashboard", "person", "pet", "syringe", "list");
   }
+
+  private static String allTypes(String entity, boolean flags) {
+    String f =
+        ", \"required\": %s, \"unique\": %s, \"positive\": %s, \"notPast\": %s, \"example\": \"ex\"}"
+            .formatted(flags, flags, flags, flags);
+    return """
+        {"name": "%s", "fields": [
+          {"name": "s", "type": "string"%s,
+          {"name": "e", "type": "email"%s,
+          {"name": "t", "type": "text"%s,
+          {"name": "i", "type": "int"%s,
+          {"name": "d", "type": "decimal"%s,
+          {"name": "b", "type": "boolean"%s,
+          {"name": "on", "type": "date"%s,
+          {"name": "at", "type": "datetime"%s,
+          {"name": "state", "type": "enum", "values": ["open"]%s,
+          {"name": "ownerId", "type": "ref", "ref": "owner"%s
+        ]}
+        """
+        .formatted(entity, f, f, f, f, f, f, f, f, f, f);
+  }
+
+  private static Field field(
+      String name,
+      Type type,
+      boolean required,
+      boolean unique,
+      boolean positive,
+      boolean notPast,
+      String example) {
+    return new Field(
+        name, type, null, List.of(), null, required, unique, positive, notPast, example);
+  }
+
+  @Test
+  void parse_eachTypeKeepsOnlyTheRulesThatFitIt() {
+    DomainModel model =
+        DomainModel.parse(
+            "{\"entities\": [{\"name\": \"Owner\", \"fields\": []}, "
+                + allTypes("Strict", true)
+                + ", "
+                + allTypes("Loose", false)
+                + "]}");
+    assertThat(model.entity("Strict").fields())
+        .containsExactly(
+            field("s", Type.STRING, true, true, false, false, "ex"),
+            field("e", Type.EMAIL, true, true, false, false, "ex"),
+            field("t", Type.TEXT, true, false, false, false, "ex"),
+            field("i", Type.INT, true, true, true, false, "ex"),
+            field("d", Type.DECIMAL, true, false, true, false, "ex"),
+            field("b", Type.BOOLEAN, true, false, false, false, ""),
+            field("on", Type.DATE, true, false, false, true, ""),
+            field("at", Type.DATETIME, true, false, false, true, ""),
+            new Field(
+                "state", Type.ENUM, "State", List.of("OPEN"), null, true, false, false, false, ""),
+            new Field("owner", Type.REF, null, List.of(), "Owner", true, false, false, false, ""));
+    assertThat(model.entity("Loose").fields())
+        .containsExactly(
+            field("s", Type.STRING, false, false, false, false, "ex"),
+            field("e", Type.EMAIL, false, false, false, false, "ex"),
+            field("t", Type.TEXT, false, false, false, false, "ex"),
+            field("i", Type.INT, false, false, false, false, "ex"),
+            field("d", Type.DECIMAL, false, false, false, false, "ex"),
+            field("b", Type.BOOLEAN, false, false, false, false, ""),
+            field("on", Type.DATE, false, false, false, false, ""),
+            field("at", Type.DATETIME, false, false, false, false, ""),
+            new Field(
+                "state", Type.ENUM, "State", List.of("OPEN"), null, false, false, false, false, ""),
+            new Field("owner", Type.REF, null, List.of(), "Owner", false, false, false, false, ""));
+    // Not a reference: the name keeps its Id.
+    assertThat(
+            DomainModel.parse(
+                    "{\"entities\": [{\"name\": \"A\", \"fields\": [{\"name\": \"orderId\","
+                        + " \"type\": \"int\", \"ref\": \"B\"}]}]}")
+                .entity("A")
+                .fields())
+        .containsExactly(field("orderId", Type.INT, false, false, false, false, ""));
+  }
+
+  @Test
+  void parse_enumsShareANameOnlyWithTheSameValues() {
+    DomainModel model =
+        DomainModel.parse(
+            """
+            {"entities": [
+              {"name": "Task", "fields": [{"name": "status", "type": "enum", "values": ["open", "done"]}]},
+              {"name": "Bug", "fields": [{"name": "status", "type": "enum", "values": ["open", "done"]}]},
+              {"name": "Order", "fields": [{"name": "status", "type": "enum", "values": ["new", "paid"]}]}
+            ]}
+            """);
+    assertThat(model.entity("Task").field("status").enumName()).isEqualTo("Status");
+    assertThat(model.entity("Bug").field("status").enumName()).isEqualTo("Status");
+    assertThat(model.entity("Order").field("status").enumName()).isEqualTo("OrderStatus");
+    assertThat(model.entity("Order").field("status").values()).containsExactly("NEW", "PAID");
+  }
+
+  private static Entity entity(String name, Field... fields) {
+    return new Entity(name, List.of(fields), "list", "");
+  }
+
+  @Test
+  void labelsPreferANameTitleOrLabelThatIsShortText() {
+    Field code = field("code", Type.STRING, false, false, false, false, "");
+    Field mail = field("mail", Type.EMAIL, false, false, false, false, "");
+    assertThat(
+            entity("A", code, field("title", Type.STRING, false, false, false, false, "")).label())
+        .isEqualTo("title");
+    assertThat(entity("A", mail, field("name", Type.TEXT, false, false, false, false, "")).label())
+        .isEqualTo("mail");
+    assertThat(entity("A", mail, code).label()).isEqualTo("mail");
+    assertThat(entity("A", field("n", Type.TEXT, false, false, false, false, ""), code).label())
+        .isEqualTo("code");
+  }
+
+  @Test
+  void parse_ordersByReferencesAndLetsOnlyOptionalOnesWait() {
+    String twoWay =
+        """
+        {"entities": [
+          {"name": "A", "fields": [{"name": "b", "type": "ref", "ref": "B"}]},
+          {"name": "B", "fields": [{"name": "c", "type": "ref", "ref": "C"}]},
+          {"name": "C", "fields": [{"name": "parent", "type": "ref", "ref": "C"}]}
+        ]}
+        """;
+    assertThat(DomainModel.parse(twoWay).entities())
+        .extracting(Entity::name)
+        .containsExactly("C", "B", "A");
+    assertThatThrownBy(
+            () ->
+                DomainModel.parse(
+                    "{\"entities\": [{\"name\": \"C\", \"fields\": [{\"name\": \"parent\","
+                        + " \"type\": \"ref\", \"ref\": \"C\", \"required\": true}]}]}"))
+        .hasMessage("required references form a loop among C");
+    // Optional loop: the one whose required references are met goes first.
+    assertThat(
+            DomainModel.parse(
+                    """
+                    {"entities": [
+                      {"name": "A", "fields": [{"name": "b", "type": "ref", "ref": "B", "required": true}]},
+                      {"name": "B", "fields": [{"name": "a", "type": "ref", "ref": "A"}]}
+                    ]}
+                    """)
+                .entities())
+        .extracting(Entity::name)
+        .containsExactly("B", "A");
+  }
+
+  @Test
+  void parse_entitiesMustBeAList() {
+    assertThatThrownBy(
+            () -> DomainModel.parse("{\"entities\": {\"name\": \"Task\", \"fields\": []}}"))
+        .hasMessage("no entities");
+    assertThatThrownBy(() -> DomainModel.parse("} {")).hasMessage("no JSON object in the answer");
+  }
+
+  @Test
+  void plainTextIsCutAtItsLengthWithoutATrailingSpace() {
+    assertThat(DomainModel.plainText("a".repeat(70), 60)).isEqualTo("a".repeat(60));
+    assertThat(DomainModel.plainText("a".repeat(59) + " bcd", 60)).isEqualTo("a".repeat(59));
+    assertThat(DomainModel.plainText(" " + "a".repeat(60) + " ", 60)).isEqualTo("a".repeat(60));
+  }
 }

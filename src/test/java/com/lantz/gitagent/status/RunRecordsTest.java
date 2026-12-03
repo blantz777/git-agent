@@ -84,6 +84,7 @@ class RunRecordsTest {
     assertThat(run.path("totals").path("prompt_tokens").asInt()).isEqualTo(101);
     assertThat(run.path("totals").path("builds").asInt()).isEqualTo(1);
     assertThat(Files.readString(dir.resolve("001-qwen.prompt.txt"))).isEqualTo("the prompt");
+    assertThat(Files.readString(dir.resolve("001-qwen.answer.txt"))).isEqualTo("the answer");
     assertThat(Files.readString(dir.resolve("002-unknown.answer.txt"))).isEmpty();
     assertThat(Files.readString(dir.resolve("calls.jsonl")).lines()).hasSize(3);
     assertThat(Files.readString(dir.resolve("build-001.txt")))
@@ -93,6 +94,17 @@ class RunRecordsTest {
         .isEqualTo(1);
     assertThat(registry.counter("gitagent.tokens", "model", "qwen", "kind", "prompt").count())
         .isEqualTo(100);
+    assertThat(registry.counter("gitagent.tokens", "model", "qwen", "kind", "completion").count())
+        .isEqualTo(20);
+    assertThat(registry.timer("gitagent.run.seconds", "tool", "fix_issue").count()).isEqualTo(1);
+    assertThat(Files.readString(dir.resolve("calls.jsonl")).lines().toList())
+        .startsWith(
+            "{\"n\":1,\"model\":\"qwen\",\"millis\":1500,\"finish_reason\":\"STOP\","
+                + "\"prompt_file\":\"001-qwen.prompt.txt\",\"answer_file\":\"001-qwen.answer.txt\","
+                + "\"prompt_tokens\":100,\"answer_tokens\":20}",
+            "{\"n\":2,\"model\":\"unknown\",\"millis\":5,\"finish_reason\":null,"
+                + "\"prompt_file\":\"002-unknown.prompt.txt\","
+                + "\"answer_file\":\"002-unknown.answer.txt\"}");
 
     // The pull request it opened ends: written back once, counted.
     assertThat(records.pullEnded("git-agent/fix-issue/main/1", "merged")).isTrue();
@@ -149,5 +161,100 @@ class RunRecordsTest {
 
     Files.writeString(Files.createDirectories(root.resolve("zz-bad")).resolve("run.json"), "{bad");
     assertThat(records.pullEnded("b", "merged")).isFalse();
+  }
+
+  @Test
+  void aBuildOutsideTheCheckStageAndAFailedRunsError() throws Exception {
+    assertThatThrownBy(
+            () ->
+                records.record(
+                    4,
+                    "t",
+                    Map.of(),
+                    () -> {
+                      RunRecords.build("FAILED", false, "x");
+                      throw new IllegalStateException("boom");
+                    }))
+        .hasMessage("boom");
+    Path dir = only();
+    assertThat(Files.readString(dir.resolve("build-001.txt"))).isEqualTo("status: FAILED\n\nx");
+    JsonNode run = M.readTree(dir.resolve("run.json").toFile());
+    assertThat(run.path("outcome").asText()).isEqualTo("error");
+    assertThat(run.path("error").asText()).isEqualTo("java.lang.IllegalStateException: boom");
+    assertThat(run.has("headline")).isFalse();
+    assertThat(dir.resolve("report.md")).doesNotExist();
+    assertThat(registry.counter("gitagent.runs", "tool", "t", "outcome", "error").count())
+        .isEqualTo(1);
+  }
+
+  @Test
+  void aNestedRunGivesTheThreadBackToItsOuterRun() throws Exception {
+    String inner =
+        records.record(
+            1,
+            "outer",
+            Map.of(),
+            () -> {
+              records.record(2, "inner", Map.of(), () -> "in");
+              return RunRecords.current().orElseThrow().dir().getFileName().toString();
+            });
+    assertThat(inner).endsWith("-outer-1");
+    assertThat(RunRecords.current()).isEmpty();
+  }
+
+  @Test
+  void carriedWorkLeavesEachThreadAsItWas() throws Exception {
+    records.record(
+        1,
+        "first",
+        Map.of(),
+        () -> {
+          java.util.function.Supplier<String> carried =
+              RunRecords.carry(
+                  () -> RunRecords.current().orElseThrow().dir().getFileName().toString());
+          // On another run's thread: that run is the thread's again after.
+          records.record(
+              2,
+              "second",
+              Map.of(),
+              () -> {
+                assertThat(carried.get()).endsWith("-first-1");
+                assertThat(RunRecords.current().orElseThrow().dir().getFileName().toString())
+                    .endsWith("-second-2");
+                return "ok";
+              });
+          // On a thread with no run: none after.
+          assertThat(
+                  CompletableFuture.supplyAsync(
+                          () -> carried.get() + " " + RunRecords.current().isPresent())
+                      .get())
+              .endsWith("-first-1 false");
+          return "ok";
+        });
+  }
+
+  @Test
+  void aRunThatCantBeWrittenStopsBeingRecorded() throws Exception {
+    records.record(
+        1,
+        "t",
+        Map.of(),
+        () -> {
+          Path dir = RunRecords.current().orElseThrow().dir();
+          Files.createDirectories(dir.resolve("001-m.prompt.txt"));
+          RunRecords.call("m", "p", "a", 1, 1, 1, "STOP");
+          return "## Done";
+        });
+    Path dir = only();
+    assertThat(dir.resolve("001-m.answer.txt")).doesNotExist();
+    assertThat(M.readTree(dir.resolve("run.json").toFile()).has("outcome")).isFalse();
+  }
+
+  @Test
+  void aPullOfABranchNoRunMadeIsNotRecorded() throws Exception {
+    records.record(1, "t", Map.of(), () -> "Proposal branch: `git-agent/fix/1`");
+    assertThat(records.pullEnded("git-agent/fix/2", "closed")).isFalse();
+    assertThat(M.readTree(only().resolve("run.json").toFile()).has("pull")).isFalse();
+    assertThat(records.pullEnded("git-agent/fix/1", "closed")).isTrue();
   }
 }

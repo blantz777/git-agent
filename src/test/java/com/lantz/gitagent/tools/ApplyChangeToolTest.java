@@ -198,4 +198,62 @@ class ApplyChangeToolTest {
     assertThat(apply("demo:nobranch", files("a", "x", null), null).path("error").asText())
         .contains("Unknown branch");
   }
+
+  @Test
+  void buildOutputAtTheLimitIsKeptWhole_blankMessageUsesTheDefault() throws Exception {
+    String exact = "y".repeat(ApplyChangeTool.MAX_BUILD_OUTPUT);
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.FAILED, exact));
+    JsonNode out = apply("demo:main", files(FOO_PATH, "broken", blob(FOO_PATH)), "  ");
+    assertThat(out.path("buildOutput").asText()).isEqualTo(exact);
+    assertThat(fx.serverSubject(out.path("branch").asText()))
+        .startsWith("Apply reviewed change [git-agent apply]");
+
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.FAILED, null));
+    JsonNode none = apply("demo:main", files(BAR_PATH, "broken", blob(BAR_PATH)), " Fix \n");
+    assertThat(none.path("buildOutput").isTextual()).isTrue();
+    assertThat(none.path("buildOutput").asText()).isEmpty();
+    assertThat(fx.serverSubject(none.path("branch").asText())).startsWith("Fix [git-agent apply]");
+  }
+
+  @Test
+  void withPullRequestsOffTheBranchGoesToTheRepoItself() throws Exception {
+    com.lantz.gitagent.forgejo.PullRequests pulls =
+        mock(com.lantz.gitagent.forgejo.PullRequests.class);
+    when(pulls.enabled()).thenReturn(false);
+    ApplyChangeTool off = new ApplyChangeTool(fx.workspace, fx.git, verifier, pulls);
+    JsonNode out =
+        JSON.readTree(off.apply("demo:main", files(FOO_PATH, "x", blob(FOO_PATH)), "Off"));
+    assertThat(out.has("pr")).isFalse();
+    assertThat(out.has("prError")).isFalse();
+    assertThat(fx.serverBranches()).contains(out.path("branch").asText());
+    org.mockito.Mockito.verify(pulls, org.mockito.Mockito.never())
+        .open(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void parseKeepsOrderAndReadsOnlyTextBases() {
+    StringBuilder max = new StringBuilder("[");
+    for (int i = 0; i < ApplyChangeTool.MAX_FILES; i++) {
+      max.append(i == 0 ? "" : ",")
+          .append("{\"path\":\"f")
+          .append(i)
+          .append("\",\"content\":\"x\"}");
+    }
+    assertThat(ApplyChangeTool.parse(max.append("]").toString()))
+        .hasSize(ApplyChangeTool.MAX_FILES);
+    assertThat(
+            ApplyChangeTool.parse(
+                "[{\"path\":\" b \",\"content\":\"1\",\"base\":5},"
+                    + "{\"path\":\"a\",\"content\":\"2\",\"base\":\" \"},"
+                    + "{\"path\":\"c\",\"content\":\"3\",\"base\":\" abc \"}]"))
+        .containsExactly(
+            new ApplyChangeTool.Change("b", "1", null),
+            new ApplyChangeTool.Change("a", "2", null),
+            new ApplyChangeTool.Change("c", "3", "abc"));
+    for (String bad : new String[] {"null", "\"x\"", "{\"path\":\"a\"}"}) {
+      org.assertj.core.api.Assertions.assertThatThrownBy(() -> ApplyChangeTool.parse(bad))
+          .as(bad)
+          .hasMessageContaining("non-empty");
+    }
+  }
 }

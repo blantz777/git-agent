@@ -143,4 +143,45 @@ class LlmTextTest {
         .isEqualTo("{\"a\": 1}\n");
     assertThat(LlmText.code("<div>parameter</div>\n")).isEqualTo("<div>parameter</div>\n");
   }
+
+  @Test
+  void prose_tagsAtTheVeryStart() {
+    assertThat(LlmText.prose("</think>answer")).isEqualTo("answer");
+    assertThat(LlmText.prose("<think>truncated")).isEmpty();
+  }
+
+  @Test
+  void code_aLaterLargerBlockWins() {
+    assertThat(LlmText.code("text\ntext\ntext\ntext\n```\na\n```\n```\nb\nc\nd\n```"))
+        .isEqualTo("b\nc\nd\n");
+  }
+
+  @Test
+  void codeJoined_bodiesOnlyKeepTheirLayout() {
+    assertThat(
+            LlmText.codeJoined("```java\npackage p;\n\nclass A {}\n```\n```java\nclass B {}\n```"))
+        .isEqualTo("package p;\n\nclass A {}\n\nclass B {}\n");
+    // An empty block is no import block.
+    assertThat(LlmText.codeJoined("```java\npackage p;\n\nclass A {}\n```\n```java\n\n```"))
+        .isEqualTo("package p;\n\nclass A {}\n");
+    // Blank lines around a block's code go.
+    assertThat(LlmText.codeJoined("```ts\nconst a = 1;\n```\n```ts\n\n\nconst b = 2;\n```"))
+        .isEqualTo("const a = 1;\n\nconst b = 2;\n");
+  }
+
+  @Test
+  void codeJoined_importsAfterALonePackageLine() {
+    assertThat(LlmText.codeJoined("```java\npackage p;\n```\n```java\nimport a.B;\n```"))
+        .isEqualTo("package p;\n\nimport a.B;\n");
+    // An import block with a blank line inside is still imports only.
+    assertThat(LlmText.codeJoined("```java\nclass A {}\n```\n```java\nimport a;\n\nimport b;\n```"))
+        .isEqualTo("import a;\n\nimport b;\n\nclass A {}\n");
+  }
+
+  @Test
+  void codeJoined_languageIgnoresCase() {
+    assertThat(
+            LlmText.codeJoined("```ts\nconst a = 1;\nconst c = 3;\n```\n```TS\nconst b = 2;\n```"))
+        .isEqualTo("const a = 1;\nconst c = 3;\n\nconst b = 2;\n");
+  }
 }

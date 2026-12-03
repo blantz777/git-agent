@@ -251,4 +251,77 @@ class ImportFixerTest {
     }
     return jar;
   }
+
+  @Test
+  void badImports_matchWholePathsOnly() {
+    Map<String, String> files = Map.of("src/main/java/p/Bar.java", "x");
+    String out =
+        "src/main/java/p/Bar.java:2: error: package a.b does not exist\nimport a.b.Thing;\n"
+            + "/abs/xsrc/main/java/p/Bar.java:3: error: package c.d does not exist\n"
+            + "import c.d.Other;\n";
+    assertThat(ImportFixer.badImports(out, files))
+        .containsExactly(new ImportFixer.BadImport("src/main/java/p/Bar.java", "a.b", "Thing"));
+  }
+
+  @Test
+  void index_wantedTopLevelClassesOfJavaSourcesAndJars() throws Exception {
+    Path jar =
+        jar(
+            "lib.jar",
+            "b/Foo.class",
+            "a/Foo.scala",
+            "META-INF/versions/9/c/Foo.class",
+            "Foo.class",
+            "b/Bar.class");
+    Path zip = jar("lib.zip", "z/Foo.class");
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/Foo.java", "package p;");
+    files.put("src/main/java/q/Foo.json", "{}");
+    files.put("Foo.java", "class Foo {}");
+    files.put("src/main/java/p/Bar.java", "package p;");
+    assertThat(
+            ImportFixer.index(
+                List.of(new ImportFixer.BadImport("x", "y", "Foo")),
+                files,
+                List.of(jar.toFile(), zip.toFile())))
+        .containsExactly(Map.entry("Foo", new LinkedHashSet<>(List.of("p", "b"))));
+  }
+
+  @Test
+  void jdkPackageAndPick_edges() {
+    // java.io and java.nio.file both have a FileSystem: no one package.
+    assertThat(ImportFixer.jdkPackage("FileSystem")).isNull();
+    assertThat(ImportFixer.jdkPackage("LocalDate")).isEqualTo("java.time");
+    assertThat(ImportFixer.pick(new LinkedHashSet<>(List.of("a.internal"))))
+        .isEqualTo("a.internal");
+  }
+
+  @Test
+  void missingImports_absolutePathsAndDeletedFiles() {
+    String test = "src/test/java/p/FooTest.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(test, "package p;\n\nclass FooTest {}\n");
+    files.put("src/test/java/p/GoneTest.java", null);
+    String out =
+        missing("/abs/repo/" + test, 3, "class", "LocalDate")
+            + missing("src/test/java/p/GoneTest.java", 3, "class", "LocalDate");
+    ImportFixer.Fixes fixes = new ImportFixer(d -> List.of()).missingImports(out, files, null);
+    assertThat(fixes.changed())
+        .containsExactly(
+            Map.entry(test, "package p;\n\nimport java.time.LocalDate;\n\nclass FooTest {}\n"));
+    assertThat(fixes.notes()).containsExactly(test + ": added import java.time.LocalDate;");
+  }
+
+  @Test
+  void fix_aLibraryImportMovesToALibraryInAnApp() throws Exception {
+    Path jar = jar("lib.jar", "org/mockito/junit/jupiter/MockitoExtension.class");
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(TEST, WRONG + "\n");
+    files.put("src/test/java/p/GoneTest.java", null);
+    ImportFixer fixer = new ImportFixer(d -> List.of(jar.toFile()));
+    String out = javac(TEST, WRONG) + javac("src/test/java/p/GoneTest.java", WRONG);
+    ImportFixer.Fixes fixes = fixer.fix(out, files, tmp.toFile(), "com.example");
+    assertThat(fixes.changed())
+        .containsExactly(Map.entry(TEST, "import org.mockito.junit.jupiter.MockitoExtension;\n"));
+  }
 }

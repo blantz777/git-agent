@@ -238,4 +238,98 @@ class CoverageGateTest {
             "src/test/java/com/example/shop/controller/RoleControllerTest.java");
     assertThat(CoverageGate.failing(null, java.util.List.of("src/a.test.ts"))).isEmpty();
   }
+
+  @Test
+  void untested_onlyAppCodeWorthTesting() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/a.test.ts", "const x = 1;\n");
+    files.put("src/__tests__/Null.test.tsx", null);
+    files.put("src/Null.tsx", null);
+    files.put("src/main/java/p/README.md", "class Foo is described here\n");
+    files.put("lib/Foo.java", "class Foo {}\n");
+    files.put("scripts/build.ts", "const a = 1;\n");
+    files.put("src/types.d.ts", "declare const x: number;\n");
+    files.put("src/main.tsx", "const root = createRoot(x);\n");
+    files.put("src/.hidden.ts", "const h = 1;\n");
+    files.put("src/test/resources/Makefile", "all:\n");
+    assertThat(CoverageGate.untested(files)).containsExactly("src/.hidden.ts");
+  }
+
+  @Test
+  void testPath_outsideSrcStaysBeside() {
+    Map<String, String> mirrored = new LinkedHashMap<>();
+    mirrored.put("src/__tests__/A.test.tsx", "");
+    assertThat(CoverageGate.testPath("app/Foo.tsx", mirrored)).isEqualTo("app/Foo.test.tsx");
+  }
+
+  @Test
+  void newTests_findExistingTestsByName() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/pages/P.tsx", "export const P = 1;\n");
+    files.put("src/tests/P.test.tsx", "it('renders', () => {});\n");
+    files.put("src/pages/Q.tsx", "export const Q = 1;\n");
+    files.put("src/test/resources/Makefile", "all:\n");
+    assertThat(CoverageGate.newTests(files))
+        .containsExactly(
+            Map.entry("src/tests/P.test.tsx", "src/pages/P.tsx"),
+            Map.entry("src/pages/Q.test.tsx", "src/pages/Q.tsx"));
+    assertThat(CoverageGate.repairLines(files, null))
+        .isEqualTo(
+            "\n1. src/tests/P.test.tsx — add tests for the lines of src/pages/P.tsx that no test"
+                + " runs yet (some lines no test runs); keep the tests it has"
+                + "\n2. src/pages/Q.test.tsx — write the test for src/pages/Q.tsx, which no test"
+                + " covers (the build's coverage minimum is not met)");
+  }
+
+  @Test
+  void newTests_theUsualTestBeforeANamesake() {
+    String svc = "src/main/java/p/service/A.java";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(svc, "class A {}");
+    files.put("src/test/java/a/ATest.java", "A");
+    files.put("src/test/java/p/service/ATest.java", "A");
+    String output = "COVERAGE src/main/java/p/service/A.java missed 3 of 9 lines\n";
+    assertThat(CoverageGate.newTests(files, output))
+        .containsExactly(Map.entry("src/test/java/p/service/ATest.java", svc));
+  }
+
+  @Test
+  void underCovered_byLinesMissedOfTestableKnownFiles() {
+    String a = "src/pages/A.tsx";
+    String b = "src/pages/B.tsx";
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(a, "export const A = 1;\n".repeat(50));
+    files.put(b, "export const B = 1;\n".repeat(10));
+    files.put("src/pages/A.test.tsx", "A");
+    files.put("src/pages/B.test.tsx", "B");
+    files.put("src/main/java/p/model/Role.java", "class Role {}");
+    files.put("src/test/java/p/model/RoleTest.java", "Role");
+    String output =
+        """
+          A.tsx |   60.00 |   60.00 |   60.00 |   60.00 | 1-20
+          B.tsx |   70.00 |   70.00 |   70.00 |   70.00 | 1-3
+          Gone.tsx |   10.00 |   10.00 |   10.00 |   10.00 | 1-3
+        COVERAGE src/main/java/p/model/Role.java missed 5 of 5 lines
+        """;
+    // 40% of A's 50 lines before 30% of B's 10.
+    assertThat(CoverageGate.underCovered(output, files)).containsExactly(a, b);
+    assertThat(CoverageGate.repairLines(files, output))
+        .isEqualTo(
+            "\n1. src/pages/A.test.tsx — add tests for the lines of src/pages/A.tsx that no test"
+                + " runs yet (60% of its lines run); keep the tests it has"
+                + "\n2. src/pages/B.test.tsx — add tests for the lines of src/pages/B.tsx that no"
+                + " test runs yet (70% of its lines run); keep the tests it has");
+  }
+
+  @Test
+  void failing_javaByClassNameScriptsByFileName() {
+    assertThat(
+            CoverageGate.failing(
+                "FooTest > get() FAILED\n", java.util.List.of("src/test/java/p/FooTest.java")))
+        .containsExactly("src/test/java/p/FooTest.java");
+    assertThat(
+            CoverageGate.failing(
+                " FAIL  src/Foo.spec.tsx > x\n", java.util.List.of("src/Foo.test.tsx")))
+        .isEmpty();
+  }
 }

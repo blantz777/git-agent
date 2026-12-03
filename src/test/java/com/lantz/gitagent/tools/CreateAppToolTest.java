@@ -841,6 +841,41 @@ class CreateAppToolTest {
     }
 
     @Test
+    @DisplayName("ports 1024 and 65535 pass the check (here an existing repo stops the call)")
+    void edgePorts() {
+      assertThat(newDir("a").mkdirs()).isTrue();
+      CreateAppTool t = tool("", p -> "");
+      for (int ok : new int[] {1024, 65_535}) {
+        assertThatThrownBy(() -> t.createApp("d", "a", "react", ok))
+            .hasMessageContaining("Directory already exists");
+      }
+    }
+
+    @Test
+    @DisplayName("no free name among 99 tries → IllegalStateException, before any model call")
+    void noFreeName() {
+      assertThat(newDir("busy").mkdirs()).isTrue();
+      for (int n = 2; n <= 99; n++) {
+        assertThat(newDir("busy-" + n).mkdirs()).isTrue();
+      }
+      CreateAppTool t = tool(p -> "busy", p -> "");
+      assertThatThrownBy(() -> t.createApp("d", null, "react", null))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("No free repo name for busy");
+      assertThat(coderPrompts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("contractDescription: the fixed CRUD and the entities added with a model")
+    void contractDescription() {
+      assertThat(CreateAppTool.contractDescription("Shop", null)).isEqualTo("Shop");
+      DomainModel model = DomainModel.parse(DomainModelTest.TASKS);
+      assertThat(CreateAppTool.contractDescription("Shop", model))
+          .startsWith("Shop\n\nEvery entity's CRUD is fixed: GET /api/<plural>")
+          .endsWith("The entities:\n" + model.summary());
+    }
+
+    @Test
     @DisplayName("no baseName → the planner's name, made free with a suffix")
     void chosenName() {
       assertThat(newDir("pet-store-api").mkdirs()).isTrue();

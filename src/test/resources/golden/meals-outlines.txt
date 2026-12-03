@@ -1,0 +1,947 @@
+=== FILE: build.gradle.kts
+plugins {
+    java
+    id("org.springframework.boot") version "4.2.0"
+    id("io.spring.dependency-management") version "1.1.7"
+    id("com.diffplug.spotless") version "8.12.0"
+    jacoco
+}
+
+group = "com.example"
+version = "0.0.1-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 3.x is the Boot 4 line.
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+    // git-agent:optional start — there just in case; git-agent removes the ones the app doesn't
+    // use once it builds (git-agent#28). Only starters that do nothing until code uses them.
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-cache")
+    implementation("org.springframework.boot:spring-boot-starter-aspectj")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
+    implementation("org.apache.commons:commons-lang3")
+    // git-agent:optional end
+    compileOnly("org.projectlombok:lombok")
+    annotationProcessor("org.projectlombok:lombok")
+    testCompileOnly("org.projectlombok:lombok")
+    testAnnotationProcessor("org.projectlombok:lombok")
+    runtimeOnly("com.h2database:h2")
+=== FILE: settings.gradle.kts
+rootProject.name = "meals-api"
+=== FILE: src/main/resources/application.properties
+spring.application.name=meals-api
+server.port=8180
+
+# In-memory H2: Hibernate creates the tables, then data.sql (if any) seeds them.
+spring.datasource.url=jdbc:h2:mem:appdb;DB_CLOSE_DELAY=-1
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=create-drop
+spring.jpa.defer-datasource-initialization=true
+spring.jpa.open-in-view=false
+spring.h2.console.enabled=true
+=== FILE: src/main/java/com/example/meals/Application.java
+package com.example.meals;
+public class Application
+public static void main(String[] args)
+=== FILE: src/main/java/com/example/meals/config/CorsConfig.java
+package com.example.meals.config;
+@Configuration
+public class CorsConfig implements WebMvcConfigurer
+public void addCorsMappings(CorsRegistry registry)
+=== FILE: src/main/java/com/example/meals/config/OpenApiConfig.java
+package com.example.meals.config;
+@Configuration
+public class OpenApiConfig
+public OpenAPI openApi()
+=== FILE: src/test/java/com/example/meals/ApplicationTests.java
+package com.example.meals;
+class ApplicationTests
+=== FILE: src/test/java/com/example/meals/OpenApiDocsTest.java
+package com.example.meals;
+class OpenApiDocsTest
+private MockMvc mvc;
+=== FILE: lombok.config
+config.stopBubbling = true
+# Lombok's generated methods are marked @Generated, so JaCoCo's coverage leaves them out.
+lombok.addLombokGeneratedAnnotation = true
+=== FILE: src/main/java/com/example/meals/model/Category.java
+package com.example.meals.model;
+public enum Category
+=== FILE: src/main/java/com/example/meals/model/Unit.java
+package com.example.meals.model;
+public enum Unit
+=== FILE: src/main/java/com/example/meals/model/EnumType.java
+package com.example.meals.model;
+public enum EnumType
+=== FILE: src/main/java/com/example/meals/model/Recipe.java
+package com.example.meals.model;
+@Entity
+public class Recipe
+private Long id;
+private String title;
+private Integer servings;
+private Integer prepMinutes;
+private Category category;
+private Boolean vegetarian;
+=== FILE: src/main/java/com/example/meals/dto/RecipeDto.java
+package com.example.meals.dto;
+public record RecipeDto(
+=== FILE: src/main/java/com/example/meals/repository/RecipeRepository.java
+package com.example.meals.repository;
+public interface RecipeRepository extends JpaRepository<Recipe, Long>
+=== FILE: src/main/java/com/example/meals/service/RecipeRules.java
+package com.example.meals.service;
+@Component
+public class RecipeRules
+public void check(Recipe before, Recipe after)
+=== FILE: src/main/java/com/example/meals/service/RecipeService.java
+package com.example.meals.service;
+@Service
+public class RecipeService
+private final RecipeRepository repository;
+private final IngredientRepository ingredientRepository;
+private final MealPlanRepository mealPlanRepository;
+private final RecipeRules rules;
+public RecipeService(
+public List<RecipeDto> list()
+public RecipeDto get(Long id)
+public RecipeDto create(RecipeDto dto)
+public RecipeDto update(Long id, RecipeDto dto)
+public void delete(Long id)
+public Recipe find(Long id)
+public RecipeDto toDto(Recipe entity)
+private void apply(RecipeDto dto, Recipe entity)
+=== FILE: src/main/java/com/example/meals/controller/RecipeController.java
+package com.example.meals.controller;
+@RestController
+@RequestMapping("/api/recipes")
+public class RecipeController
+private final RecipeService service;
+public RecipeController(RecipeService service)
+@GetMapping
+public List<RecipeDto> list()
+@GetMapping("/{id}")
+public RecipeDto get(@PathVariable("id") Long id)
+@PostMapping
+public RecipeDto create(@Valid @RequestBody RecipeDto dto)
+@PutMapping("/{id}")
+public RecipeDto update(@PathVariable("id") Long id, @Valid @RequestBody RecipeDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/meals/service/RecipeServiceTest.java
+package com.example.meals.service;
+class RecipeServiceTest
+private RecipeService service;
+private Recipe entity(Long id)
+private RecipeDto dto()
+=== FILE: src/test/java/com/example/meals/controller/RecipeControllerTest.java
+package com.example.meals.controller;
+class RecipeControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private RecipeService service;
+private RecipeDto dto(Long id)
+=== FILE: src/main/java/com/example/meals/model/Ingredient.java
+package com.example.meals.model;
+@Entity
+public class Ingredient
+private Long id;
+private Recipe recipe;
+private String name;
+private BigDecimal quantity;
+private Unit unit;
+=== FILE: src/main/java/com/example/meals/dto/IngredientDto.java
+package com.example.meals.dto;
+public record IngredientDto(
+=== FILE: src/main/java/com/example/meals/repository/IngredientRepository.java
+package com.example.meals.repository;
+public interface IngredientRepository extends JpaRepository<Ingredient, Long>
+=== FILE: src/main/java/com/example/meals/service/IngredientRules.java
+package com.example.meals.service;
+@Component
+public class IngredientRules
+public void check(Ingredient before, Ingredient after)
+=== FILE: src/main/java/com/example/meals/service/IngredientService.java
+package com.example.meals.service;
+@Service
+public class IngredientService
+private final IngredientRepository repository;
+private final RecipeRepository recipeRepository;
+private final IngredientRules rules;
+public IngredientService(
+public List<IngredientDto> list(Long recipeId)
+public IngredientDto get(Long id)
+public IngredientDto create(IngredientDto dto)
+public IngredientDto update(Long id, IngredientDto dto)
+public void delete(Long id)
+public Ingredient find(Long id)
+public IngredientDto toDto(Ingredient entity)
+private void apply(IngredientDto dto, Ingredient entity)
+=== FILE: src/main/java/com/example/meals/controller/IngredientController.java
+package com.example.meals.controller;
+@RestController
+@RequestMapping("/api/ingredients")
+public class IngredientController
+private final IngredientService service;
+public IngredientController(IngredientService service)
+@GetMapping
+public List<IngredientDto> list(
+@GetMapping("/{id}")
+public IngredientDto get(@PathVariable("id") Long id)
+@PostMapping
+public IngredientDto create(@Valid @RequestBody IngredientDto dto)
+@PutMapping("/{id}")
+public IngredientDto update(@PathVariable("id") Long id, @Valid @RequestBody IngredientDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/meals/service/IngredientServiceTest.java
+package com.example.meals.service;
+class IngredientServiceTest
+private IngredientService service;
+private Ingredient entity(Long id)
+private IngredientDto dto()
+=== FILE: src/test/java/com/example/meals/controller/IngredientControllerTest.java
+package com.example.meals.controller;
+class IngredientControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private IngredientService service;
+private IngredientDto dto(Long id)
+=== FILE: src/main/java/com/example/meals/model/MealPlan.java
+package com.example.meals.model;
+@Entity
+public class MealPlan
+private Long id;
+private LocalDate dateValue;
+private Category slot;
+private Recipe recipe;
+private LocalDateTime at;
+private String notes;
+=== FILE: src/main/java/com/example/meals/dto/MealPlanDto.java
+package com.example.meals.dto;
+public record MealPlanDto(
+=== FILE: src/main/java/com/example/meals/repository/MealPlanRepository.java
+package com.example.meals.repository;
+public interface MealPlanRepository extends JpaRepository<MealPlan, Long>
+=== FILE: src/main/java/com/example/meals/service/MealPlanRules.java
+package com.example.meals.service;
+@Component
+public class MealPlanRules
+public void check(MealPlan before, MealPlan after)
+=== FILE: src/main/java/com/example/meals/service/MealPlanService.java
+package com.example.meals.service;
+@Service
+public class MealPlanService
+private final MealPlanRepository repository;
+private final RecipeRepository recipeRepository;
+private final MealPlanRules rules;
+public MealPlanService(
+public List<MealPlanDto> list(Long recipeId)
+public MealPlanDto get(Long id)
+public MealPlanDto create(MealPlanDto dto)
+public MealPlanDto update(Long id, MealPlanDto dto)
+public void delete(Long id)
+public MealPlan find(Long id)
+public MealPlanDto toDto(MealPlan entity)
+private void apply(MealPlanDto dto, MealPlan entity)
+=== FILE: src/main/java/com/example/meals/controller/MealPlanController.java
+package com.example.meals.controller;
+@RestController
+@RequestMapping("/api/meal-plans")
+public class MealPlanController
+private final MealPlanService service;
+public MealPlanController(MealPlanService service)
+@GetMapping
+public List<MealPlanDto> list(
+@GetMapping("/{id}")
+public MealPlanDto get(@PathVariable("id") Long id)
+@PostMapping
+public MealPlanDto create(@Valid @RequestBody MealPlanDto dto)
+@PutMapping("/{id}")
+public MealPlanDto update(@PathVariable("id") Long id, @Valid @RequestBody MealPlanDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/meals/service/MealPlanServiceTest.java
+package com.example.meals.service;
+class MealPlanServiceTest
+private MealPlanService service;
+private MealPlan entity(Long id)
+private MealPlanDto dto()
+=== FILE: src/test/java/com/example/meals/controller/MealPlanControllerTest.java
+package com.example.meals.controller;
+class MealPlanControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private MealPlanService service;
+private MealPlanDto dto(Long id)
+=== FILE: src/main/java/com/example/meals/model/Table.java
+package com.example.meals.model;
+@Entity
+public class Table
+private Long id;
+private Integer order;
+private EnumType kind;
+private String column;
+=== FILE: src/main/java/com/example/meals/dto/TableDto.java
+package com.example.meals.dto;
+public record TableDto(
+=== FILE: src/main/java/com/example/meals/repository/TableRepository.java
+package com.example.meals.repository;
+public interface TableRepository extends JpaRepository<Table, Long>
+=== FILE: src/main/java/com/example/meals/service/TableRules.java
+package com.example.meals.service;
+@Component
+public class TableRules
+public void check(Table before, Table after)
+=== FILE: src/main/java/com/example/meals/service/TableService.java
+package com.example.meals.service;
+@Service
+public class TableService
+private final TableRepository repository;
+private final TableRules rules;
+public TableService(
+public List<TableDto> list()
+public TableDto get(Long id)
+public TableDto create(TableDto dto)
+public TableDto update(Long id, TableDto dto)
+public void delete(Long id)
+public Table find(Long id)
+public TableDto toDto(Table entity)
+private void apply(TableDto dto, Table entity)
+=== FILE: src/main/java/com/example/meals/controller/TableController.java
+package com.example.meals.controller;
+@RestController
+@RequestMapping("/api/tables")
+public class TableController
+private final TableService service;
+public TableController(TableService service)
+@GetMapping
+public List<TableDto> list()
+@GetMapping("/{id}")
+public TableDto get(@PathVariable("id") Long id)
+@PostMapping
+public TableDto create(@Valid @RequestBody TableDto dto)
+@PutMapping("/{id}")
+public TableDto update(@PathVariable("id") Long id, @Valid @RequestBody TableDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/meals/service/TableServiceTest.java
+package com.example.meals.service;
+class TableServiceTest
+private TableService service;
+private Table entity(Long id)
+private TableDto dto()
+=== FILE: src/test/java/com/example/meals/controller/TableControllerTest.java
+package com.example.meals.controller;
+class TableControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private TableService service;
+private TableDto dto(Long id)
+=== FILE: src/main/java/com/example/meals/model/Person.java
+package com.example.meals.model;
+@Entity
+public class Person
+private Long id;
+private String email;
+private Person manager;
+=== FILE: src/main/java/com/example/meals/dto/PersonDto.java
+package com.example.meals.dto;
+public record PersonDto(
+=== FILE: src/main/java/com/example/meals/repository/PersonRepository.java
+package com.example.meals.repository;
+public interface PersonRepository extends JpaRepository<Person, Long>
+=== FILE: src/main/java/com/example/meals/service/PersonRules.java
+package com.example.meals.service;
+@Component
+public class PersonRules
+public void check(Person before, Person after)
+=== FILE: src/main/java/com/example/meals/service/PersonService.java
+package com.example.meals.service;
+@Service
+public class PersonService
+private final PersonRepository repository;
+private final PersonRules rules;
+public PersonService(
+public List<PersonDto> list(Long managerId)
+public PersonDto get(Long id)
+public PersonDto create(PersonDto dto)
+public PersonDto update(Long id, PersonDto dto)
+public void delete(Long id)
+public Person find(Long id)
+public PersonDto toDto(Person entity)
+private void apply(PersonDto dto, Person entity)
+=== FILE: src/main/java/com/example/meals/controller/PersonController.java
+package com.example.meals.controller;
+@RestController
+@RequestMapping("/api/people")
+public class PersonController
+private final PersonService service;
+public PersonController(PersonService service)
+@GetMapping
+public List<PersonDto> list(
+@GetMapping("/{id}")
+public PersonDto get(@PathVariable("id") Long id)
+@PostMapping
+public PersonDto create(@Valid @RequestBody PersonDto dto)
+@PutMapping("/{id}")
+public PersonDto update(@PathVariable("id") Long id, @Valid @RequestBody PersonDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/meals/service/PersonServiceTest.java
+package com.example.meals.service;
+class PersonServiceTest
+private PersonService service;
+private Person entity(Long id)
+private PersonDto dto()
+=== FILE: src/test/java/com/example/meals/controller/PersonControllerTest.java
+package com.example.meals.controller;
+class PersonControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private PersonService service;
+private PersonDto dto(Long id)
+=== FILE: src/main/java/com/example/meals/exception/ApiExceptionHandler.java
+package com.example.meals.exception;
+public class ApiExceptionHandler
+public record ApiError(int status, String message) {}
+public ResponseEntity<ApiError> status(ResponseStatusException e)
+public ResponseEntity<ApiError> invalid(MethodArgumentNotValidException e)
+public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException e)
+public ResponseEntity<ApiError> conflict(DataIntegrityViolationException e)
+=== FILE: src/test/java/com/example/meals/exception/ApiExceptionHandlerTest.java
+package com.example.meals.exception;
+class ApiExceptionHandlerTest
+private final ApiExceptionHandler handler = new ApiExceptionHandler();
+=== FILE: src/main/java/com/example/meals/config/DataSeeder.java
+package com.example.meals.config;
+@Component
+public class DataSeeder implements CommandLineRunner
+private static final int ROWS = 3;
+private final RecipeRepository recipeRepository;
+private final IngredientRepository ingredientRepository;
+private final MealPlanRepository mealPlanRepository;
+private final TableRepository tableRepository;
+private final PersonRepository personRepository;
+public DataSeeder(
+public void run(String... args)
+=== FILE: src/test/java/com/example/meals/OpenApiPathsTest.java
+package com.example.meals;
+class OpenApiPathsTest
+private MockMvc mvc;
+=== FILE: packages/core/src/types.ts
+export type Category = 'BREAKFAST' | 'LUNCH' | 'DINNER';
+export const CATEGORY_VALUES: Category[] = ['BREAKFAST', 'LUNCH', 'DINNER'];
+export type Unit = 'G' | 'ML' | 'PIECE';
+export const UNIT_VALUES: Unit[] = ['G', 'ML', 'PIECE'];
+export type EnumType = 'ROUND' | 'SQUARE';
+export const ENUM_TYPE_VALUES: EnumType[] = ['ROUND', 'SQUARE'];
+export interface Recipe
+  id: number;
+  title: string;
+  servings: number;
+  prepMinutes: number | null;
+  category: Category | null;
+  vegetarian: boolean | null;
+}
+export type RecipeInput = Omit<Recipe, 'id'>;
+export interface Ingredient
+  id: number;
+  recipeId: number;
+  name: string;
+  quantity: number;
+  unit: Unit;
+}
+export type IngredientInput = Omit<Ingredient, 'id'>;
+export interface MealPlan
+  id: number;
+  dateValue: string;
+  slot: Category;
+  recipeId: number;
+  at: string | null;
+  notes: string | null;
+}
+export type MealPlanInput = Omit<MealPlan, 'id'>;
+export interface Table
+  id: number;
+  order: number | null;
+  kind: EnumType | null;
+  column: string | null;
+}
+export type TableInput = Omit<Table, 'id'>;
+export interface Person
+  id: number;
+  email: string | null;
+  managerId: number | null;
+}
+export type PersonInput = Omit<Person, 'id'>;
+=== FILE: packages/core/src/labels.ts
+export function recipeLabel(row: Recipe): string
+export function ingredientLabel(row: Ingredient): string
+export function mealPlanLabel(row: MealPlan): string
+export function tableLabel(row: Table): string
+export function personLabel(row: Person): string
+=== FILE: packages/core/src/labels.test.ts
+
+=== FILE: packages/core/src/format.ts
+export function message(error: unknown): string
+export function show(value: string | number | boolean | null | undefined): string
+export function words(value: string): string
+export function nameOf<T extends { id: number }>
+export function matches(row: object, filter: string): boolean
+=== FILE: packages/core/src/format.test.ts
+
+=== FILE: packages/core/src/api/client.ts
+export class ApiError extends Error
+  readonly status: number;
+  constructor(status: number, message: string)
+}
+export function setApiBase(base: string): void
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T>
+export function query(params: Record<string, string | number | null | undefined>): string
+=== FILE: packages/core/src/api/client.test.ts
+
+=== FILE: packages/core/src/test/samples.ts
+export function sampleRecipe(n: number): Recipe
+  returns { id, ...sampleRecipeInput }
+export function sampleRecipeInput(n = 1): RecipeInput
+  returns { title, servings, prepMinutes, category, vegetarian }
+export function sampleIngredient(n: number): Ingredient
+  returns { id, ...sampleIngredientInput }
+export function sampleIngredientInput(n = 1): IngredientInput
+  returns { recipeId, name, quantity, unit }
+export function sampleMealPlan(n: number): MealPlan
+  returns { id, ...sampleMealPlanInput }
+export function sampleMealPlanInput(n = 1): MealPlanInput
+  returns { dateValue, slot, recipeId, at, notes }
+export function sampleTable(n: number): Table
+  returns { id, ...sampleTableInput }
+export function sampleTableInput(n = 1): TableInput
+  returns { order, kind, column }
+export function samplePerson(n: number): Person
+  returns { id, ...samplePersonInput }
+export function samplePersonInput(n = 1): PersonInput
+  returns { email, managerId }
+=== FILE: packages/core/src/api/recipes.ts
+export function listRecipes(): Promise<Recipe[]>
+export function getRecipe(id: number): Promise<Recipe>
+export function createRecipe(input: RecipeInput): Promise<Recipe>
+export function updateRecipe(id: number, input: RecipeInput): Promise<Recipe>
+export function deleteRecipe(id: number): Promise<void>
+=== FILE: packages/core/src/api/recipes.test.ts
+
+=== FILE: packages/core/src/api/ingredients.ts
+export interface IngredientFilter
+  recipeId?: number;
+}
+export function listIngredients(filter: IngredientFilter = {}): Promise<Ingredient[]>
+export function getIngredient(id: number): Promise<Ingredient>
+export function createIngredient(input: IngredientInput): Promise<Ingredient>
+export function updateIngredient(id: number, input: IngredientInput): Promise<Ingredient>
+export function deleteIngredient(id: number): Promise<void>
+=== FILE: packages/core/src/api/ingredients.test.ts
+
+=== FILE: packages/core/src/api/mealPlans.ts
+export interface MealPlanFilter
+  recipeId?: number;
+}
+export function listMealPlans(filter: MealPlanFilter = {}): Promise<MealPlan[]>
+export function getMealPlan(id: number): Promise<MealPlan>
+export function createMealPlan(input: MealPlanInput): Promise<MealPlan>
+export function updateMealPlan(id: number, input: MealPlanInput): Promise<MealPlan>
+export function deleteMealPlan(id: number): Promise<void>
+=== FILE: packages/core/src/api/mealPlans.test.ts
+
+=== FILE: packages/core/src/api/tables.ts
+export function listTables(): Promise<Table[]>
+export function getTable(id: number): Promise<Table>
+export function createTable(input: TableInput): Promise<Table>
+export function updateTable(id: number, input: TableInput): Promise<Table>
+export function deleteTable(id: number): Promise<void>
+=== FILE: packages/core/src/api/tables.test.ts
+
+=== FILE: packages/core/src/api/people.ts
+export interface PersonFilter
+  managerId?: number;
+}
+export function listPeople(filter: PersonFilter = {}): Promise<Person[]>
+export function getPerson(id: number): Promise<Person>
+export function createPerson(input: PersonInput): Promise<Person>
+export function updatePerson(id: number, input: PersonInput): Promise<Person>
+export function deletePerson(id: number): Promise<void>
+=== FILE: packages/core/src/api/people.test.ts
+
+=== FILE: package.json
+{
+  "name": "meals-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-router": "8.5.2"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}
+=== FILE: tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "types": ["vitest/globals", "node"]
+  },
+  "include": ["src", "vite.config.ts"]
+}
+=== FILE: vite.config.ts
+export default defineConfig
+=== FILE: index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>meals-app</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+=== FILE: src/main.tsx
+
+=== FILE: src/vite-env.d.ts
+
+=== FILE: src/setupTests.ts
+
+=== FILE: src/pages/RecipeListPage.tsx
+export function RecipeListPage()
+=== FILE: src/pages/RecipeListPage.test.tsx
+
+=== FILE: src/pages/RecipeFormPage.tsx
+interface Form
+  title: string;
+  servings: string;
+  prepMinutes: string;
+  category: string;
+  vegetarian: boolean;
+}
+export function RecipeFormPage()
+=== FILE: src/pages/RecipeFormPage.test.tsx
+
+=== FILE: src/pages/RecipeDetailPage.tsx
+export function RecipeDetailPage()
+=== FILE: src/pages/RecipeDetailPage.test.tsx
+
+=== FILE: src/pages/IngredientListPage.tsx
+export function IngredientListPage()
+=== FILE: src/pages/IngredientListPage.test.tsx
+
+=== FILE: src/pages/IngredientFormPage.tsx
+interface Form
+  recipeId: string;
+  name: string;
+  quantity: string;
+  unit: string;
+}
+export function IngredientFormPage()
+=== FILE: src/pages/IngredientFormPage.test.tsx
+
+=== FILE: src/pages/MealPlanListPage.tsx
+export function MealPlanListPage()
+=== FILE: src/pages/MealPlanListPage.test.tsx
+
+=== FILE: src/pages/MealPlanFormPage.tsx
+interface Form
+  dateValue: string;
+  slot: string;
+  recipeId: string;
+  at: string;
+  notes: string;
+}
+export function MealPlanFormPage()
+=== FILE: src/pages/MealPlanFormPage.test.tsx
+
+=== FILE: src/pages/TableListPage.tsx
+export function TableListPage()
+=== FILE: src/pages/TableListPage.test.tsx
+
+=== FILE: src/pages/TableFormPage.tsx
+interface Form
+  order: string;
+  kind: string;
+  column: string;
+}
+export function TableFormPage()
+=== FILE: src/pages/TableFormPage.test.tsx
+
+=== FILE: src/pages/PersonListPage.tsx
+export function PersonListPage()
+=== FILE: src/pages/PersonListPage.test.tsx
+
+=== FILE: src/pages/PersonFormPage.tsx
+interface Form
+  email: string;
+  managerId: string;
+}
+export function PersonFormPage()
+=== FILE: src/pages/PersonFormPage.test.tsx
+
+=== FILE: src/pages/PersonDetailPage.tsx
+export function PersonDetailPage()
+=== FILE: src/pages/PersonDetailPage.test.tsx
+
+=== FILE: src/customRoutes.tsx
+export interface CustomRoute
+  path: string;
+  element: ReactElement;
+  label?: string;
+  icon?: IconName;
+}
+export const customRoutes: CustomRoute[] = [];
+=== FILE: src/customDashboard.tsx
+export interface DashboardCard
+  key: string;
+  title: string;
+  element: ReactElement;
+  link?: string;
+}
+export const dashboardCards: DashboardCard[] = [];
+=== FILE: src/icons.tsx
+export type IconName = 'dashboard' | 'list' | 'person' | 'people' | 'pet' | 'calendar' | 'clock' | 'syringe' | 'heart' | 'money' | 'receipt' | 'box' | 'cart' | 'book' | 'ticket' | 'building' | 'home' | 'briefcase' | 'tag' | 'clipboard' | 'chart' | 'star' | 'bell';
+export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+export function Icon({ name }: { name: IconName })
+=== FILE: src/icons.test.tsx
+
+=== FILE: src/pages/DashboardPage.tsx
+interface Counts
+  recipes: number;
+  ingredients: number;
+  mealPlans: number;
+  tables: number;
+  people: number;
+}
+export function DashboardPage()
+=== FILE: src/pages/DashboardPage.test.tsx
+
+=== FILE: src/App.tsx
+export function AppRoutes()
+export function App()
+=== FILE: src/App.test.tsx
+
+=== FILE: src/index.css
+classes: .app .sidebar .brand .brand-mark .nav .active .icon .content .eyebrow .subtitle .muted .card .card-header .stats .stat .stat-label .stat-value .stat-note .cards .recent .page-header .table-card .filter .actions .button .secondary .back .form .field .field-check .hint .form-actions .badge .ok .warn .danger .error .details
+=== FILE: mobile/package.json
+{
+  "name": "meals-app-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo start --ios",
+    "test": "jest",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "@expo/metro-runtime": "~58.0.17",
+    "expo": "58.0.26",
+    "expo-constants": "~58.0.16",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.0.32",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.30.1"
+  },
+  "devDependencies": {
+    "@react-native/jest-preset": "0.88.1",
+    "@testing-library/react-native": "14.1.0",
+    "@types/jest": "29.5.14",
+    "@types/react": "~19.3.0",
+    "jest": "29.7.0",
+    "jest-expo": "~58.0.15",
+    "test-renderer": "^1.0.0",
+    "typescript": "7.0.2"
+  },
+  "jest": {
+    "preset": "jest-expo",
+    "moduleNameMapper": {
+      "^@app/core/(.*)$": "<rootDir>/../../packages/core/src/$1"
+    },
+=== FILE: mobile/app.json
+{
+  "expo": {
+    "name": "meals-app",
+    "slug": "meals-app",
+    "scheme": "meals-app",
+    "ios": { "bundleIdentifier": "com.example.meals" },
+    "plugins": ["expo-router"],
+    "experiments": { "tsconfigPaths": false },
+    "extra": { "apiUrl": "http://localhost:8180/api" }
+  }
+}
+=== FILE: mobile/tsconfig.json
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": ["jest"]
+  },
+  "include": ["app", "src", "test"]
+}
+=== FILE: mobile/metro.config.js
+
+=== FILE: mobile/app/_layout.tsx
+export default function Layout()
+=== FILE: mobile/src/apiBase.ts
+export const API_URL: string
+=== FILE: mobile/test/apiBase.test.ts
+
+=== FILE: mobile/src/form.ts
+export type Kind
+export interface FieldSpec
+  key: string;
+  label: string;
+  kind: Kind;
+  required: boolean;
+  choices?: readonly string[];
+  options?: () => Promise<{ value: number; label: string }[]>;
+}
+export type FormValues = Record<string, string | boolean>;
+export function toForm(fields: FieldSpec[], row?: Record<string, unknown>): FormValues
+export function fromForm
+  returns { input }
+=== FILE: mobile/test/form.test.ts
+
+=== FILE: mobile/src/components/EntityList.tsx
+interface Props<T extends { id: number }>
+  load: () => Promise<T[]>;
+  label: (row: T) => string;
+  href: (row: T) => string;
+  newHref: string;
+  empty: string;
+}
+export function EntityList<T extends { id: number }>({ load, label, href, newHref, empty }: Props<T>)
+=== FILE: mobile/test/EntityList.test.tsx
+
+=== FILE: mobile/src/components/EntityForm.tsx
+interface Props
+  fields: FieldSpec[];
+  load?: () => Promise<object>;
+  save: (input: Record<string, unknown>) => Promise<unknown>;
+  remove?: () => Promise<unknown>;
+  done: () => void;
+  submitLabel: string;
+}
+export function EntityForm({ fields, load, save, remove, done, submitLabel }: Props)
+=== FILE: mobile/test/EntityForm.test.tsx
+
+=== FILE: mobile/src/fields.ts
+export const recipeFields: FieldSpec[] = [
+export const ingredientFields: FieldSpec[] = [
+export const mealPlanFields: FieldSpec[] = [
+export const tableFields: FieldSpec[] = [
+export const personFields: FieldSpec[] = [
+=== FILE: mobile/src/customScreens.ts
+export interface CustomScreen
+  href: string;
+  label: string;
+}
+export const customScreens: CustomScreen[] = [];
+=== FILE: mobile/app/index.tsx
+export default function Home()
+=== FILE: mobile/test/home.test.tsx
+
+=== FILE: mobile/app/recipes/index.tsx
+export default function RecipeListScreen()
+=== FILE: mobile/app/recipes/new.tsx
+export default function NewRecipeScreen()
+=== FILE: mobile/app/recipes/[id].tsx
+export default function EditRecipeScreen()
+=== FILE: mobile/test/recipes.test.tsx
+
+=== FILE: mobile/app/ingredients/index.tsx
+export default function IngredientListScreen()
+=== FILE: mobile/app/ingredients/new.tsx
+export default function NewIngredientScreen()
+=== FILE: mobile/app/ingredients/[id].tsx
+export default function EditIngredientScreen()
+=== FILE: mobile/test/ingredients.test.tsx
+
+=== FILE: mobile/app/meal-plans/index.tsx
+export default function MealPlanListScreen()
+=== FILE: mobile/app/meal-plans/new.tsx
+export default function NewMealPlanScreen()
+=== FILE: mobile/app/meal-plans/[id].tsx
+export default function EditMealPlanScreen()
+=== FILE: mobile/test/meal-plans.test.tsx
+
+=== FILE: mobile/app/tables/index.tsx
+export default function TableListScreen()
+=== FILE: mobile/app/tables/new.tsx
+export default function NewTableScreen()
+=== FILE: mobile/app/tables/[id].tsx
+export default function EditTableScreen()
+=== FILE: mobile/test/tables.test.tsx
+
+=== FILE: mobile/app/people/index.tsx
+export default function PersonListScreen()
+=== FILE: mobile/app/people/new.tsx
+export default function NewPersonScreen()
+=== FILE: mobile/app/people/[id].tsx
+export default function EditPersonScreen()
+=== FILE: mobile/test/people.test.tsx
+

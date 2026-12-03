@@ -111,7 +111,8 @@ class EnhanceAppToolTest {
         .contains("App description: A shop")
         .contains("Change requested: add method m")
         .contains("server.port=9100")
-        .contains("--- src/main/java/A.java");
+        .contains("--- src/main/java/A.java")
+        .doesNotContain("API contract (");
     assertThat(coderPrompts.get(0))
         .contains("Current content of src/main/java/A.java")
         .contains("Write the complete new content of: src/main/java/A.java");
@@ -120,7 +121,8 @@ class EnhanceAppToolTest {
     assertThat(report)
         .startsWith("# App enhanced: shop-api")
         .contains("## shop-api (Spring Boot")
-        .contains("**Written:** `src/main/java/A.java` `src/main/java/B.java` `DELETE old.txt`")
+        .contains("**Written:** `src/main/java/A.java` `src/main/java/B.java` `DELETE old.txt` ")
+        .doesNotContain("DELETE missing.txt`")
         .contains("**Build check:** skipped")
         .contains("git reset --hard " + head + "   # undo")
         .doesNotContain("API contract");
@@ -162,6 +164,10 @@ class EnhanceAppToolTest {
         .contains("## shop-web (React");
     assertThat(report.indexOf("## shop-api")).isLessThan(report.indexOf("## shop-web"));
     assertThat(coderPrompts).allSatisfy(p -> assertThat(p).contains("/api/search"));
+    assertThat(plannerPrompts)
+        .filteredOn(p -> p.contains("Repo name: shop-"))
+        .hasSize(2)
+        .allSatisfy(p -> assertThat(p).contains("API contract (openapi.yaml):\n" + updated));
     // The docs' generated blocks follow the change; the web app's names its API.
     assertThat(Files.readString(web.toPath().resolve("README.md")))
         .contains("Start shop-api first");
@@ -276,8 +282,32 @@ class EnhanceAppToolTest {
         .contains("spring-boot-starter-webmvc-test");
     assertThat(Files.readString(repo.toPath().resolve("src/test/java/p/ATest.java")))
         .contains("@MockitoBean");
-    assertThat(report).contains("**Spring Boot:** moved from 3.5.16 to 4.2.0 in `");
+    assertThat(report)
+        .contains("**Spring Boot:** moved from 3.5.16 to 4.2.0 in `")
+        .contains("` (2 files; ");
     assertThat(plannerPrompts.get(0)).contains("Spring Boot 4.2.0").contains("not 3");
+  }
+
+  @Test
+  @DisplayName("a Boot 4 move of the build file alone is one file")
+  void bootMigrationOneFile() throws Exception {
+    props.getCreateApp().setBuildEnabled(true);
+    props.getCreateApp().setRepairRounds(0);
+    props.getCreateApp().setBackendBuildCommand("true");
+    app("barn-api", Map.of("build.gradle.kts", BOOT3_BUILD), scaffold("A barn"));
+    String report = tool(p -> "none", p -> "").enhanceApp("barn-api", "b");
+    assertThat(report).contains("` (1 file; ");
+  }
+
+  @Test
+  @DisplayName("repoRoot: a workspace's app folder belongs to the repo around it")
+  void repoRoot() {
+    assertThat(EnhanceAppTool.repoRoot(new File("/w/shop/apps/web")))
+        .isEqualTo(new File("/w/shop"));
+    assertThat(EnhanceAppTool.repoRoot(new File("/w/shop/lib/web")))
+        .isEqualTo(new File("/w/shop/lib/web"));
+    assertThat(EnhanceAppTool.repoRoot(new File("apps/web"))).isEqualTo(new File("apps/web"));
+    assertThat(EnhanceAppTool.repoRoot(new File("web"))).isEqualTo(new File("web"));
   }
 
   @Test
@@ -318,6 +348,56 @@ class EnhanceAppToolTest {
     assertThat(tmp.resolve("ws/new/plain").toFile().mkdirs()).isTrue();
     assertThatThrownBy(() -> t.enhanceApp("plain", "d"))
         .hasMessageContaining("is not a git repository");
+  }
+
+  @Test
+  @DisplayName("appFolders: a workspace's apps with a package.json, sorted; anything else as is")
+  void appFoldersEdges() throws Exception {
+    File ws = tmp.resolve("w").toFile();
+    for (String app : List.of("zeta", "alpha")) {
+      Files.createDirectories(ws.toPath().resolve("apps/" + app));
+      Files.writeString(ws.toPath().resolve("apps/" + app + "/package.json"), "{}");
+    }
+    Files.createDirectories(ws.toPath().resolve("apps/docs"));
+    Files.createDirectories(ws.toPath().resolve("packages/core"));
+    assertThat(EnhanceAppTool.appFolders(List.of(ws)))
+        .containsExactly(new File(ws, "apps/alpha"), new File(ws, "apps/zeta"));
+    // No core: not a workspace.
+    File noCore = tmp.resolve("n").toFile();
+    Files.createDirectories(noCore.toPath().resolve("apps/web"));
+    Files.writeString(noCore.toPath().resolve("apps/web/package.json"), "{}");
+    assertThat(EnhanceAppTool.appFolders(List.of(noCore))).containsExactly(noCore);
+    // A core but no app folder with a package.json.
+    File noApps = tmp.resolve("e").toFile();
+    Files.createDirectories(noApps.toPath().resolve("packages/core"));
+    Files.createDirectories(noApps.toPath().resolve("apps/docs"));
+    assertThat(EnhanceAppTool.appFolders(List.of(noApps))).containsExactly(noApps);
+    File noAppsDir = tmp.resolve("f").toFile();
+    Files.createDirectories(noAppsDir.toPath().resolve("packages/core"));
+    assertThat(EnhanceAppTool.appFolders(List.of(noAppsDir))).containsExactly(noAppsDir);
+  }
+
+  @Test
+  @DisplayName("enhanceRepos: the API first, whatever order the repos come in")
+  void enhanceReposApiFirst() throws Exception {
+    File web = app("shop-web", Map.of("package.json", "{}"), scaffold("A shop"));
+    File api = app("shop-api", Map.of("A.java", "class A {}\n"), scaffold("A shop"));
+    String report = tool(p -> "none", p -> "").enhanceRepos("shop", List.of(web, api), "x");
+    assertThat(report.indexOf("## shop-api"))
+        .isPositive()
+        .isLessThan(report.indexOf("## shop-web"));
+    assertThatThrownBy(() -> tool(p -> "", p -> "").enhanceRepos("shop", List.of(api), " "))
+        .hasMessage("description is required");
+  }
+
+  @Test
+  @DisplayName("an unknown app lists the apps there are, sorted")
+  void unknownAppListsSorted() throws Exception {
+    assertThat(tmp.resolve("ws/new/zz").toFile().mkdirs()).isTrue();
+    assertThat(tmp.resolve("ws/new/aa").toFile().mkdirs()).isTrue();
+    assertThat(tmp.resolve("ws/new/mm").toFile().mkdirs()).isTrue();
+    assertThatThrownBy(() -> tool(p -> "", p -> "").enhanceApp("nope", "d"))
+        .hasMessageEndingWith(" — there are: aa, mm, zz");
   }
 
   @Test

@@ -67,4 +67,26 @@ class GitWorkspaceIncludedBuildTest {
     assertThatThrownBy(() -> fx.workspace.includedBuild("unknown", "main"))
         .hasMessageContaining("Unknown repo");
   }
+
+  @Test
+  void includedBuild_freshForExactlyTheWindowAndRemadeWhenItsCloneIsGone() throws Exception {
+    long start = Duration.ofMinutes(10).toNanos();
+    long[] now = {start};
+    fx.workspace.useNanoClock(() -> now[0]);
+    File dir = fx.workspace.includedBuild("build-logic", "main");
+    pushLogic("plugin v2\n");
+
+    now[0] = start + GitWorkspace.INCLUDED_FRESH_NANOS;
+    fx.workspace.includedBuild("build-logic", "main");
+    assertThat(Files.readString(dir.toPath().resolve("PLUGIN.txt"))).isEqualTo("plugin v1\n");
+
+    GitWorkspace.deleteTree(dir.toPath());
+    assertThat(fx.workspace.includedBuild("build-logic", "main")).isEqualTo(dir);
+    assertThat(Files.readString(dir.toPath().resolve("PLUGIN.txt"))).isEqualTo("plugin v2\n");
+
+    pushLogic("plugin v3\n");
+    now[0] = now[0] + GitWorkspace.INCLUDED_FRESH_NANOS + 1;
+    fx.workspace.includedBuild("build-logic", "main");
+    assertThat(Files.readString(dir.toPath().resolve("PLUGIN.txt"))).isEqualTo("plugin v3\n");
+  }
 }

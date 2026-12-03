@@ -16,11 +16,14 @@ import com.lantz.gitagent.forgejo.ForgejoClient;
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import com.lantz.gitagent.status.ToolRunTracker;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,8 +44,20 @@ class AppRequestsTest {
       "### Type\n\nreact+backend\n\n### Base name\n\n_No response_\n\n### Port\n\n8190\n\n"
           + "### Description\n\nA vet clinic: owners, pets, visits.\n";
 
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+  @AfterEach
+  void removeRegistry() {
+    Metrics.removeRegistry(registry);
+  }
+
+  private double queued() {
+    return registry.find("gitagent.issues.queued").tag("queue", "app-requests").gauge().value();
+  }
+
   @BeforeEach
   void setUp() throws Exception {
+    Metrics.addRegistry(registry);
     fx = GitFixture.create(tmp);
     fx.props.getPulls().setEnabled(true);
     fx.props.getApps().setEnabled(true);
@@ -271,5 +286,57 @@ class AppRequestsTest {
     assertThat(AppRequests.localPaths("nothing")).isEmpty();
     assertThat(AppRequests.pullBody("x".repeat(AppRequests.MAX_BODY + 5)))
         .endsWith("_(Cut here: the report is longer.)_");
+  }
+
+  @Test
+  void offMeansTheRequestsAreNotRead() {
+    fx.props.getApps().setEnabled(false);
+    assertThat(apps.enabled()).isFalse();
+    assertThat(apps.workNext()).isFalse();
+    fx.props.getApps().setEnabled(true);
+    fx.props.getPulls().setEnabled(false);
+    assertThat(apps.enabled()).isFalse();
+    fx.props.getPulls().setEnabled(true);
+    when(forgejo.configured()).thenReturn(false);
+    assertThat(apps.enabled()).isFalse();
+    assertThat(apps.workNext()).isFalse();
+    verify(forgejo, never()).openIssues(anyString(), anyString());
+    when(forgejo.configured()).thenReturn(true);
+    assertThat(apps.enabled()).isTrue();
+  }
+
+  @Test
+  void requestsWithAPullRequestOrOnHoldAreNotWaiting() {
+    when(forgejo.openIssues("app-requests", "git-agent"))
+        .thenReturn(List.of(request(1, FORM, "pr-open"), request(4, FORM, "on-hold")));
+
+    assertThat(apps.workNext()).isFalse();
+
+    verify(forgejo, never()).comment(anyString(), anyInt(), anyString());
+    assertThat(queued()).isZero();
+  }
+
+  @Test
+  void aClaimedRequestKeepsOneInProgressLabelAndANewOneGetsIt() {
+    when(forgejo.openIssues("app-requests", "git-agent"))
+        .thenReturn(List.of(request(2, FORM), request(9, FORM, "in-progress"), request(7, FORM)))
+        .thenReturn(List.of(request(2, FORM), request(7, FORM)));
+
+    assertThat(apps.workNext()).isTrue();
+    assertThat(queued()).isEqualTo(3);
+    assertThat(apps.workNext()).isTrue();
+    assertThat(queued()).isEqualTo(2);
+
+    verify(forgejo).setLabels("app-requests", 9, List.of("git-agent", "in-progress"));
+    verify(forgejo).setLabels("app-requests", 2, List.of("git-agent", "in-progress"));
+    verify(forgejo, never()).comment(eq("app-requests"), eq(7), anyString());
+  }
+
+  @Test
+  void aReportThatJustFitsIsNotCut() {
+    String fits = "x".repeat(AppRequests.MAX_BODY);
+    assertThat(AppRequests.pullBody(fits)).isEqualTo(fits);
+    assertThat(AppRequests.pullBody(fits + "y"))
+        .isEqualTo(fits + "\n\n_(Cut here: the report is longer.)_");
   }
 }

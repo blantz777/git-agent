@@ -295,4 +295,80 @@ class ReviewIssuesTest {
 
     verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
   }
+
+  @Test
+  void aTickedFindingWithAJobIsNotFiledAgain_oneFindingIsThisFinding() {
+    String body =
+        ReviewIssue.withState(
+            reviewBody()
+                .replace("- [ ] **1**", "- [x] **1**")
+                .replace("- [ ] **4**", "- [x] **4**"),
+            1,
+            31,
+            "queued: #31");
+    openReviews(review(body));
+    when(forgejo.issueState("spock", 31)).thenReturn(new IssueState(true, List.of("git-agent")));
+
+    reviews.sync();
+
+    ArgumentCaptor<String> jobBody = ArgumentCaptor.forClass(String.class);
+    verify(forgejo, times(1))
+        .createIssue(
+            eq("spock"), eq("fix_issue: review #9 finding 4 in B.java"), jobBody.capture(), any());
+    assertThat(jobBody.getValue())
+        .contains("### Description\n\nFix this finding from git-agent's review (");
+  }
+
+  @Test
+  void twoFindingsAreTheseFindings() {
+    openReviews(
+        review(
+            reviewBody()
+                .replace("- [ ] **1**", "- [x] **1**")
+                .replace("- [ ] **2**", "- [x] **2**")));
+
+    reviews.sync();
+
+    ArgumentCaptor<String> jobBody = ArgumentCaptor.forClass(String.class);
+    verify(forgejo).createIssue(eq("spock"), anyString(), jobBody.capture(), any());
+    assertThat(jobBody.getValue())
+        .contains("### Description\n\nFix these findings from git-agent's review (");
+  }
+
+  @Test
+  void onlyItsOwnAnswerMarksACommentAnswered() {
+    openReviews(review(reviewBody()));
+    when(forgejo.comments("spock", 9))
+        .thenReturn(
+            List.of(
+                new Comment(100, "brian", "/git-agent fix 9"),
+                new Comment(101, "brian", "<!-- git-agent answered=comment:100 -->")));
+
+    reviews.sync();
+
+    ArgumentCaptor<String> reply = ArgumentCaptor.forClass(String.class);
+    verify(forgejo).comment(eq("spock"), eq(9), reply.capture());
+    assertThat(reply.getValue())
+        .isEqualTo("- No such finding here: 9\n\n<!-- git-agent answered=comment:100 -->");
+  }
+
+  @Test
+  void anOpenPullRequestFromSomeoneElseOrWithoutALinkShowsTheJob() {
+    String body = ReviewIssue.withState(reviewBody(), 1, 31, "queued: #31");
+    body = ReviewIssue.withState(body, 2, 32, "queued: #32");
+    openReviews(review(body));
+    when(forgejo.issueState(eq("spock"), anyInt()))
+        .thenReturn(new IssueState(true, List.of("git-agent", "pr-open")));
+    when(forgejo.comments("spock", 31))
+        .thenReturn(List.of(new Comment(1, "brian", "Pull request opened: https://elsewhere")));
+    when(forgejo.comments("spock", 32)).thenReturn(List.of());
+
+    reviews.sync();
+
+    ArgumentCaptor<String> edited = ArgumentCaptor.forClass(String.class);
+    verify(forgejo).editIssueBody(eq("spock"), eq(9), edited.capture());
+    assertThat(ReviewIssue.items(edited.getValue()))
+        .extracting(ReviewIssue.Item::state)
+        .startsWith("pull request open: #31", "pull request open: #32");
+  }
 }

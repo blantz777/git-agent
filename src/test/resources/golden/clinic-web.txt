@@ -1,0 +1,3401 @@
+=== FILE: packages/core/src/types.ts
+/** The API's data, as JSON. Dates are ISO strings. */
+
+export interface Pet {
+  id: number;
+  name: string;
+}
+
+export type PetInput = Omit<Pet, 'id'>;
+
+export interface Visit {
+  id: number;
+  petId: number;
+  visitDate: string;
+  reason: string;
+  cost: number | null;
+}
+
+export type VisitInput = Omit<Visit, 'id'>;
+
+export interface Dose {
+  id: number;
+  petId: number | null;
+  givenOn: string;
+}
+
+export type DoseInput = Omit<Dose, 'id'>;
+
+export interface Slot {
+  id: number;
+  startsAt: string | null;
+}
+
+export type SlotInput = Omit<Slot, 'id'>;
+
+=== FILE: packages/core/src/labels.ts
+import type { Dose, Pet, Slot, Visit } from './types';
+
+/** A long text cut to fit a list or a menu. */
+function cut(text: string): string {
+  return text.length > 60 ? text.slice(0, 59) + '…' : text;
+}
+
+/** What names a pet in lists and menus. */
+export function petLabel(row: Pet): string {
+  return row.name;
+}
+
+/** What names a visit in lists and menus. */
+export function visitLabel(row: Visit): string {
+  return cut(row.reason);
+}
+
+/** What names a dose in lists and menus. */
+export function doseLabel(row: Dose): string {
+  return row.givenOn;
+}
+
+/** What names a slot in lists and menus. */
+export function slotLabel(row: Slot): string {
+  return row.startsAt ? row.startsAt.slice(0, 16).replace('T', ' ') : `#${row.id}`;
+}
+
+=== FILE: packages/core/src/labels.test.ts
+import { describe, expect, it } from 'vitest';
+import { doseLabel, petLabel, slotLabel, visitLabel } from './labels';
+import { sampleDose, samplePet, sampleSlot, sampleVisit } from './test/samples';
+
+describe('labels', () => {
+  it('names each row', () => {
+    expect(petLabel(samplePet(1))).toBe(samplePet(1).name);
+    expect(visitLabel(sampleVisit(1))).toBe('Reason text 1');
+    expect(visitLabel({ ...sampleVisit(3), reason: 'x'.repeat(80) })).toBe('x'.repeat(59) + '…');
+    expect(doseLabel(sampleDose(1))).toBe('2030-01-01');
+    expect(slotLabel(sampleSlot(1))).toBe('2030-01-01 09:00');
+    expect(slotLabel({ ...sampleSlot(2), startsAt: null })).toBe('#2');
+  });
+});
+
+=== FILE: packages/core/src/format.ts
+/** The text of an error, for the user. */
+export function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** A value for display: a dash when empty, Yes or No for a flag. */
+export function show(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined || value === '') {
+    return '—';
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Yes' : 'No';
+  }
+  return String(value);
+}
+
+/** An enum value as words: IN_PROGRESS → In progress. */
+export function words(value: string): string {
+  const text = value.replace(/_/g, ' ').toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The label of the row with this id among rows, a dash for none. */
+export function nameOf<T extends { id: number }>(
+  rows: T[],
+  id: number | null,
+  label: (row: T) => string,
+): string {
+  if (id === null) {
+    return '—';
+  }
+  const row = rows.find((r) => r.id === id);
+  return row ? label(row) : `#${id}`;
+}
+
+/** Whether any of a row's values contains the filter text, ignoring case. */
+export function matches(row: object, filter: string): boolean {
+  const text = filter.trim().toLowerCase();
+  return (
+    text === '' ||
+    Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(text))
+  );
+}
+
+=== FILE: packages/core/src/format.test.ts
+import { describe, expect, it } from 'vitest';
+import { matches, message, nameOf, show, words } from './format';
+
+describe('format', () => {
+  it('reads an error', () => {
+    expect(message(new Error('Broken'))).toBe('Broken');
+    expect(message('plain')).toBe('plain');
+  });
+
+  it('shows values', () => {
+    expect(show(null)).toBe('—');
+    expect(show('')).toBe('—');
+    expect(show(true)).toBe('Yes');
+    expect(show(false)).toBe('No');
+    expect(show(3)).toBe('3');
+  });
+
+  it('turns enum values into words', () => {
+    expect(words('IN_PROGRESS')).toBe('In progress');
+  });
+
+  it('matches a filter in any value', () => {
+    const row = { id: 7, name: 'Biscuit', note: null };
+    expect(matches(row, '')).toBe(true);
+    expect(matches(row, ' bisc ')).toBe(true);
+    expect(matches(row, '7')).toBe(true);
+    expect(matches(row, 'luna')).toBe(false);
+  });
+
+  it('names a row by id', () => {
+    const rows = [{ id: 1, name: 'One' }];
+    expect(nameOf(rows, 1, (r) => r.name)).toBe('One');
+    expect(nameOf(rows, 2, (r) => r.name)).toBe('#2');
+    expect(nameOf(rows, null, (r) => r.name)).toBe('—');
+  });
+});
+
+=== FILE: packages/core/src/api/client.ts
+/** An error the API answered with: its status and message. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+let apiBase = '/api';
+
+/** Where the API is: '/api' behind the web dev server's proxy, a full URL on a phone. */
+export function setApiBase(base: string): void {
+  apiBase = base.replace(/\/+$/, '');
+}
+
+/** Calls the API at its base + path; throws ApiError with the server's message on failure. */
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  // The path is relative to the base: '/api/items' here would call /api/api/items.
+  const basePath = apiBase.replace(/^[a-z]+:\/\/[^/]*/i, '');
+  if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) {
+    throw new Error(`request('${path}'): give the path without ${basePath}, which the client adds`);
+  }
+  const response = await fetch(`${apiBase}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...init.headers },
+  });
+  if (!response.ok) {
+    let text = `Request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body.message) {
+        text = body.message;
+      }
+    } catch {
+      // Not JSON: keep the status text.
+    }
+    throw new ApiError(response.status, text);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+/** A query string from the set values: { a: 1, b: undefined } → ?a=1. */
+export function query(params: Record<string, string | number | null | undefined>): string {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== null && value !== undefined && value !== '') {
+      search.set(key, String(value));
+    }
+  });
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+=== FILE: packages/core/src/api/client.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, query, request, setApiBase } from './client';
+
+describe('client', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the JSON body', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{"a":1}', { status: 200 }))));
+    await expect(request('/x')).resolves.toEqual({ a: 1 });
+  });
+
+  it("throws the server's message", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response('{"status":409,"message":"Taken"}', { status: 409 }))),
+    );
+    await expect(request('/x')).rejects.toEqual(new ApiError(409, 'Taken'));
+  });
+
+  it('throws the status when the body is not JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('oops', { status: 500 }))));
+    await expect(request('/x')).rejects.toThrow('Request failed (500)');
+  });
+
+  it('calls the base set for a phone, then /api again', async () => {
+    const fetch = vi.fn((_url: string) => Promise.resolve(new Response('{}', { status: 200 })));
+    vi.stubGlobal('fetch', fetch);
+    setApiBase('http://localhost:8180/api/');
+    await request('/x');
+    setApiBase('/api');
+    await request('/y');
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(['http://localhost:8180/api/x', '/api/y']);
+  });
+
+  it('refuses a path that repeats the base', async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response('{}', { status: 200 })));
+    vi.stubGlobal('fetch', fetch);
+    await expect(request('/api/x')).rejects.toThrow("give the path without /api");
+    await expect(request('/api')).rejects.toThrow('which the client adds');
+    setApiBase('http://localhost:8180/api');
+    await expect(request('/api/x')).rejects.toThrow('without /api');
+    setApiBase('/api');
+    await expect(request('/apiary')).resolves.toEqual({});
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds a query string from the set values', () => {
+    expect(query({ a: 1, b: undefined, c: null, d: '' })).toBe('?a=1');
+    expect(query({})).toBe('');
+  });
+});
+
+=== FILE: packages/core/src/test/samples.ts
+import type { Dose, DoseInput, Pet, PetInput, Slot, SlotInput, Visit, VisitInput } from '../types';
+
+// Rows for tests: n picks the id and tells the text apart.
+
+export function samplePet(n: number): Pet {
+  return { id: n, ...samplePetInput(n) };
+}
+
+export function samplePetInput(n = 1): PetInput {
+  return {
+    name: `Pet ${n}`,
+  };
+}
+
+export function sampleVisit(n: number): Visit {
+  return { id: n, ...sampleVisitInput(n) };
+}
+
+export function sampleVisitInput(n = 1): VisitInput {
+  return {
+    petId: 1,
+    visitDate: '2030-01-0' + n,
+    reason: `Reason text ${n}`,
+    cost: n + 0.5,
+  };
+}
+
+export function sampleDose(n: number): Dose {
+  return { id: n, ...sampleDoseInput(n) };
+}
+
+export function sampleDoseInput(n = 1): DoseInput {
+  return {
+    petId: 1,
+    givenOn: '2030-01-0' + n,
+  };
+}
+
+export function sampleSlot(n: number): Slot {
+  return { id: n, ...sampleSlotInput(n) };
+}
+
+export function sampleSlotInput(n = 1): SlotInput {
+  return {
+    startsAt: '2030-01-0' + n + 'T09:00:00',
+  };
+}
+
+=== FILE: packages/core/src/api/pets.ts
+import { request } from './client';
+import type { Pet, PetInput } from '../types';
+
+export function listPets(): Promise<Pet[]> {
+  return request<Pet[]>('/pets');
+}
+
+export function getPet(id: number): Promise<Pet> {
+  return request<Pet>(`/pets/${id}`);
+}
+
+export function createPet(input: PetInput): Promise<Pet> {
+  return request<Pet>('/pets', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updatePet(id: number, input: PetInput): Promise<Pet> {
+  return request<Pet>(`/pets/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deletePet(id: number): Promise<void> {
+  return request<void>(`/pets/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/pets.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createPet,
+  deletePet,
+  getPet,
+  listPets,
+  updatePet,
+} from './pets';
+import { samplePet, samplePetInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('pets API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [samplePet(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listPets()).resolves.toEqual([samplePet(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/pets', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, samplePet(1))));
+
+    await expect(getPet(1)).resolves.toEqual(samplePet(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, samplePet(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createPet(samplePetInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/pets',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(samplePetInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, samplePet(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updatePet(1, samplePetInput());
+    expect(fetch).toHaveBeenCalledWith('/api/pets/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deletePet(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/pets/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: packages/core/src/api/visits.ts
+import { query, request } from './client';
+import type { Visit, VisitInput } from '../types';
+
+export interface VisitFilter {
+  petId?: number;
+}
+
+export function listVisits(filter: VisitFilter = {}): Promise<Visit[]> {
+  return request<Visit[]>(`/visits${query({ ...filter })}`);
+}
+
+export function getVisit(id: number): Promise<Visit> {
+  return request<Visit>(`/visits/${id}`);
+}
+
+export function createVisit(input: VisitInput): Promise<Visit> {
+  return request<Visit>('/visits', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateVisit(id: number, input: VisitInput): Promise<Visit> {
+  return request<Visit>(`/visits/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteVisit(id: number): Promise<void> {
+  return request<void>(`/visits/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/visits.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createVisit,
+  deleteVisit,
+  getVisit,
+  listVisits,
+  updateVisit,
+} from './visits';
+import { sampleVisit, sampleVisitInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('visits API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [sampleVisit(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listVisits({ petId: 1 })).resolves.toEqual([sampleVisit(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/visits?petId=1', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, sampleVisit(1))));
+
+    await expect(getVisit(1)).resolves.toEqual(sampleVisit(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, sampleVisit(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createVisit(sampleVisitInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/visits',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(sampleVisitInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, sampleVisit(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updateVisit(1, sampleVisitInput());
+    expect(fetch).toHaveBeenCalledWith('/api/visits/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deleteVisit(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/visits/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: packages/core/src/api/doses.ts
+import { query, request } from './client';
+import type { Dose, DoseInput } from '../types';
+
+export interface DoseFilter {
+  petId?: number;
+}
+
+export function listDoses(filter: DoseFilter = {}): Promise<Dose[]> {
+  return request<Dose[]>(`/doses${query({ ...filter })}`);
+}
+
+export function getDose(id: number): Promise<Dose> {
+  return request<Dose>(`/doses/${id}`);
+}
+
+export function createDose(input: DoseInput): Promise<Dose> {
+  return request<Dose>('/doses', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateDose(id: number, input: DoseInput): Promise<Dose> {
+  return request<Dose>(`/doses/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteDose(id: number): Promise<void> {
+  return request<void>(`/doses/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/doses.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createDose,
+  deleteDose,
+  getDose,
+  listDoses,
+  updateDose,
+} from './doses';
+import { sampleDose, sampleDoseInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('doses API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [sampleDose(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listDoses({ petId: 1 })).resolves.toEqual([sampleDose(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/doses?petId=1', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, sampleDose(1))));
+
+    await expect(getDose(1)).resolves.toEqual(sampleDose(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, sampleDose(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createDose(sampleDoseInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/doses',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(sampleDoseInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, sampleDose(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updateDose(1, sampleDoseInput());
+    expect(fetch).toHaveBeenCalledWith('/api/doses/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deleteDose(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/doses/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: packages/core/src/api/slots.ts
+import { request } from './client';
+import type { Slot, SlotInput } from '../types';
+
+export function listSlots(): Promise<Slot[]> {
+  return request<Slot[]>('/slots');
+}
+
+export function getSlot(id: number): Promise<Slot> {
+  return request<Slot>(`/slots/${id}`);
+}
+
+export function createSlot(input: SlotInput): Promise<Slot> {
+  return request<Slot>('/slots', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateSlot(id: number, input: SlotInput): Promise<Slot> {
+  return request<Slot>(`/slots/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteSlot(id: number): Promise<void> {
+  return request<void>(`/slots/${id}`, { method: 'DELETE' });
+}
+
+=== FILE: packages/core/src/api/slots.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createSlot,
+  deleteSlot,
+  getSlot,
+  listSlots,
+  updateSlot,
+} from './slots';
+import { sampleSlot, sampleSlotInput } from '../test/samples';
+
+function reply(status: number, body?: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('slots API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lists', async () => {
+    const fetch = vi.fn(() => reply(200, [sampleSlot(1)]));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(listSlots()).resolves.toEqual([sampleSlot(1)]);
+    expect(fetch).toHaveBeenCalledWith('/api/slots', expect.anything());
+  });
+
+  it('gets one', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(200, sampleSlot(1))));
+
+    await expect(getSlot(1)).resolves.toEqual(sampleSlot(1));
+  });
+
+  it('creates', async () => {
+    const fetch = vi.fn(() => reply(201, sampleSlot(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await createSlot(sampleSlotInput());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/slots',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(sampleSlotInput()) }),
+    );
+  });
+
+  it('updates', async () => {
+    const fetch = vi.fn(() => reply(200, sampleSlot(1)));
+    vi.stubGlobal('fetch', fetch);
+
+    await updateSlot(1, sampleSlotInput());
+    expect(fetch).toHaveBeenCalledWith('/api/slots/1', expect.objectContaining({ method: 'PUT' }));
+  });
+
+  it('deletes', async () => {
+    const fetch = vi.fn(() => reply(204));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(deleteSlot(1)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith('/api/slots/1', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+=== FILE: src/pages/PetListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deletePet, listPets } from '@app/core/api/pets';
+import { matches, message } from '@app/core/format';
+import { petLabel } from '@app/core/labels';
+import type { Pet } from '@app/core/types';
+
+/** Lists the pets, with links to edit and buttons to delete them. */
+export function PetListPage() {
+  const [rows, setRows] = useState<Pet[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listPets()])
+      .then(([found]) => {
+        setRows(found);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Pet) {
+    if (!window.confirm(`Delete pet ${petLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deletePet(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Pets</h1>
+        <Link className="button" to="/pets/new">
+          New pet
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No pets yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter pets"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No pets match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td><Link to={`/pets/${row.id}`}>{row.name}</Link></td>
+                <td className="actions">
+                  <Link to={`/pets/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/PetListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deletePet, listPets } from '@app/core/api/pets';
+import { samplePet } from '@app/core/test/samples';
+import { PetListPage } from './PetListPage';
+
+vi.mock('@app/core/api/pets');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <PetListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('PetListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listPets).mockResolvedValue([samplePet(1)]);
+  });
+
+  it('lists the pets', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('Pet 1')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/pets/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter pets'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No pets match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listPets).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No pets yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deletePet).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('Pet 1')).not.toBeInTheDocument());
+    expect(deletePet).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deletePet).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deletePet).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listPets).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/PetFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createPet, getPet, updatePet } from '@app/core/api/pets';
+import { message } from '@app/core/format';
+import type { Pet, PetInput } from '@app/core/types';
+
+interface Form {
+  name: string;
+}
+
+const EMPTY: Form = {
+  name: '',
+};
+
+function toForm(row: Pet): Form {
+  return {
+    name: row.name ?? '',
+  };
+}
+
+function toInput(form: Form): PetInput {
+  return {
+    name: form.name,
+  };
+}
+
+/** Creates a pet, or edits one when the route has its id. */
+export function PetFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getPet(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updatePet(Number(id), toInput(form));
+      } else {
+        await createPet(toInput(form));
+      }
+      navigate('/pets');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/pets">
+        ‹ Pets
+      </Link>
+      <h1>{editing ? 'Edit pet' : 'New pet'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="pet-name">Name</label>
+          <input
+            id="pet-name"
+            type="text"
+            value={form.name}
+            onChange={(e) => set('name', e.target.value)}
+            required
+          />
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create pet'}</button>
+          <Link className="button secondary" to="/pets">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/PetFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPet, getPet, updatePet } from '@app/core/api/pets';
+import { samplePet } from '@app/core/test/samples';
+import { PetFormPage } from './PetFormPage';
+
+vi.mock('@app/core/api/pets');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/pets/new" element={<PetFormPage />} />
+        <Route path="/pets/:id/edit" element={<PetFormPage />} />
+        <Route path="/pets" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('PetFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('creates a pet', async () => {
+    vi.mocked(createPet).mockResolvedValue(samplePet(1));
+    renderAt('/pets/new');
+
+    expect(screen.getByRole('button', { name: 'Create pet' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Changed' } });
+    submit();
+
+    await waitFor(() =>
+      expect(createPet).toHaveBeenCalledWith(expect.objectContaining({ name: 'Changed' })),
+    );
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a pet', async () => {
+    vi.mocked(getPet).mockResolvedValue(samplePet(1));
+    vi.mocked(updatePet).mockResolvedValue(samplePet(1));
+    renderAt('/pets/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Pet 1')).length).toBeGreaterThan(0);
+    submit();
+
+    await waitFor(() => expect(updatePet).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getPet).mockResolvedValue(samplePet(1));
+    vi.mocked(updatePet).mockResolvedValue(samplePet(1));
+    renderAt('/pets/1/edit');
+
+    expect((await screen.findAllByDisplayValue('Pet 1')).length).toBeGreaterThan(0);
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updatePet).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createPet).mockRejectedValue(new Error('Not valid'));
+    renderAt('/pets/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getPet).mockRejectedValue(new Error('Gone'));
+    renderAt('/pets/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/PetDetailPage.tsx
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { getPet } from '@app/core/api/pets';
+import { listVisits } from '@app/core/api/visits';
+import { listDoses } from '@app/core/api/doses';
+import { message, show } from '@app/core/format';
+import { doseLabel, petLabel, visitLabel } from '@app/core/labels';
+import type { Dose, Pet, Visit } from '@app/core/types';
+
+/** One pet, with the rows that refer to it. */
+export function PetDetailPage() {
+  const { id } = useParams();
+  const [row, setRow] = useState<Pet | null>(null);
+  const [visits, setVisits] = useState<Visit[]>([]);
+  const [doses, setDoses] = useState<Dose[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const key = Number(id);
+    Promise.all([getPet(key), listVisits({ petId: key }), listDoses({ petId: key })])
+      .then(([found, visitsFound, dosesFound]) => {
+        setRow(found);
+        setVisits(visitsFound);
+        setDoses(dosesFound);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, [id]);
+
+  if (error) {
+    return (
+      <p role="alert" className="error">
+        {error}
+      </p>
+    );
+  }
+  if (row === null) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/pets">
+        ‹ Pets
+      </Link>
+      <header className="page-header">
+        <h1>{petLabel(row)}</h1>
+        <Link className="button" to={`/pets/${row.id}/edit`}>
+          Edit
+        </Link>
+      </header>
+      <dl className="details card">
+        <dt>Name</dt>
+        <dd>{show(row.name)}</dd>
+      </dl>
+      <article className="card">
+        <h2>Visits</h2>
+        {visits.length === 0 ? (
+          <p className="muted">None yet.</p>
+        ) : (
+          <ul className="recent">
+            {visits.map((item) => (
+              <li key={item.id}>
+                <Link to={`/visits/${item.id}/edit`}>{visitLabel(item)}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+      <article className="card">
+        <h2>Doses</h2>
+        {doses.length === 0 ? (
+          <p className="muted">None yet.</p>
+        ) : (
+          <ul className="recent">
+            {doses.map((item) => (
+              <li key={item.id}>
+                <Link to={`/doses/${item.id}/edit`}>{doseLabel(item)}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    </section>
+  );
+}
+
+=== FILE: src/pages/PetDetailPage.test.tsx
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPet } from '@app/core/api/pets';
+import { listVisits } from '@app/core/api/visits';
+import { listDoses } from '@app/core/api/doses';
+import { sampleDose, samplePet, sampleVisit } from '@app/core/test/samples';
+import { PetDetailPage } from './PetDetailPage';
+
+vi.mock('@app/core/api/pets');
+vi.mock('@app/core/api/visits');
+vi.mock('@app/core/api/doses');
+
+function renderPage() {
+  render(
+    <MemoryRouter initialEntries={['/pets/1']}>
+      <Routes>
+        <Route path="/pets/:id" element={<PetDetailPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('PetDetailPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getPet).mockResolvedValue(samplePet(1));
+    vi.mocked(listVisits).mockResolvedValue([sampleVisit(2)]);
+    vi.mocked(listDoses).mockResolvedValue([sampleDose(2)]);
+  });
+
+  it('shows the pet and what refers to it', async () => {
+    renderPage();
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Pet 1');
+    expect(screen.getAllByText('Reason text 2').length).toBeGreaterThan(0);
+  });
+
+  it('says when nothing refers to it', async () => {
+    vi.mocked(listVisits).mockResolvedValue([]);
+    vi.mocked(listDoses).mockResolvedValue([]);
+    renderPage();
+
+    expect((await screen.findAllByText('None yet.')).length).toBeGreaterThan(0);
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getPet).mockRejectedValue(new Error('Gone'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/VisitListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deleteVisit, listVisits } from '@app/core/api/visits';
+import { listPets } from '@app/core/api/pets';
+import { matches, message, nameOf, show } from '@app/core/format';
+import { petLabel, visitLabel } from '@app/core/labels';
+import type { Pet, Visit } from '@app/core/types';
+
+/** Lists the visits, with links to edit and buttons to delete them. */
+export function VisitListPage() {
+  const [rows, setRows] = useState<Visit[] | null>(null);
+  const [pets, setPets] = useState<Pet[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listVisits(), listPets()])
+      .then(([found, petsFound]) => {
+        setRows(found);
+        setPets(petsFound);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Visit) {
+    if (!window.confirm(`Delete visit ${visitLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deleteVisit(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Visits</h1>
+        <Link className="button" to="/visits/new">
+          New visit
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No visits yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter visits"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No visits match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Reason</th>
+              <th>Pet</th>
+              <th>Visit date</th>
+              <th>Cost</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td>{visitLabel(row)}</td>
+                <td>{nameOf(pets, row.petId, petLabel)}</td>
+                <td>{show(row.visitDate)}</td>
+                <td>{show(row.cost)}</td>
+                <td className="actions">
+                  <Link to={`/visits/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/VisitListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteVisit, listVisits } from '@app/core/api/visits';
+import { listPets } from '@app/core/api/pets';
+import { samplePet, sampleVisit } from '@app/core/test/samples';
+import { VisitListPage } from './VisitListPage';
+
+vi.mock('@app/core/api/visits');
+vi.mock('@app/core/api/pets');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <VisitListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('VisitListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listVisits).mockResolvedValue([sampleVisit(1)]);
+    vi.mocked(listPets).mockResolvedValue([samplePet(1)]);
+  });
+
+  it('lists the visits', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('Reason text 1')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/visits/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter visits'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No visits match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listVisits).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No visits yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteVisit).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('Reason text 1')).not.toBeInTheDocument());
+    expect(deleteVisit).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteVisit).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteVisit).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listVisits).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/VisitFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createVisit, getVisit, updateVisit } from '@app/core/api/visits';
+import { listPets } from '@app/core/api/pets';
+import { message } from '@app/core/format';
+import { petLabel } from '@app/core/labels';
+import type { Pet, Visit, VisitInput } from '@app/core/types';
+
+interface Form {
+  petId: string;
+  visitDate: string;
+  reason: string;
+  cost: string;
+}
+
+const EMPTY: Form = {
+  petId: '',
+  visitDate: '',
+  reason: '',
+  cost: '',
+};
+
+function toForm(row: Visit): Form {
+  return {
+    petId: row.petId === null ? '' : String(row.petId),
+    visitDate: row.visitDate ?? '',
+    reason: row.reason ?? '',
+    cost: row.cost === null ? '' : String(row.cost),
+  };
+}
+
+function toInput(form: Form): VisitInput {
+  return {
+    petId: Number(form.petId),
+    visitDate: form.visitDate,
+    reason: form.reason,
+    cost: form.cost === '' ? null : Number(form.cost),
+  };
+}
+
+/** Creates a visit, or edits one when the route has its id. */
+export function VisitFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [petsOptions, setPetsOptions] = useState<Pet[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    listPets()
+      .then(setPetsOptions)
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getVisit(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updateVisit(Number(id), toInput(form));
+      } else {
+        await createVisit(toInput(form));
+      }
+      navigate('/visits');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/visits">
+        ‹ Visits
+      </Link>
+      <h1>{editing ? 'Edit visit' : 'New visit'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="visit-pet-id">Pet</label>
+          <select id="visit-pet-id" value={form.petId} onChange={(e) => set('petId', e.target.value)} required>
+            <option value="">Choose…</option>
+            {petsOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {petLabel(option)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="visit-visit-date">Visit date</label>
+          <input
+            id="visit-visit-date"
+            type="date"
+            value={form.visitDate}
+            onChange={(e) => set('visitDate', e.target.value)}
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="visit-reason">Reason</label>
+          <textarea id="visit-reason" value={form.reason} onChange={(e) => set('reason', e.target.value)} required />
+        </div>
+        <div className="field">
+          <label htmlFor="visit-cost">Cost</label>
+          <input
+            id="visit-cost"
+            type="number"
+            step="any"
+            value={form.cost}
+            onChange={(e) => set('cost', e.target.value)}
+          />
+          <small className="hint">Must be above zero.</small>
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create visit'}</button>
+          <Link className="button secondary" to="/visits">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/VisitFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createVisit, getVisit, updateVisit } from '@app/core/api/visits';
+import { listPets } from '@app/core/api/pets';
+import { samplePet, sampleVisit } from '@app/core/test/samples';
+import { VisitFormPage } from './VisitFormPage';
+
+vi.mock('@app/core/api/visits');
+vi.mock('@app/core/api/pets');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/visits/new" element={<VisitFormPage />} />
+        <Route path="/visits/:id/edit" element={<VisitFormPage />} />
+        <Route path="/visits" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('VisitFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listPets).mockResolvedValue([samplePet(1)]);
+  });
+
+  it('creates a visit', async () => {
+    vi.mocked(createVisit).mockResolvedValue(sampleVisit(1));
+    renderAt('/visits/new');
+
+    expect(screen.getByRole('button', { name: 'Create visit' })).toBeInTheDocument();
+    submit();
+
+    await waitFor(() => expect(createVisit).toHaveBeenCalled());
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a visit', async () => {
+    vi.mocked(getVisit).mockResolvedValue(sampleVisit(1));
+    vi.mocked(updateVisit).mockResolvedValue(sampleVisit(1));
+    renderAt('/visits/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    submit();
+
+    await waitFor(() => expect(updateVisit).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getVisit).mockResolvedValue(sampleVisit(1));
+    vi.mocked(updateVisit).mockResolvedValue(sampleVisit(1));
+    renderAt('/visits/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updateVisit).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createVisit).mockRejectedValue(new Error('Not valid'));
+    renderAt('/visits/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getVisit).mockRejectedValue(new Error('Gone'));
+    renderAt('/visits/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/DoseListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deleteDose, listDoses } from '@app/core/api/doses';
+import { listPets } from '@app/core/api/pets';
+import { matches, message, nameOf, show } from '@app/core/format';
+import { doseLabel, petLabel } from '@app/core/labels';
+import type { Dose, Pet } from '@app/core/types';
+
+/** Lists the doses, with links to edit and buttons to delete them. */
+export function DoseListPage() {
+  const [rows, setRows] = useState<Dose[] | null>(null);
+  const [pets, setPets] = useState<Pet[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listDoses(), listPets()])
+      .then(([found, petsFound]) => {
+        setRows(found);
+        setPets(petsFound);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Dose) {
+    if (!window.confirm(`Delete dose ${doseLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deleteDose(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Doses</h1>
+        <Link className="button" to="/doses/new">
+          New dose
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No doses yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter doses"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No doses match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Pet</th>
+              <th>Given on</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td>{nameOf(pets, row.petId, petLabel)}</td>
+                <td>{doseLabel(row)}</td>
+                <td className="actions">
+                  <Link to={`/doses/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/DoseListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteDose, listDoses } from '@app/core/api/doses';
+import { listPets } from '@app/core/api/pets';
+import { sampleDose, samplePet } from '@app/core/test/samples';
+import { DoseListPage } from './DoseListPage';
+
+vi.mock('@app/core/api/doses');
+vi.mock('@app/core/api/pets');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <DoseListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('DoseListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listDoses).mockResolvedValue([sampleDose(1)]);
+    vi.mocked(listPets).mockResolvedValue([samplePet(1)]);
+  });
+
+  it('lists the doses', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('2030-01-01')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/doses/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter doses'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No doses match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listDoses).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No doses yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteDose).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('2030-01-01')).not.toBeInTheDocument());
+    expect(deleteDose).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteDose).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteDose).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listDoses).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/DoseFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createDose, getDose, updateDose } from '@app/core/api/doses';
+import { listPets } from '@app/core/api/pets';
+import { message } from '@app/core/format';
+import { petLabel } from '@app/core/labels';
+import type { Dose, DoseInput, Pet } from '@app/core/types';
+
+interface Form {
+  petId: string;
+  givenOn: string;
+}
+
+const EMPTY: Form = {
+  petId: '',
+  givenOn: '',
+};
+
+function toForm(row: Dose): Form {
+  return {
+    petId: row.petId === null ? '' : String(row.petId),
+    givenOn: row.givenOn ?? '',
+  };
+}
+
+function toInput(form: Form): DoseInput {
+  return {
+    petId: form.petId === '' ? null : Number(form.petId),
+    givenOn: form.givenOn,
+  };
+}
+
+/** Creates a dose, or edits one when the route has its id. */
+export function DoseFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [petsOptions, setPetsOptions] = useState<Pet[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    listPets()
+      .then(setPetsOptions)
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getDose(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updateDose(Number(id), toInput(form));
+      } else {
+        await createDose(toInput(form));
+      }
+      navigate('/doses');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/doses">
+        ‹ Doses
+      </Link>
+      <h1>{editing ? 'Edit dose' : 'New dose'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="dose-pet-id">Pet</label>
+          <select id="dose-pet-id" value={form.petId} onChange={(e) => set('petId', e.target.value)}>
+            <option value="">None</option>
+            {petsOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {petLabel(option)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="dose-given-on">Given on</label>
+          <input
+            id="dose-given-on"
+            type="date"
+            value={form.givenOn}
+            onChange={(e) => set('givenOn', e.target.value)}
+            required
+          />
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create dose'}</button>
+          <Link className="button secondary" to="/doses">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/DoseFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDose, getDose, updateDose } from '@app/core/api/doses';
+import { listPets } from '@app/core/api/pets';
+import { sampleDose, samplePet } from '@app/core/test/samples';
+import { DoseFormPage } from './DoseFormPage';
+
+vi.mock('@app/core/api/doses');
+vi.mock('@app/core/api/pets');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/doses/new" element={<DoseFormPage />} />
+        <Route path="/doses/:id/edit" element={<DoseFormPage />} />
+        <Route path="/doses" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('DoseFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listPets).mockResolvedValue([samplePet(1)]);
+  });
+
+  it('creates a dose', async () => {
+    vi.mocked(createDose).mockResolvedValue(sampleDose(1));
+    renderAt('/doses/new');
+
+    expect(screen.getByRole('button', { name: 'Create dose' })).toBeInTheDocument();
+    submit();
+
+    await waitFor(() => expect(createDose).toHaveBeenCalled());
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a dose', async () => {
+    vi.mocked(getDose).mockResolvedValue(sampleDose(1));
+    vi.mocked(updateDose).mockResolvedValue(sampleDose(1));
+    renderAt('/doses/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    submit();
+
+    await waitFor(() => expect(updateDose).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getDose).mockResolvedValue(sampleDose(1));
+    vi.mocked(updateDose).mockResolvedValue(sampleDose(1));
+    renderAt('/doses/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updateDose).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createDose).mockRejectedValue(new Error('Not valid'));
+    renderAt('/doses/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getDose).mockRejectedValue(new Error('Gone'));
+    renderAt('/doses/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/pages/SlotListPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { deleteSlot, listSlots } from '@app/core/api/slots';
+import { matches, message, show } from '@app/core/format';
+import { slotLabel } from '@app/core/labels';
+import type { Slot } from '@app/core/types';
+
+/** Lists the slots, with links to edit and buttons to delete them. */
+export function SlotListPage() {
+  const [rows, setRows] = useState<Slot[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  useEffect(() => {
+    Promise.all([listSlots()])
+      .then(([found]) => {
+        setRows(found);
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  async function remove(row: Slot) {
+    if (!window.confirm(`Delete slot ${slotLabel(row)}?`)) {
+      return;
+    }
+    try {
+      await deleteSlot(row.id);
+      setRows((current) => (current ?? []).filter((r) => r.id !== row.id));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const shown = (rows ?? []).filter((row) => matches(row, filter));
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Slots</h1>
+        <Link className="button" to="/slots/new">
+          New slot
+        </Link>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p>Loading…</p>}
+      {rows !== null && rows.length === 0 && <p>No slots yet.</p>}
+      {rows !== null && rows.length > 0 && (
+        <div className="card table-card">
+          <input
+            className="filter"
+            type="search"
+            aria-label="Filter slots"
+            placeholder="Filter…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <p className="muted">No slots match.</p>
+          ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Starts at</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.id}>
+                <td>{slotLabel(row)}</td>
+                <td className="actions">
+                  <Link to={`/slots/${row.id}/edit`}>Edit</Link>
+                  <button type="button" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+=== FILE: src/pages/SlotListPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteSlot, listSlots } from '@app/core/api/slots';
+import { sampleSlot } from '@app/core/test/samples';
+import { SlotListPage } from './SlotListPage';
+
+vi.mock('@app/core/api/slots');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <SlotListPage />
+    </MemoryRouter>,
+  );
+}
+
+describe('SlotListPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listSlots).mockResolvedValue([sampleSlot(1)]);
+  });
+
+  it('lists the slots', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('2030-01-01 09:00')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/slots/1/edit');
+  });
+
+  it('filters the rows', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Filter slots'), {
+      target: { value: 'no such thing' },
+    });
+
+    expect(screen.getByText('No slots match.')).toBeInTheDocument();
+  });
+
+  it('says when there are none', async () => {
+    vi.mocked(listSlots).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No slots yet.')).toBeInTheDocument();
+  });
+
+  it('deletes one when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteSlot).mockResolvedValue(undefined);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByText('2030-01-01 09:00')).not.toBeInTheDocument());
+    expect(deleteSlot).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps it when not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteSlot).not.toHaveBeenCalled();
+  });
+
+  it('shows why a delete failed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(deleteSlot).mockRejectedValue(new Error('Still in use'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still in use');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listSlots).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+});
+
+=== FILE: src/pages/SlotFormPage.tsx
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { createSlot, getSlot, updateSlot } from '@app/core/api/slots';
+import { message } from '@app/core/format';
+import type { Slot, SlotInput } from '@app/core/types';
+
+interface Form {
+  startsAt: string;
+}
+
+const EMPTY: Form = {
+  startsAt: '',
+};
+
+function toForm(row: Slot): Form {
+  return {
+    startsAt: (row.startsAt ?? '').slice(0, 16),
+  };
+}
+
+function toInput(form: Form): SlotInput {
+  return {
+    startsAt: form.startsAt === '' ? null : form.startsAt,
+  };
+}
+
+/** Creates a slot, or edits one when the route has its id. */
+export function SlotFormPage() {
+  const { id } = useParams();
+  const editing = id !== undefined;
+  const navigate = useNavigate();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(editing);
+
+  useEffect(() => {
+    if (id === undefined) {
+      return;
+    }
+    getSlot(Number(id))
+      .then((row) => setForm(toForm(row)))
+      .catch((e: unknown) => setError(message(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      if (editing) {
+        await updateSlot(Number(id), toInput(form));
+      } else {
+        await createSlot(toInput(form));
+      }
+      navigate('/slots');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (loading) {
+    return <p>Loading…</p>;
+  }
+
+  return (
+    <section>
+      <Link className="back" to="/slots">
+        ‹ Slots
+      </Link>
+      <h1>{editing ? 'Edit slot' : 'New slot'}</h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="slot-starts-at">Starts at</label>
+          <input
+            id="slot-starts-at"
+            type="datetime-local"
+            value={form.startsAt}
+            onChange={(e) => set('startsAt', e.target.value)}
+          />
+        </div>
+        <div className="form-actions">
+          <button type="submit">{editing ? 'Save changes' : 'Create slot'}</button>
+          <Link className="button secondary" to="/slots">
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+=== FILE: src/pages/SlotFormPage.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createSlot, getSlot, updateSlot } from '@app/core/api/slots';
+import { sampleSlot } from '@app/core/test/samples';
+import { SlotFormPage } from './SlotFormPage';
+
+vi.mock('@app/core/api/slots');
+
+function renderAt(url: string) {
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/slots/new" element={<SlotFormPage />} />
+        <Route path="/slots/:id/edit" element={<SlotFormPage />} />
+        <Route path="/slots" element={<p>Back to the list</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function submit() {
+  fireEvent.submit(document.querySelector('form')!);
+}
+
+function sampleValue(type: string): string {
+  switch (type) {
+    case 'number':
+      return '3';
+    case 'date':
+      return '2026-01-02';
+    case 'datetime-local':
+      return '2026-01-02T03:04';
+    case 'time':
+      return '03:04';
+    case 'email':
+      return 'someone@example.com';
+    case 'url':
+      return 'https://example.com';
+    default:
+      return 'Changed';
+  }
+}
+
+function changeField(field: Element) {
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    fireEvent.click(field);
+  } else if (field instanceof HTMLSelectElement) {
+    const other = Array.from(field.options).find((o) => o.value && o.value !== field.value);
+    if (other) fireEvent.change(field, { target: { value: other.value } });
+  } else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const type = field instanceof HTMLInputElement ? field.type : 'text';
+    fireEvent.change(field, { target: { value: sampleValue(type) } });
+  }
+}
+
+describe('SlotFormPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('creates a slot', async () => {
+    vi.mocked(createSlot).mockResolvedValue(sampleSlot(1));
+    renderAt('/slots/new');
+
+    expect(screen.getByRole('button', { name: 'Create slot' })).toBeInTheDocument();
+    submit();
+
+    await waitFor(() => expect(createSlot).toHaveBeenCalled());
+    expect(await screen.findByText('Back to the list')).toBeInTheDocument();
+  });
+
+  it('edits a slot', async () => {
+    vi.mocked(getSlot).mockResolvedValue(sampleSlot(1));
+    vi.mocked(updateSlot).mockResolvedValue(sampleSlot(1));
+    renderAt('/slots/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    submit();
+
+    await waitFor(() => expect(updateSlot).toHaveBeenCalledWith(1, expect.anything()));
+  });
+
+  it('takes a change to every field', async () => {
+    vi.mocked(getSlot).mockResolvedValue(sampleSlot(1));
+    vi.mocked(updateSlot).mockResolvedValue(sampleSlot(1));
+    renderAt('/slots/1/edit');
+
+    await screen.findByRole('button', { name: 'Save changes' });
+    document.querySelectorAll('form input, form select, form textarea').forEach(changeField);
+    submit();
+
+    await waitFor(() => expect(updateSlot).toHaveBeenCalled());
+  });
+
+  it('shows why saving failed', async () => {
+    vi.mocked(createSlot).mockRejectedValue(new Error('Not valid'));
+    renderAt('/slots/new');
+
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not valid');
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(getSlot).mockRejectedValue(new Error('Gone'));
+    renderAt('/slots/9/edit');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gone');
+  });
+});
+
+=== FILE: src/customRoutes.tsx
+import type { ReactElement } from 'react';
+import type { IconName } from './icons';
+
+/** A page beyond the CRUD ones; a label also puts it in the menu, with its icon. */
+export interface CustomRoute {
+  path: string;
+  element: ReactElement;
+  label?: string;
+  icon?: IconName;
+}
+
+/** The app's own pages, routed after the CRUD ones. */
+export const customRoutes: CustomRoute[] = [];
+
+=== FILE: src/customDashboard.tsx
+import type { ReactElement } from 'react';
+
+/** A card the app adds to the dashboard, after the counts; link goes to its full page. */
+export interface DashboardCard {
+  key: string;
+  title: string;
+  element: ReactElement;
+  link?: string;
+}
+
+/** The app's own dashboard cards. */
+export const dashboardCards: DashboardCard[] = [];
+
+=== FILE: src/icons.tsx
+/** The icons the app draws: simple strokes in the text colour. */
+export type IconName = 'dashboard' | 'list' | 'person' | 'people' | 'pet' | 'calendar' | 'clock' | 'syringe' | 'heart' | 'money' | 'receipt' | 'box' | 'cart' | 'book' | 'ticket' | 'building' | 'home' | 'briefcase' | 'tag' | 'clipboard' | 'chart' | 'star' | 'bell';
+
+const PATHS: Record<IconName, string> = {
+  dashboard: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.5M3.5 12h.5M3.5 18h.5',
+  person: 'M8 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M4 21a8 8 0 0 1 16 0',
+  people: 'M5 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a6 6 0 0 1 4 7',
+  pet: 'M4.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M8.2 6a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M12.2 6a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M16.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M8 17c0-3 2-5 4-5s4 2 4 5-2 3-4 3-4 0-4-3z',
+  calendar: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4',
+  clock: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 7v5l3 2',
+  syringe: 'M14 4l6 6M17 7l-9 9H4v-4l9-9M9 10l5 5M4 20l2-2',
+  heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.5A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
+  money: 'M3 6h18v12H3zM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
+  receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
+  box: 'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10',
+  cart: 'M3 4h2l2.5 11h11L21 7H6.5M7.5 20a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M15.5 20a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0',
+  book: 'M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z',
+  ticket: 'M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zM14 7v10',
+  building: 'M5 21V3h10v18M15 9h4v12M3 21h18M8 7h4M8 11h4M8 15h4',
+  home: 'M3 11l9-7 9 7M5 9v12h14V9M10 21v-6h4v6',
+  briefcase: 'M3 7h18v13H3zM8 7V4h8v3M3 12h18',
+  tag: 'M3 3h8l10 10-8 8L3 11zM7 7h.5',
+  clipboard: 'M8 3h8v3H8zM6 4H5v17h14V4h-1M8 11h8M8 15h6',
+  chart: 'M4 4v16h16M8 16v-5M12 16V8M16 16v-3',
+  star: 'M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
+};
+
+/** Every icon's name. */
+export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+
+/** One icon, hidden from screen readers: its link or button has the words. */
+export function Icon({ name }: { name: IconName }) {
+  return (
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      width="20"
+      height="20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
+
+=== FILE: src/icons.test.tsx
+import { render } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { ICON_NAMES, Icon } from './icons';
+
+describe('Icon', () => {
+  it('draws every icon', () => {
+    for (const name of ICON_NAMES) {
+      const { container, unmount } = render(<Icon name={name} />);
+      expect(container.querySelector('path')?.getAttribute('d')).toBeTruthy();
+      unmount();
+    }
+  });
+});
+
+=== FILE: src/pages/DashboardPage.tsx
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { listPets } from '@app/core/api/pets';
+import { listVisits } from '@app/core/api/visits';
+import { listDoses } from '@app/core/api/doses';
+import { listSlots } from '@app/core/api/slots';
+import { dashboardCards } from '../customDashboard';
+import { message, show } from '@app/core/format';
+import { slotLabel } from '@app/core/labels';
+import type { Slot } from '@app/core/types';
+
+interface Counts {
+  pets: number;
+  visits: number;
+  doses: number;
+  slots: number;
+}
+
+/** The home page: how many of each there are, the app's own cards and the latest slots. */
+export function DashboardPage() {
+  const [counts, setCounts] = useState<Counts | null>(null);
+  const [recent, setRecent] = useState<Slot[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([listPets(), listVisits(), listDoses(), listSlots()])
+      .then(([pets, visits, doses, slots]) => {
+        setCounts({ pets: pets.length, visits: visits.length, doses: doses.length, slots: slots.length });
+        setRecent([...slots].sort((a, b) => (b.startsAt ?? '').localeCompare(a.startsAt ?? '')).slice(0, 5));
+      })
+      .catch((e: unknown) => setError(message(e)));
+  }, []);
+
+  return (
+    <section>
+      <p className="eyebrow">Clinic</p>
+      <h1>Dashboard</h1>
+      <p className="subtitle">Everything at a glance.</p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="stats">
+        <Link className="stat card" to="/pets">
+          <span className="stat-label">Pets</span>
+          <span className="stat-value">{counts ? counts.pets : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+        <Link className="stat card" to="/visits">
+          <span className="stat-label">Visits</span>
+          <span className="stat-value">{counts ? counts.visits : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+        <Link className="stat card" to="/doses">
+          <span className="stat-label">Doses</span>
+          <span className="stat-value">{counts ? counts.doses : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+        <Link className="stat card" to="/slots">
+          <span className="stat-label">Slots</span>
+          <span className="stat-value">{counts ? counts.slots : '…'}</span>
+          <span className="stat-note">View all</span>
+        </Link>
+      </div>
+      {dashboardCards.length > 0 && (
+        <div className="cards">
+          {dashboardCards.map((card) => (
+            <article key={card.key} className="card">
+              <header className="card-header">
+                <h2>{card.title}</h2>
+                {card.link && <Link to={card.link}>View all →</Link>}
+              </header>
+              {card.element}
+            </article>
+          ))}
+        </div>
+      )}
+      <article className="card">
+        <header className="card-header">
+          <h2>Recent slots</h2>
+          <Link to="/slots">All</Link>
+        </header>
+        {recent.length === 0 ? (
+          <p className="muted">No slots yet.</p>
+        ) : (
+          <ul className="recent">
+            {recent.map((row) => (
+              <li key={row.id}>
+                <Link to={`/slots/${row.id}/edit`}>{slotLabel(row)}</Link>
+                <span className="muted">{show(row.startsAt)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    </section>
+  );
+}
+
+=== FILE: src/pages/DashboardPage.test.tsx
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listPets } from '@app/core/api/pets';
+import { listVisits } from '@app/core/api/visits';
+import { listDoses } from '@app/core/api/doses';
+import { listSlots } from '@app/core/api/slots';
+import { dashboardCards } from '../customDashboard';
+import { sampleDose, samplePet, sampleSlot, sampleVisit } from '@app/core/test/samples';
+import { DashboardPage } from './DashboardPage';
+
+vi.mock('@app/core/api/pets');
+vi.mock('@app/core/api/visits');
+vi.mock('@app/core/api/doses');
+vi.mock('@app/core/api/slots');
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <DashboardPage />
+    </MemoryRouter>,
+  );
+}
+
+// The app's own cards have their own tests; these set them aside.
+const ownCards = [...dashboardCards];
+
+describe('DashboardPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    dashboardCards.splice(0);
+    vi.mocked(listPets).mockResolvedValue([samplePet(1), samplePet(2)]);
+    vi.mocked(listVisits).mockResolvedValue([sampleVisit(1)]);
+    vi.mocked(listDoses).mockResolvedValue([sampleDose(1)]);
+    vi.mocked(listSlots).mockResolvedValue([sampleSlot(1)]);
+  });
+
+  afterEach(() => {
+    dashboardCards.splice(0, dashboardCards.length, ...ownCards);
+  });
+
+  it('counts each kind and lists the latest', async () => {
+    renderPage();
+
+    expect(await screen.findByText('2')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Pets/ })).toHaveAttribute('href', '/pets');
+    expect((await screen.findAllByText('2030-01-01 09:00')).length).toBeGreaterThan(0);
+  });
+
+  it('says when there are none yet', async () => {
+    vi.mocked(listSlots).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText('No slots yet.')).toBeInTheDocument();
+  });
+
+  it('shows why loading failed', async () => {
+    vi.mocked(listPets).mockRejectedValue(new Error('Server down'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server down');
+  });
+
+  it("shows the app's own cards", async () => {
+    dashboardCards.push({ key: 'test-card', title: 'Extra', link: '/extra', element: <p>Extra card</p> });
+    renderPage();
+
+    expect(await screen.findByText('Extra card')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View all →' })).toHaveAttribute('href', '/extra');
+  });
+});
+
+=== FILE: src/App.tsx
+import { BrowserRouter, NavLink, Route, Routes } from 'react-router';
+import { customRoutes } from './customRoutes';
+import { Icon } from './icons';
+import { DashboardPage } from './pages/DashboardPage';
+import { PetFormPage } from './pages/PetFormPage';
+import { PetListPage } from './pages/PetListPage';
+import { PetDetailPage } from './pages/PetDetailPage';
+import { VisitFormPage } from './pages/VisitFormPage';
+import { VisitListPage } from './pages/VisitListPage';
+import { DoseFormPage } from './pages/DoseFormPage';
+import { DoseListPage } from './pages/DoseListPage';
+import { SlotFormPage } from './pages/SlotFormPage';
+import { SlotListPage } from './pages/SlotListPage';
+import './index.css';
+
+/** The sidebar and every page, inside whatever router the caller gives. */
+export function AppRoutes() {
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">C</span>
+          <span className="brand-name">Clinic</span>
+        </div>
+        <nav className="nav">
+          <NavLink to="/" end>
+            <Icon name="dashboard" />
+            Dashboard
+          </NavLink>
+          <NavLink to="/pets">
+            <Icon name="list" />
+            Pets
+          </NavLink>
+          <NavLink to="/visits">
+            <Icon name="list" />
+            Visits
+          </NavLink>
+          <NavLink to="/doses">
+            <Icon name="list" />
+            Doses
+          </NavLink>
+          <NavLink to="/slots">
+            <Icon name="list" />
+            Slots
+          </NavLink>
+          {customRoutes
+            .filter((route) => route.label)
+            .map((route) => (
+              <NavLink key={route.path} to={route.path}>
+                <Icon name={route.icon ?? 'list'} />
+                {route.label}
+              </NavLink>
+            ))}
+        </nav>
+      </aside>
+      <main className="content">
+        <Routes>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/pets" element={<PetListPage />} />
+          <Route path="/pets/new" element={<PetFormPage />} />
+          <Route path="/pets/:id/edit" element={<PetFormPage />} />
+          <Route path="/pets/:id" element={<PetDetailPage />} />
+          <Route path="/visits" element={<VisitListPage />} />
+          <Route path="/visits/new" element={<VisitFormPage />} />
+          <Route path="/visits/:id/edit" element={<VisitFormPage />} />
+          <Route path="/doses" element={<DoseListPage />} />
+          <Route path="/doses/new" element={<DoseFormPage />} />
+          <Route path="/doses/:id/edit" element={<DoseFormPage />} />
+          <Route path="/slots" element={<SlotListPage />} />
+          <Route path="/slots/new" element={<SlotFormPage />} />
+          <Route path="/slots/:id/edit" element={<SlotFormPage />} />
+          {customRoutes.map((route) => (
+            <Route key={route.path} path={route.path} element={route.element} />
+          ))}
+          <Route path="*" element={<p>Page not found.</p>} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+/** The app, routed by the browser's address. */
+export function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
+  );
+}
+
+=== FILE: src/App.test.tsx
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App, AppRoutes } from './App';
+import { dashboardCards } from './customDashboard';
+import { customRoutes } from './customRoutes';
+import { listPets } from '@app/core/api/pets';
+import { listVisits } from '@app/core/api/visits';
+import { listDoses } from '@app/core/api/doses';
+import { listSlots } from '@app/core/api/slots';
+
+vi.mock('@app/core/api/pets');
+vi.mock('@app/core/api/visits');
+vi.mock('@app/core/api/doses');
+vi.mock('@app/core/api/slots');
+
+// The app's own dashboard cards have their own tests; these set them aside.
+const ownCards = [...dashboardCards];
+
+describe('App', () => {
+  beforeEach(() => {
+    dashboardCards.splice(0);
+    vi.mocked(listPets).mockResolvedValue([]);
+    vi.mocked(listVisits).mockResolvedValue([]);
+    vi.mocked(listDoses).mockResolvedValue([]);
+    vi.mocked(listSlots).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    dashboardCards.splice(0, dashboardCards.length, ...ownCards);
+  });
+
+  it('opens on the dashboard', async () => {
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+  });
+
+  it('has a menu entry per entity', () => {
+    render(
+      <MemoryRouter initialEntries={['/nowhere']}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('Page not found.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pets' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Visits' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Doses' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Slots' })).toBeInTheDocument();
+  });
+
+  it('routes the app\'s own pages, with a menu entry when labelled', () => {
+    customRoutes.push(
+      { path: '/extra-test-page', element: <p>Extra test page</p>, label: 'Extra test page' },
+      { path: '/hidden-test-page', element: <p>Hidden</p> },
+    );
+    try {
+      render(
+        <MemoryRouter initialEntries={['/extra-test-page']}>
+          <AppRoutes />
+        </MemoryRouter>,
+      );
+
+      expect(screen.getByRole('link', { name: 'Extra test page' })).toBeInTheDocument();
+      expect(screen.getByText('Extra test page', { selector: 'p' })).toBeInTheDocument();
+    } finally {
+      customRoutes.splice(customRoutes.length - 2, 2);
+    }
+  });
+});
+
+=== FILE: src/index.css
+:root {
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #1e293b;
+  background: #f6f8fa;
+  --accent: #0f8b7d;
+  --accent-soft: #e6f4f2;
+  --border: #e2e8f0;
+  --muted: #64748b;
+  --card: #fff;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  width: 15rem;
+  padding: 1.25rem 1rem;
+  background: var(--card);
+  border-right: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 1.5rem;
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 0.6rem;
+  background: var(--accent);
+  color: #fff;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.nav a {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.5rem;
+  color: #334155;
+  text-decoration: none;
+}
+
+.nav a:hover {
+  background: #f1f5f9;
+}
+
+.nav a.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.icon {
+  flex: none;
+}
+
+.content {
+  flex: 1;
+  padding: 2rem 2.5rem;
+  max-width: 72rem;
+}
+
+h1 {
+  margin: 0.2rem 0 0.4rem;
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.subtitle,
+.muted {
+  color: var(--muted);
+}
+
+.subtitle {
+  margin: 0 0 1.5rem;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.stat {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stat-value {
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.stat-note {
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: 1.25rem;
+}
+
+.recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recent li {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.table-card {
+  padding: 0.75rem 1.25rem;
+}
+
+.filter {
+  width: 100%;
+  max-width: 20rem;
+  margin: 0.5rem 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+th {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+a {
+  color: var(--accent);
+}
+
+td a,
+.recent a,
+.card-header a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+button,
+.button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.6rem 1.1rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.6rem;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.button.secondary {
+  background: var(--card);
+  color: #1e293b;
+  border-color: var(--border);
+}
+
+.actions button {
+  padding: 0.3rem 0.7rem;
+  background: var(--card);
+  color: #b42318;
+  border-color: #f2c7c3;
+}
+
+.back {
+  display: inline-block;
+  margin-bottom: 0.75rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.form {
+  display: grid;
+  gap: 1.1rem;
+  max-width: 34rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field-check {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.hint {
+  color: var(--muted);
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: #fff;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.form-actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.badge.ok {
+  background: #ecfdf3;
+  color: #067647;
+}
+
+.badge.warn {
+  background: #fffaeb;
+  color: #b54708;
+}
+
+.badge.danger {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.error {
+  color: #b42318;
+  background: #fef3f2;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.6rem;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1.5rem;
+}
+
+.details dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+=== FILE: docs/README.md
+# clinic-app
+
+Clinic
+
+**Stack:** React 19 with TypeScript, Vite and React Router; tests with Vitest and Testing Library.
+
+<!-- git-agent:run start -->
+## Run it
+
+```bash
+npm install
+npm run dev     # http://localhost:5173
+npm test        # the tests (vitest run)
+npm run build   # type check, then the production build in dist/
+```
+
+The dev server sends `/api` → http://localhost:8180. Start clinic-api first (`./gradlew bootRun` in its folder). `npm test` fails unless the tests cover at least 60% of lines (Vitest).
+
+The API is described by `openapi.yaml`, which clinic-api has too: change it with the code, in both repos.
+
+<!-- git-agent:run end -->
+
+<!-- git-agent:entities start -->
+## Entities
+
+| Entity | What it is for | Fields |
+|---|---|---|
+| Pet |  | name string required |
+| Visit |  | pet → Pet required, visitDate date required, reason text required, cost decimal positive |
+| Dose |  | pet → Pet, givenOn date required |
+| Slot |  | startsAt datetime |
+
+<!-- git-agent:entities end -->
+
+<!-- git-agent:pages start -->
+## Pages
+
+| Path | Page |
+|---|---|
+| `/` | Dashboard |
+| `/pets` | Pet list |
+| `/pets/new` | Pet form |
+| `/pets/:id/edit` | Pet form |
+| `/pets/:id` | Pet detail |
+| `/visits` | Visit list |
+| `/visits/new` | Visit form |
+| `/visits/:id/edit` | Visit form |
+| `/doses` | Dose list |
+| `/doses/new` | Dose form |
+| `/doses/:id/edit` | Dose form |
+| `/slots` | Slot list |
+| `/slots/new` | Slot form |
+| `/slots/:id/edit` | Slot form |
+
+<!-- git-agent:pages end -->
+
+Generated by git-agent's `create_app`; the blocks marked `git-agent:` are rewritten by `enhance_app`, the rest is yours to edit.
+
+=== FILE: docs/CLAUDE.md
+# clinic-app
+
+Clinic
+
+Stack: React 19 with TypeScript, Vite and React Router; tests with Vitest and Testing Library. How to run it: README.md.
+
+<!-- git-agent:commands start -->
+## Build and test
+
+- `npm test`: Vitest, with the coverage gate: at least 60% of lines.
+- `npm run build`: `tsc --noEmit`, then `vite build`.
+- `npx vitest run src/pages/SomePage.test.tsx` runs one file.
+
+<!-- git-agent:commands end -->
+
+<!-- git-agent:layout start -->
+## Layout
+
+- `src/` — App, customDashboard, customRoutes, icons, main, setupTests
+- `pages/`: routed pages — DashboardPage, DoseFormPage, DoseListPage, PetDetailPage, PetFormPage, PetListPage, SlotFormPage, SlotListPage, VisitFormPage, VisitListPage
+- Each file's test sits beside it as `<name>.test.ts(x)`.
+
+<!-- git-agent:layout end -->
+
+<!-- git-agent:conventions start -->
+## Conventions
+
+- TypeScript is strict; `@/` imports from `src/`. Use named exports: `src/main.tsx` renders `<App />` from `./App`, so `src/App.tsx` must `export function App`.
+- A new page goes in `src/pages/` and is listed in `src/customRoutes.tsx`; a `label` puts it in the sidebar, with an `icon` from `src/icons.tsx`.
+- A dashboard card is a component in `src/components/`, listed in `src/customDashboard.tsx`.
+- Styles are in `src/index.css` (`.card`, `.badge` with `.ok`/`.warn`/`.danger`, `.button`, `.muted`); add a CSS module only where a component needs its own.
+- Tests: Vitest with Testing Library in jsdom (`src/setupTests.ts` adds jest-dom and stubs what jsdom lacks). Mock API modules with `vi.mock`, render pages in a `MemoryRouter`, and wait for loaded data with `findBy…`.
+- `openapi.yaml` is the API contract, shared with clinic-api: change `openapi.yaml` and clinic-api together.
+
+<!-- git-agent:conventions end -->
+
+The blocks marked `git-agent:` are rewritten by git-agent's `enhance_app`; write your own notes outside them.
+

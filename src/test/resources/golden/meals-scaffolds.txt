@@ -1,0 +1,581 @@
+=== FILE: api/build.gradle.kts
+plugins {
+    java
+    id("org.springframework.boot") version "4.2.0"
+    id("io.spring.dependency-management") version "1.1.7"
+    id("com.diffplug.spotless") version "8.12.0"
+    jacoco
+}
+
+group = "com.example"
+version = "0.0.1-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 3.x is the Boot 4 line.
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+    // git-agent:optional start — there just in case; git-agent removes the ones the app doesn't
+    // use once it builds (git-agent#28). Only starters that do nothing until code uses them.
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-cache")
+    implementation("org.springframework.boot:spring-boot-starter-aspectj")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
+    implementation("org.apache.commons:commons-lang3")
+    // git-agent:optional end
+    compileOnly("org.projectlombok:lombok")
+    annotationProcessor("org.projectlombok:lombok")
+    testCompileOnly("org.projectlombok:lombok")
+    testAnnotationProcessor("org.projectlombok:lombok")
+    runtimeOnly("com.h2database:h2")
+    // Boot 4 splits the test slices into modules: @WebMvcTest/@AutoConfigureMockMvc and
+    // @DataJpaTest each come with their own test starter (both include spring-boot-starter-test).
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<Test> {
+    useJUnitPlatform()
+}
+
+// google-java-format: every build reformats the code first; nothing fails on formatting.
+spotless {
+    isEnforceCheck = false
+    java {
+        target("src/*/java/**/*.java")
+        googleJavaFormat()
+        removeUnusedImports()
+        // A file google-java-format can't parse is left as it is, so javac reports what's wrong
+        // with it, line and all (run 67: Spotless's "L1 … class expected" stalled two rounds).
+        suppressLintsFor { step = "google-java-format" }
+        suppressLintsFor { step = "removeUnusedImports" }
+    }
+}
+
+tasks.compileJava { dependsOn(tasks.spotlessApply) }
+
+tasks.test { finalizedBy(tasks.jacocoTestReport) }
+
+// One line per class with untested lines, most first, so a repair round knows where to add tests.
+tasks.jacocoTestReport {
+    reports { csv.required = true }
+    doLast {
+        val csv = reports.csv.outputLocation.get().asFile
+        if (csv.exists()) {
+            csv.readLines().drop(1).map { it.split(",") }
+                .groupBy { it[1].replace('.', '/') + "/" + it[2].substringBefore('.') }
+                .mapValues { (_, rows) -> rows.sumOf { it[7].toInt() } to rows.sumOf { it[7].toInt() + it[8].toInt() } }
+                .filter { it.value.first > 0 }
+                .entries.sortedByDescending { it.value.first }.take(8)
+                .forEach { println("COVERAGE src/main/java/${it.key}.java missed ${it.value.first} of ${it.value.second} lines") }
+        }
+    }
+}
+
+tasks.jacocoTestCoverageVerification {
+    violationRules {
+        rule {
+            limit {
+                counter = "LINE"
+                minimum = "0.8".toBigDecimal()
+            }
+        }
+    }
+}
+
+tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
+
+
+=== FILE: api/settings.gradle.kts
+rootProject.name = "meals-api"
+
+=== FILE: api/src/main/resources/application.properties
+spring.application.name=meals-api
+server.port=8180
+
+# In-memory H2: Hibernate creates the tables, then data.sql (if any) seeds them.
+spring.datasource.url=jdbc:h2:mem:appdb;DB_CLOSE_DELAY=-1
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=create-drop
+spring.jpa.defer-datasource-initialization=true
+spring.jpa.open-in-view=false
+spring.h2.console.enabled=true
+
+=== FILE: api/src/main/java/com/example/meals/Application.java
+package com.example.meals;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/** Starts the application. */
+@SpringBootApplication
+public class Application {
+
+    public static void main(String[] args) {
+        SpringApplication.run(Application.class, args);
+    }
+}
+
+=== FILE: api/src/main/java/com/example/meals/config/CorsConfig.java
+package com.example.meals.config;
+
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+/** Lets the web frontend's dev server (http://localhost:5173) call the API. */
+@Configuration
+public class CorsConfig implements WebMvcConfigurer {
+
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/api/**")
+                .allowedOrigins("http://localhost:5173")
+                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
+    }
+}
+
+=== FILE: api/src/main/java/com/example/meals/config/OpenApiConfig.java
+package com.example.meals.config;
+
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.info.Info;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** The API's OpenAPI description: Swagger UI at /swagger-ui.html, the spec at /v3/api-docs. */
+@Configuration
+public class OpenApiConfig {
+
+    @Bean
+    public OpenAPI openApi() {
+        return new OpenAPI()
+                .info(new Info()
+                        .title("meals-api")
+                        .version("0.1.0")
+                        .description("Generated by git-agent's create_app; what the app is for: README.md."));
+    }
+}
+
+=== FILE: api/src/test/java/com/example/meals/ApplicationTests.java
+package com.example.meals;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+/** The whole application context starts. */
+@SpringBootTest
+class ApplicationTests {
+
+    @Test
+    void contextLoads() {}
+}
+
+=== FILE: api/src/test/java/com/example/meals/OpenApiDocsTest.java
+package com.example.meals;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+
+/** The API documents itself: the OpenAPI spec and Swagger UI are served. */
+@SpringBootTest
+@AutoConfigureMockMvc
+class OpenApiDocsTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Test
+    void specAndSwaggerUi() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.title").value("meals-api"));
+        mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+    }
+}
+
+=== FILE: api/lombok.config
+config.stopBubbling = true
+# Lombok's generated methods are marked @Generated, so JaCoCo's coverage leaves them out.
+lombok.addLombokGeneratedAnnotation = true
+
+=== FILE: web/package.json
+{
+  "name": "meals-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-router": "8.5.2"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}
+
+=== FILE: web/tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "types": ["vitest/globals", "node"]
+  },
+  "include": ["src", "vite.config.ts"]
+}
+
+=== FILE: web/vite.config.ts
+import { fileURLToPath, URL } from 'node:url';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  plugins: [react()],
+  resolve: {
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
+  server: {
+    port: 5173,
+    proxy: { '/api': 'http://localhost:8180' },
+  },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: './src/setupTests.ts',
+    css: { modules: { classNameStrategy: 'non-scoped' } },
+    coverage: {
+      enabled: true,
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/main.tsx',
+        'src/setupTests.ts',
+        'src/**/*.d.ts',
+        'src/**/*.{test,spec}.{ts,tsx}',
+        'src/**/__tests__/**',
+        'src/test/**',
+      ],
+      thresholds: { lines: 60 },
+    },
+  },
+});
+
+=== FILE: web/index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>meals-app</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
+=== FILE: web/src/main.tsx
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { App } from './App';
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
+
+=== FILE: web/src/vite-env.d.ts
+/// <reference types="vite/client" />
+
+=== FILE: web/src/setupTests.ts
+import '@testing-library/jest-dom/vitest';
+
+// Browser APIs jsdom doesn't have, stubbed so components that use them render in tests.
+class ObserverStub {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+  takeRecords(): [] {
+    return [];
+  }
+}
+
+globalThis.ResizeObserver ??= ObserverStub as unknown as typeof ResizeObserver;
+globalThis.IntersectionObserver ??= ObserverStub as unknown as typeof IntersectionObserver;
+
+window.matchMedia ??= (query: string): MediaQueryList =>
+  ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }) as MediaQueryList;
+
+window.scrollTo = (() => {}) as typeof window.scrollTo;
+
+=== FILE: mobile/package.json
+{
+  "name": "meals-app-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo start --ios",
+    "test": "jest",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "@expo/metro-runtime": "~58.0.17",
+    "expo": "58.0.26",
+    "expo-constants": "~58.0.16",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.0.32",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.30.1"
+  },
+  "devDependencies": {
+    "@react-native/jest-preset": "0.88.1",
+    "@testing-library/react-native": "14.1.0",
+    "@types/jest": "29.5.14",
+    "@types/react": "~19.3.0",
+    "jest": "29.7.0",
+    "jest-expo": "~58.0.15",
+    "test-renderer": "^1.0.0",
+    "typescript": "7.0.2"
+  },
+  "jest": {
+    "preset": "jest-expo",
+    "moduleNameMapper": {
+      "^@app/core/(.*)$": "<rootDir>/../../packages/core/src/$1"
+    },
+    "collectCoverageFrom": ["app/**/*.tsx", "src/**/*.{ts,tsx}"],
+    "coverageThreshold": { "global": { "lines": 60 } }
+  }
+}
+
+=== FILE: mobile/app.json
+{
+  "expo": {
+    "name": "meals-app",
+    "slug": "meals-app",
+    "scheme": "meals-app",
+    "ios": { "bundleIdentifier": "com.example.meals" },
+    "plugins": ["expo-router"],
+    "experiments": { "tsconfigPaths": false },
+    "extra": { "apiUrl": "http://localhost:8180/api" }
+  }
+}
+
+=== FILE: mobile/tsconfig.json
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": ["jest"]
+  },
+  "include": ["app", "src", "test"]
+}
+
+=== FILE: mobile/metro.config.js
+// The web and mobile apps share one React 19, hoisted to the workspace root (its package.json pins
+// it). Every package resolves from this app's node_modules first, then the root's, so a package
+// the app pins at another version than the web app still wins here.
+const path = require('path');
+const { getDefaultConfig } = require('expo/metro-config');
+
+const config = getDefaultConfig(__dirname);
+config.resolver.disableHierarchicalLookup = true;
+config.resolver.nodeModulesPaths = [
+  path.resolve(__dirname, 'node_modules'),
+  path.resolve(__dirname, '../../node_modules'),
+];
+
+module.exports = config;
+
+=== FILE: mobile/app/_layout.tsx
+import '../src/apiBase';
+import { Stack } from 'expo-router';
+
+/**
+ * Every screen in one stack, with a back button; the API's address is set first. The header is
+ * opaque so screens start below it: on iOS 27 the glass header otherwise covers their first rows.
+ */
+export default function Layout() {
+  return <Stack screenOptions={{ headerTransparent: false }} />;
+}
+
+=== FILE: mobile/src/apiBase.ts
+import Constants from 'expo-constants';
+import { setApiBase } from '@app/core/api/client';
+
+/**
+ * Where the API is: app.json's extra.apiUrl, which create_app sets to the API on this Mac (the iOS
+ * Simulator reaches it as localhost; a phone needs the Mac's address).
+ */
+export const API_URL: string =
+  (Constants.expoConfig?.extra?.apiUrl as string | undefined) ?? 'http://localhost:8180/api';
+
+setApiBase(API_URL);
+
+=== FILE: mobile/test/apiBase.test.ts
+import { setApiBase } from '@app/core/api/client';
+import { API_URL } from '../src/apiBase';
+
+jest.mock('@app/core/api/client');
+
+test('the app calls the API on this Mac', () => {
+  expect(API_URL).toMatch(/^http:\/\/.+\/api$/);
+  expect(setApiBase).toHaveBeenCalledWith(API_URL);
+});
+
+=== FILE: root/package.json
+{
+  "name": "meals-app",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "dependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}
+
+=== FILE: root/.gitignore
+node_modules/
+dist/
+coverage/
+.expo/
+.DS_Store
+
+=== FILE: root/README.md
+# meals-app
+
+An npm workspace (git-agent's create_app):
+
+- `packages/core` (`@app/core`): the app's logic in plain TypeScript, with no UI: types,
+  labels, formatting, the API client and its modules, test samples. Its own tests:
+  `npm test -w @app/core`.
+- `apps/web`: the web app (React + Vite), importing `@app/core/…`. How to run it:
+  `apps/web/README.md`.
+- `apps/mobile`, when there is one: the mobile app (Expo), importing the same core.
+
+`npm install` here (or in an app's folder) installs every package.
+
+=== FILE: root/CLAUDE.md
+# meals-app
+
+An npm workspace. The logic lives once, in `packages/core` (`@app/core`, plain TypeScript:
+no React, no DOM); each app in `apps/` imports it by module (`@app/core/types`,
+`@app/core/api/<plural>`) and holds only its views. Change logic in the core, with its tests,
+so every app gets it; each app's own `CLAUDE.md` has its commands and conventions.
+
+=== FILE: root/packages/core/package.json
+{
+  "name": "@app/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { "./*": "./src/*.ts" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit -p ." }
+}
+
+=== FILE: root/packages/core/tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "types": ["vitest/globals"]
+  },
+  "include": ["src"]
+}
+
+=== FILE: root/packages/core/vitest.config.ts
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    environment: 'node',
+    globals: true,
+coverage: {
+  enabled: true,
+  provider: 'v8',
+  include: ['src/**/*.ts'],
+  exclude: ['src/**/*.test.ts', 'src/test/**'],
+  thresholds: { lines: 60 },
+},
+  },
+});
+

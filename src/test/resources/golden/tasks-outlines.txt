@@ -1,0 +1,718 @@
+=== FILE: build.gradle.kts
+plugins {
+    java
+    id("org.springframework.boot") version "4.2.0"
+    id("io.spring.dependency-management") version "1.1.7"
+    id("com.diffplug.spotless") version "8.12.0"
+    jacoco
+}
+
+group = "com.example"
+version = "0.0.1-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    // OpenAPI docs and Swagger UI (/swagger-ui.html, /v3/api-docs); 3.x is the Boot 4 line.
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+    // git-agent:optional start — there just in case; git-agent removes the ones the app doesn't
+    // use once it builds (git-agent#28). Only starters that do nothing until code uses them.
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-cache")
+    implementation("org.springframework.boot:spring-boot-starter-aspectj")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
+    implementation("org.apache.commons:commons-lang3")
+    // git-agent:optional end
+    compileOnly("org.projectlombok:lombok")
+    annotationProcessor("org.projectlombok:lombok")
+    testCompileOnly("org.projectlombok:lombok")
+    testAnnotationProcessor("org.projectlombok:lombok")
+    runtimeOnly("com.h2database:h2")
+=== FILE: settings.gradle.kts
+rootProject.name = "tasks-api"
+=== FILE: src/main/resources/application.properties
+spring.application.name=tasks-api
+server.port=8180
+
+# In-memory H2: Hibernate creates the tables, then data.sql (if any) seeds them.
+spring.datasource.url=jdbc:h2:mem:appdb;DB_CLOSE_DELAY=-1
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=create-drop
+spring.jpa.defer-datasource-initialization=true
+spring.jpa.open-in-view=false
+spring.h2.console.enabled=true
+=== FILE: src/main/java/com/example/tasks/Application.java
+package com.example.tasks;
+public class Application
+public static void main(String[] args)
+=== FILE: src/main/java/com/example/tasks/config/CorsConfig.java
+package com.example.tasks.config;
+@Configuration
+public class CorsConfig implements WebMvcConfigurer
+public void addCorsMappings(CorsRegistry registry)
+=== FILE: src/main/java/com/example/tasks/config/OpenApiConfig.java
+package com.example.tasks.config;
+@Configuration
+public class OpenApiConfig
+public OpenAPI openApi()
+=== FILE: src/test/java/com/example/tasks/ApplicationTests.java
+package com.example.tasks;
+class ApplicationTests
+=== FILE: src/test/java/com/example/tasks/OpenApiDocsTest.java
+package com.example.tasks;
+class OpenApiDocsTest
+private MockMvc mvc;
+=== FILE: lombok.config
+config.stopBubbling = true
+# Lombok's generated methods are marked @Generated, so JaCoCo's coverage leaves them out.
+lombok.addLombokGeneratedAnnotation = true
+=== FILE: src/main/java/com/example/tasks/model/Priority.java
+package com.example.tasks.model;
+public enum Priority
+=== FILE: src/main/java/com/example/tasks/model/TaskStatus.java
+package com.example.tasks.model;
+public enum TaskStatus
+=== FILE: src/main/java/com/example/tasks/model/Member.java
+package com.example.tasks.model;
+@Entity
+@Table(name = "members")
+public class Member
+private Long id;
+private String name;
+private String email;
+=== FILE: src/main/java/com/example/tasks/dto/MemberDto.java
+package com.example.tasks.dto;
+public record MemberDto(
+=== FILE: src/main/java/com/example/tasks/repository/MemberRepository.java
+package com.example.tasks.repository;
+public interface MemberRepository extends JpaRepository<Member, Long>
+=== FILE: src/main/java/com/example/tasks/service/MemberRules.java
+package com.example.tasks.service;
+@Component
+public class MemberRules
+public void check(Member before, Member after)
+=== FILE: src/main/java/com/example/tasks/service/MemberService.java
+package com.example.tasks.service;
+@Service
+public class MemberService
+private final MemberRepository repository;
+private final TaskRepository taskRepository;
+private final MemberRules rules;
+public MemberService(
+public List<MemberDto> list()
+public MemberDto get(Long id)
+public MemberDto create(MemberDto dto)
+public MemberDto update(Long id, MemberDto dto)
+public void delete(Long id)
+public Member find(Long id)
+public MemberDto toDto(Member entity)
+private void apply(MemberDto dto, Member entity)
+=== FILE: src/main/java/com/example/tasks/controller/MemberController.java
+package com.example.tasks.controller;
+@RestController
+@RequestMapping("/api/members")
+public class MemberController
+private final MemberService service;
+public MemberController(MemberService service)
+@GetMapping
+public List<MemberDto> list()
+@GetMapping("/{id}")
+public MemberDto get(@PathVariable("id") Long id)
+@PostMapping
+public MemberDto create(@Valid @RequestBody MemberDto dto)
+@PutMapping("/{id}")
+public MemberDto update(@PathVariable("id") Long id, @Valid @RequestBody MemberDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/tasks/service/MemberServiceTest.java
+package com.example.tasks.service;
+class MemberServiceTest
+private MemberService service;
+private Member entity(Long id)
+private MemberDto dto()
+=== FILE: src/test/java/com/example/tasks/controller/MemberControllerTest.java
+package com.example.tasks.controller;
+class MemberControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private MemberService service;
+private MemberDto dto(Long id)
+=== FILE: src/main/java/com/example/tasks/model/Project.java
+package com.example.tasks.model;
+@Entity
+@Table(name = "projects")
+public class Project
+private Long id;
+private String name;
+private String description;
+private LocalDate dueDate;
+=== FILE: src/main/java/com/example/tasks/dto/ProjectDto.java
+package com.example.tasks.dto;
+public record ProjectDto(
+=== FILE: src/main/java/com/example/tasks/repository/ProjectRepository.java
+package com.example.tasks.repository;
+public interface ProjectRepository extends JpaRepository<Project, Long>
+=== FILE: src/main/java/com/example/tasks/service/ProjectRules.java
+package com.example.tasks.service;
+@Component
+public class ProjectRules
+public void check(Project before, Project after)
+=== FILE: src/main/java/com/example/tasks/service/ProjectService.java
+package com.example.tasks.service;
+@Service
+public class ProjectService
+private final ProjectRepository repository;
+private final TaskRepository taskRepository;
+private final ProjectRules rules;
+public ProjectService(
+public List<ProjectDto> list()
+public ProjectDto get(Long id)
+public ProjectDto create(ProjectDto dto)
+public ProjectDto update(Long id, ProjectDto dto)
+public void delete(Long id)
+public Project find(Long id)
+public ProjectDto toDto(Project entity)
+private void apply(ProjectDto dto, Project entity)
+=== FILE: src/main/java/com/example/tasks/controller/ProjectController.java
+package com.example.tasks.controller;
+@RestController
+@RequestMapping("/api/projects")
+public class ProjectController
+private final ProjectService service;
+public ProjectController(ProjectService service)
+@GetMapping
+public List<ProjectDto> list()
+@GetMapping("/{id}")
+public ProjectDto get(@PathVariable("id") Long id)
+@PostMapping
+public ProjectDto create(@Valid @RequestBody ProjectDto dto)
+@PutMapping("/{id}")
+public ProjectDto update(@PathVariable("id") Long id, @Valid @RequestBody ProjectDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/tasks/service/ProjectServiceTest.java
+package com.example.tasks.service;
+class ProjectServiceTest
+private ProjectService service;
+private Project entity(Long id)
+private ProjectDto dto()
+=== FILE: src/test/java/com/example/tasks/controller/ProjectControllerTest.java
+package com.example.tasks.controller;
+class ProjectControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private ProjectService service;
+private ProjectDto dto(Long id)
+=== FILE: src/main/java/com/example/tasks/model/Task.java
+package com.example.tasks.model;
+@Entity
+@Table(name = "tasks")
+public class Task
+private Long id;
+private Project project;
+private Member assignee;
+private String title;
+private Priority priority;
+private TaskStatus status;
+private BigDecimal estimateHours;
+=== FILE: src/main/java/com/example/tasks/dto/TaskDto.java
+package com.example.tasks.dto;
+public record TaskDto(
+=== FILE: src/main/java/com/example/tasks/repository/TaskRepository.java
+package com.example.tasks.repository;
+public interface TaskRepository extends JpaRepository<Task, Long>
+=== FILE: src/main/java/com/example/tasks/service/TaskRules.java
+package com.example.tasks.service;
+@Component
+public class TaskRules
+public void check(Task before, Task after)
+=== FILE: src/main/java/com/example/tasks/service/TaskService.java
+package com.example.tasks.service;
+@Service
+public class TaskService
+private final TaskRepository repository;
+private final ProjectRepository projectRepository;
+private final MemberRepository memberRepository;
+private final TaskRules rules;
+public TaskService(
+public List<TaskDto> list(Long projectId, Long assigneeId)
+public TaskDto get(Long id)
+public TaskDto create(TaskDto dto)
+public TaskDto update(Long id, TaskDto dto)
+public void delete(Long id)
+public Task find(Long id)
+public TaskDto toDto(Task entity)
+private void apply(TaskDto dto, Task entity)
+=== FILE: src/main/java/com/example/tasks/controller/TaskController.java
+package com.example.tasks.controller;
+@RestController
+@RequestMapping("/api/tasks")
+public class TaskController
+private final TaskService service;
+public TaskController(TaskService service)
+@GetMapping
+public List<TaskDto> list(
+@GetMapping("/{id}")
+public TaskDto get(@PathVariable("id") Long id)
+@PostMapping
+public TaskDto create(@Valid @RequestBody TaskDto dto)
+@PutMapping("/{id}")
+public TaskDto update(@PathVariable("id") Long id, @Valid @RequestBody TaskDto dto)
+@DeleteMapping("/{id}")
+public void delete(@PathVariable("id") Long id)
+=== FILE: src/test/java/com/example/tasks/service/TaskServiceTest.java
+package com.example.tasks.service;
+class TaskServiceTest
+private TaskService service;
+private Task entity(Long id)
+private TaskDto dto()
+=== FILE: src/test/java/com/example/tasks/controller/TaskControllerTest.java
+package com.example.tasks.controller;
+class TaskControllerTest
+private MockMvc mvc;
+private ObjectMapper json;
+private TaskService service;
+private TaskDto dto(Long id)
+=== FILE: src/main/java/com/example/tasks/exception/ApiExceptionHandler.java
+package com.example.tasks.exception;
+public class ApiExceptionHandler
+public record ApiError(int status, String message) {}
+public ResponseEntity<ApiError> status(ResponseStatusException e)
+public ResponseEntity<ApiError> invalid(MethodArgumentNotValidException e)
+public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException e)
+public ResponseEntity<ApiError> conflict(DataIntegrityViolationException e)
+=== FILE: src/test/java/com/example/tasks/exception/ApiExceptionHandlerTest.java
+package com.example.tasks.exception;
+class ApiExceptionHandlerTest
+private final ApiExceptionHandler handler = new ApiExceptionHandler();
+=== FILE: src/main/java/com/example/tasks/config/DataSeeder.java
+package com.example.tasks.config;
+@Component
+public class DataSeeder implements CommandLineRunner
+private static final int ROWS = 3;
+private final MemberRepository memberRepository;
+private final ProjectRepository projectRepository;
+private final TaskRepository taskRepository;
+public DataSeeder(
+public void run(String... args)
+=== FILE: src/test/java/com/example/tasks/OpenApiPathsTest.java
+package com.example.tasks;
+class OpenApiPathsTest
+private MockMvc mvc;
+=== FILE: packages/core/src/types.ts
+export type Priority = 'LOW' | 'MEDIUM' | 'HIGH';
+export const PRIORITY_VALUES: Priority[] = ['LOW', 'MEDIUM', 'HIGH'];
+export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE';
+export const TASK_STATUS_VALUES: TaskStatus[] = ['TODO', 'IN_PROGRESS', 'DONE'];
+export interface Member
+  id: number;
+  name: string;
+  email: string;
+}
+export type MemberInput = Omit<Member, 'id'>;
+export interface Project
+  id: number;
+  name: string;
+  description: string | null;
+  dueDate: string | null;
+}
+export type ProjectInput = Omit<Project, 'id'>;
+export interface Task
+  id: number;
+  projectId: number;
+  assigneeId: number | null;
+  title: string;
+  priority: Priority;
+  status: TaskStatus | null;
+  estimateHours: number | null;
+}
+export type TaskInput = Omit<Task, 'id'>;
+=== FILE: packages/core/src/labels.ts
+export function memberLabel(row: Member): string
+export function projectLabel(row: Project): string
+export function taskLabel(row: Task): string
+=== FILE: packages/core/src/labels.test.ts
+
+=== FILE: packages/core/src/format.ts
+export function message(error: unknown): string
+export function show(value: string | number | boolean | null | undefined): string
+export function words(value: string): string
+export function nameOf<T extends { id: number }>
+export function matches(row: object, filter: string): boolean
+=== FILE: packages/core/src/format.test.ts
+
+=== FILE: packages/core/src/api/client.ts
+export class ApiError extends Error
+  readonly status: number;
+  constructor(status: number, message: string)
+}
+export function setApiBase(base: string): void
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T>
+export function query(params: Record<string, string | number | null | undefined>): string
+=== FILE: packages/core/src/api/client.test.ts
+
+=== FILE: packages/core/src/test/samples.ts
+export function sampleMember(n: number): Member
+  returns { id, ...sampleMemberInput }
+export function sampleMemberInput(n = 1): MemberInput
+  returns { name, email }
+export function sampleProject(n: number): Project
+  returns { id, ...sampleProjectInput }
+export function sampleProjectInput(n = 1): ProjectInput
+  returns { name, description, dueDate }
+export function sampleTask(n: number): Task
+  returns { id, ...sampleTaskInput }
+export function sampleTaskInput(n = 1): TaskInput
+  returns { projectId, assigneeId, title, priority, status, estimateHours }
+=== FILE: packages/core/src/api/members.ts
+export function listMembers(): Promise<Member[]>
+export function getMember(id: number): Promise<Member>
+export function createMember(input: MemberInput): Promise<Member>
+export function updateMember(id: number, input: MemberInput): Promise<Member>
+export function deleteMember(id: number): Promise<void>
+=== FILE: packages/core/src/api/members.test.ts
+
+=== FILE: packages/core/src/api/projects.ts
+export function listProjects(): Promise<Project[]>
+export function getProject(id: number): Promise<Project>
+export function createProject(input: ProjectInput): Promise<Project>
+export function updateProject(id: number, input: ProjectInput): Promise<Project>
+export function deleteProject(id: number): Promise<void>
+=== FILE: packages/core/src/api/projects.test.ts
+
+=== FILE: packages/core/src/api/tasks.ts
+export interface TaskFilter
+  projectId?: number;
+  assigneeId?: number;
+}
+export function listTasks(filter: TaskFilter = {}): Promise<Task[]>
+export function getTask(id: number): Promise<Task>
+export function createTask(input: TaskInput): Promise<Task>
+export function updateTask(id: number, input: TaskInput): Promise<Task>
+export function deleteTask(id: number): Promise<void>
+=== FILE: packages/core/src/api/tasks.test.ts
+
+=== FILE: package.json
+{
+  "name": "tasks-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-router": "8.5.2"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}
+=== FILE: tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "types": ["vitest/globals", "node"]
+  },
+  "include": ["src", "vite.config.ts"]
+}
+=== FILE: vite.config.ts
+export default defineConfig
+=== FILE: index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>tasks-app</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+=== FILE: src/main.tsx
+
+=== FILE: src/vite-env.d.ts
+
+=== FILE: src/setupTests.ts
+
+=== FILE: src/pages/MemberListPage.tsx
+export function MemberListPage()
+=== FILE: src/pages/MemberListPage.test.tsx
+
+=== FILE: src/pages/MemberFormPage.tsx
+interface Form
+  name: string;
+  email: string;
+}
+export function MemberFormPage()
+=== FILE: src/pages/MemberFormPage.test.tsx
+
+=== FILE: src/pages/MemberDetailPage.tsx
+export function MemberDetailPage()
+=== FILE: src/pages/MemberDetailPage.test.tsx
+
+=== FILE: src/pages/ProjectListPage.tsx
+export function ProjectListPage()
+=== FILE: src/pages/ProjectListPage.test.tsx
+
+=== FILE: src/pages/ProjectFormPage.tsx
+interface Form
+  name: string;
+  description: string;
+  dueDate: string;
+}
+export function ProjectFormPage()
+=== FILE: src/pages/ProjectFormPage.test.tsx
+
+=== FILE: src/pages/ProjectDetailPage.tsx
+export function ProjectDetailPage()
+=== FILE: src/pages/ProjectDetailPage.test.tsx
+
+=== FILE: src/pages/TaskListPage.tsx
+export function TaskListPage()
+=== FILE: src/pages/TaskListPage.test.tsx
+
+=== FILE: src/pages/TaskFormPage.tsx
+interface Form
+  projectId: string;
+  assigneeId: string;
+  title: string;
+  priority: string;
+  status: string;
+  estimateHours: string;
+}
+export function TaskFormPage()
+=== FILE: src/pages/TaskFormPage.test.tsx
+
+=== FILE: src/customRoutes.tsx
+export interface CustomRoute
+  path: string;
+  element: ReactElement;
+  label?: string;
+  icon?: IconName;
+}
+export const customRoutes: CustomRoute[] = [];
+=== FILE: src/customDashboard.tsx
+export interface DashboardCard
+  key: string;
+  title: string;
+  element: ReactElement;
+  link?: string;
+}
+export const dashboardCards: DashboardCard[] = [];
+=== FILE: src/icons.tsx
+export type IconName = 'dashboard' | 'list' | 'person' | 'people' | 'pet' | 'calendar' | 'clock' | 'syringe' | 'heart' | 'money' | 'receipt' | 'box' | 'cart' | 'book' | 'ticket' | 'building' | 'home' | 'briefcase' | 'tag' | 'clipboard' | 'chart' | 'star' | 'bell';
+export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+export function Icon({ name }: { name: IconName })
+=== FILE: src/icons.test.tsx
+
+=== FILE: src/pages/DashboardPage.tsx
+interface Counts
+  members: number;
+  projects: number;
+  tasks: number;
+}
+export function DashboardPage()
+=== FILE: src/pages/DashboardPage.test.tsx
+
+=== FILE: src/App.tsx
+export function AppRoutes()
+export function App()
+=== FILE: src/App.test.tsx
+
+=== FILE: src/index.css
+classes: .app .sidebar .brand .brand-mark .nav .active .icon .content .eyebrow .subtitle .muted .card .card-header .stats .stat .stat-label .stat-value .stat-note .cards .recent .page-header .table-card .filter .actions .button .secondary .back .form .field .field-check .hint .form-actions .badge .ok .warn .danger .error .details
+=== FILE: mobile/package.json
+{
+  "name": "tasks-app-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo start --ios",
+    "test": "jest",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@app/core": "*",
+    "@expo/metro-runtime": "~58.0.17",
+    "expo": "58.0.26",
+    "expo-constants": "~58.0.16",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.0.32",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.30.1"
+  },
+  "devDependencies": {
+    "@react-native/jest-preset": "0.88.1",
+    "@testing-library/react-native": "14.1.0",
+    "@types/jest": "29.5.14",
+    "@types/react": "~19.3.0",
+    "jest": "29.7.0",
+    "jest-expo": "~58.0.15",
+    "test-renderer": "^1.0.0",
+    "typescript": "7.0.2"
+  },
+  "jest": {
+    "preset": "jest-expo",
+    "moduleNameMapper": {
+      "^@app/core/(.*)$": "<rootDir>/../../packages/core/src/$1"
+    },
+=== FILE: mobile/app.json
+{
+  "expo": {
+    "name": "tasks-app",
+    "slug": "tasks-app",
+    "scheme": "tasks-app",
+    "ios": { "bundleIdentifier": "com.example.tasks" },
+    "plugins": ["expo-router"],
+    "experiments": { "tsconfigPaths": false },
+    "extra": { "apiUrl": "http://localhost:8180/api" }
+  }
+}
+=== FILE: mobile/tsconfig.json
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": ["jest"]
+  },
+  "include": ["app", "src", "test"]
+}
+=== FILE: mobile/metro.config.js
+
+=== FILE: mobile/app/_layout.tsx
+export default function Layout()
+=== FILE: mobile/src/apiBase.ts
+export const API_URL: string
+=== FILE: mobile/test/apiBase.test.ts
+
+=== FILE: mobile/src/form.ts
+export type Kind
+export interface FieldSpec
+  key: string;
+  label: string;
+  kind: Kind;
+  required: boolean;
+  choices?: readonly string[];
+  options?: () => Promise<{ value: number; label: string }[]>;
+}
+export type FormValues = Record<string, string | boolean>;
+export function toForm(fields: FieldSpec[], row?: Record<string, unknown>): FormValues
+export function fromForm
+  returns { input }
+=== FILE: mobile/test/form.test.ts
+
+=== FILE: mobile/src/components/EntityList.tsx
+interface Props<T extends { id: number }>
+  load: () => Promise<T[]>;
+  label: (row: T) => string;
+  href: (row: T) => string;
+  newHref: string;
+  empty: string;
+}
+export function EntityList<T extends { id: number }>({ load, label, href, newHref, empty }: Props<T>)
+=== FILE: mobile/test/EntityList.test.tsx
+
+=== FILE: mobile/src/components/EntityForm.tsx
+interface Props
+  fields: FieldSpec[];
+  load?: () => Promise<object>;
+  save: (input: Record<string, unknown>) => Promise<unknown>;
+  remove?: () => Promise<unknown>;
+  done: () => void;
+  submitLabel: string;
+}
+export function EntityForm({ fields, load, save, remove, done, submitLabel }: Props)
+=== FILE: mobile/test/EntityForm.test.tsx
+
+=== FILE: mobile/src/fields.ts
+export const memberFields: FieldSpec[] = [
+export const projectFields: FieldSpec[] = [
+export const taskFields: FieldSpec[] = [
+=== FILE: mobile/src/customScreens.ts
+export interface CustomScreen
+  href: string;
+  label: string;
+}
+export const customScreens: CustomScreen[] = [];
+=== FILE: mobile/app/index.tsx
+export default function Home()
+=== FILE: mobile/test/home.test.tsx
+
+=== FILE: mobile/app/members/index.tsx
+export default function MemberListScreen()
+=== FILE: mobile/app/members/new.tsx
+export default function NewMemberScreen()
+=== FILE: mobile/app/members/[id].tsx
+export default function EditMemberScreen()
+=== FILE: mobile/test/members.test.tsx
+
+=== FILE: mobile/app/projects/index.tsx
+export default function ProjectListScreen()
+=== FILE: mobile/app/projects/new.tsx
+export default function NewProjectScreen()
+=== FILE: mobile/app/projects/[id].tsx
+export default function EditProjectScreen()
+=== FILE: mobile/test/projects.test.tsx
+
+=== FILE: mobile/app/tasks/index.tsx
+export default function TaskListScreen()
+=== FILE: mobile/app/tasks/new.tsx
+export default function NewTaskScreen()
+=== FILE: mobile/app/tasks/[id].tsx
+export default function EditTaskScreen()
+=== FILE: mobile/test/tasks.test.tsx
+

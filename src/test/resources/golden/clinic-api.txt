@@ -1,0 +1,2373 @@
+=== FILE: src/main/java/com/example/clinic/model/Pet.java
+package com.example.clinic.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.Data;
+
+/** A pet, stored in the pets table. */
+@Data
+@Entity
+@Table(name = "pets")
+public class Pet {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String name;
+}
+
+=== FILE: src/main/java/com/example/clinic/dto/PetDto.java
+package com.example.clinic.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+/** A pet as the API reads and writes it; id is null in a request to create one. */
+public record PetDto(
+        Long id,
+        @NotBlank @Size(max = 255) String name) {}
+
+=== FILE: src/main/java/com/example/clinic/repository/PetRepository.java
+package com.example.clinic.repository;
+
+import com.example.clinic.model.Pet;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes pets. */
+public interface PetRepository extends JpaRepository<Pet, Long> {
+}
+
+=== FILE: src/main/java/com/example/clinic/service/PetRules.java
+package com.example.clinic.service;
+
+import com.example.clinic.model.Pet;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a pet, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class PetRules {
+
+    /**
+     * Checks a pet before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Pet before, Pet after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/service/PetService.java
+package com.example.clinic.service;
+
+import com.example.clinic.dto.PetDto;
+import com.example.clinic.model.Pet;
+import com.example.clinic.repository.DoseRepository;
+import com.example.clinic.repository.PetRepository;
+import com.example.clinic.repository.VisitRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes pets. */
+@Service
+@Transactional
+public class PetService {
+
+    private final PetRepository repository;
+    private final VisitRepository visitRepository;
+    private final DoseRepository doseRepository;
+    private final PetRules rules;
+
+    public PetService(
+            PetRepository repository,
+            VisitRepository visitRepository,
+            DoseRepository doseRepository,
+            PetRules rules) {
+        this.repository = repository;
+        this.visitRepository = visitRepository;
+        this.doseRepository = doseRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The pets.
+     */
+    @Transactional(readOnly = true)
+    public List<PetDto> list() {
+        return repository.findAll().stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One pet; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public PetDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a pet. */
+    public PetDto create(PetDto dto) {
+        Pet entity = new Pet();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a pet's fields; 404 if there is none with this id. */
+    public PetDto update(Long id, PetDto dto) {
+        Pet before = find(id);
+        Pet entity = new Pet();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a pet; 404 if there is none, 409 if other rows still refer to it. */
+    public void delete(Long id) {
+        Pet entity = find(id);
+        if (visitRepository.existsByPetId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This pet still has visits");
+        }
+        if (doseRepository.existsByPetId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This pet still has doses");
+        }
+        repository.delete(entity);
+    }
+
+    /** The stored pet; 404 if there is none with this id. */
+    public Pet find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Pet " + id + " not found"));
+    }
+
+    /** The pet as the API shows it. */
+    public PetDto toDto(Pet entity) {
+        return new PetDto(
+                entity.getId(),
+                entity.getName());
+    }
+
+    private void apply(PetDto dto, Pet entity) {
+        entity.setName(dto.name());
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/controller/PetController.java
+package com.example.clinic.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.clinic.dto.PetDto;
+import com.example.clinic.service.PetService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for pets at /api/pets. */
+@RestController
+@Tag(name = "Pet")
+@RequestMapping("/api/pets")
+public class PetController {
+
+    private final PetService service;
+
+    public PetController(PetService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List pets")
+    @GetMapping
+    public List<PetDto> list() {
+        return service.list();
+    }
+
+    @Operation(summary = "Get a pet")
+    @ApiResponse(responseCode = "404", description = "No such pet")
+    @GetMapping("/{id}")
+    public PetDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a pet")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public PetDto create(@Valid @RequestBody PetDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a pet")
+    @ApiResponse(responseCode = "404", description = "No such pet")
+    @PutMapping("/{id}")
+    public PetDto update(@PathVariable("id") Long id, @Valid @RequestBody PetDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a pet")
+    @ApiResponse(responseCode = "404", description = "No such pet")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/service/PetServiceTest.java
+package com.example.clinic.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.clinic.dto.PetDto;
+import com.example.clinic.model.Pet;
+import com.example.clinic.repository.DoseRepository;
+import com.example.clinic.repository.PetRepository;
+import com.example.clinic.repository.VisitRepository;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class PetServiceTest {
+
+    @Mock PetRepository repository;
+    @Mock VisitRepository visitRepository;
+    @Mock DoseRepository doseRepository;
+    @Mock PetRules rules;
+
+    private PetService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new PetService(repository, visitRepository, doseRepository, rules);
+    }
+
+    private Pet entity(Long id) {
+        Pet entity = new Pet();
+        entity.setId(id);
+        entity.setName("Name 1");
+        return entity;
+    }
+
+    private PetDto dto() {
+        return new PetDto(
+                null,
+                "Name 1");
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list()).extracting(PetDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(repository.save(any(Pet.class))).thenAnswer(call -> {
+            Pet saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        PetDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Pet.class));
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.save(any(Pet.class))).thenAnswer(call -> {
+            Pet saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Pet.class), any(Pet.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Pet entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteStillReferredToIsConflict() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(visitRepository.existsByPetId(1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/controller/PetControllerTest.java
+package com.example.clinic.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.clinic.dto.PetDto;
+import com.example.clinic.service.PetService;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(PetController.class)
+class PetControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private PetService service;
+
+    private PetDto dto(Long id) {
+        return new PetDto(
+                id,
+                "Name 1");
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list()).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/pets"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/pets/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/pets/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(PetDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/pets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/pets").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(PetDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/pets/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/pets/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/model/Visit.java
+package com.example.clinic.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
+
+/** A visit, stored in the visits table. */
+@Data
+@Entity
+@Table(name = "visits")
+public class Visit {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "pet_id")
+    private Pet pet;
+
+    @Column(nullable = false)
+    private LocalDate visitDate;
+
+    @Column(nullable = false, length = 4000)
+    private String reason;
+
+    @Column(precision = 19, scale = 2)
+    private BigDecimal cost;
+}
+
+=== FILE: src/main/java/com/example/clinic/dto/VisitDto.java
+package com.example.clinic.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+/** A visit as the API reads and writes it; id is null in a request to create one. */
+public record VisitDto(
+        Long id,
+        @NotNull Long petId,
+        @NotNull LocalDate visitDate,
+        @NotBlank @Size(max = 4000) String reason,
+        @Positive BigDecimal cost) {}
+
+=== FILE: src/main/java/com/example/clinic/repository/VisitRepository.java
+package com.example.clinic.repository;
+
+import com.example.clinic.model.Visit;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes visits. */
+public interface VisitRepository extends JpaRepository<Visit, Long> {
+
+    boolean existsByPetId(Long petId);
+}
+
+=== FILE: src/main/java/com/example/clinic/service/VisitRules.java
+package com.example.clinic.service;
+
+import com.example.clinic.model.Visit;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a visit, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class VisitRules {
+
+    /**
+     * Checks a visit before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Visit before, Visit after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/service/VisitService.java
+package com.example.clinic.service;
+
+import com.example.clinic.dto.VisitDto;
+import com.example.clinic.model.Visit;
+import com.example.clinic.repository.PetRepository;
+import com.example.clinic.repository.VisitRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes visits. */
+@Service
+@Transactional
+public class VisitService {
+
+    private final VisitRepository repository;
+    private final PetRepository petRepository;
+    private final VisitRules rules;
+
+    public VisitService(
+            VisitRepository repository,
+            PetRepository petRepository,
+            VisitRules rules) {
+        this.repository = repository;
+        this.petRepository = petRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The visits, optionally only those of the given references.
+     */
+    @Transactional(readOnly = true)
+    public List<VisitDto> list(Long petId) {
+        return repository.findAll().stream()
+                .filter(e -> petId == null
+                        || e.getPet() != null && petId.equals(e.getPet().getId()))
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One visit; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public VisitDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a visit. */
+    public VisitDto create(VisitDto dto) {
+        Visit entity = new Visit();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a visit's fields; 404 if there is none with this id. */
+    public VisitDto update(Long id, VisitDto dto) {
+        Visit before = find(id);
+        Visit entity = new Visit();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a visit; 404 if there is none. */
+    public void delete(Long id) {
+        Visit entity = find(id);
+        repository.delete(entity);
+    }
+
+    /** The stored visit; 404 if there is none with this id. */
+    public Visit find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Visit " + id + " not found"));
+    }
+
+    /** The visit as the API shows it. */
+    public VisitDto toDto(Visit entity) {
+        return new VisitDto(
+                entity.getId(),
+                entity.getPet() == null ? null : entity.getPet().getId(),
+                entity.getVisitDate(),
+                entity.getReason(),
+                entity.getCost());
+    }
+
+    private void apply(VisitDto dto, Visit entity) {
+        entity.setPet(dto.petId() == null
+                ? null
+                : petRepository.findById(dto.petId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST, "Pet " + dto.petId() + " not found")));
+        entity.setVisitDate(dto.visitDate());
+        entity.setReason(dto.reason());
+        entity.setCost(dto.cost());
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/controller/VisitController.java
+package com.example.clinic.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.clinic.dto.VisitDto;
+import com.example.clinic.service.VisitService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for visits at /api/visits. */
+@RestController
+@Tag(name = "Visit")
+@RequestMapping("/api/visits")
+public class VisitController {
+
+    private final VisitService service;
+
+    public VisitController(VisitService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List visits")
+    @GetMapping
+    public List<VisitDto> list(
+            @RequestParam(name = "petId", required = false) Long petId) {
+        return service.list(petId);
+    }
+
+    @Operation(summary = "Get a visit")
+    @ApiResponse(responseCode = "404", description = "No such visit")
+    @GetMapping("/{id}")
+    public VisitDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a visit")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public VisitDto create(@Valid @RequestBody VisitDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a visit")
+    @ApiResponse(responseCode = "404", description = "No such visit")
+    @PutMapping("/{id}")
+    public VisitDto update(@PathVariable("id") Long id, @Valid @RequestBody VisitDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a visit")
+    @ApiResponse(responseCode = "404", description = "No such visit")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/service/VisitServiceTest.java
+package com.example.clinic.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.clinic.dto.VisitDto;
+import com.example.clinic.model.Pet;
+import com.example.clinic.model.Visit;
+import com.example.clinic.repository.PetRepository;
+import com.example.clinic.repository.VisitRepository;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class VisitServiceTest {
+
+    @Mock VisitRepository repository;
+    @Mock PetRepository petRepository;
+    @Mock VisitRules rules;
+
+    private VisitService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new VisitService(repository, petRepository, rules);
+    }
+
+    private Visit entity(Long id) {
+        Visit entity = new Visit();
+        entity.setId(id);
+        Pet petRef = new Pet();
+        petRef.setId(1L);
+        entity.setPet(petRef);
+        entity.setVisitDate(LocalDate.now().plusDays(1));
+        entity.setReason("Reason text 1");
+        entity.setCost(BigDecimal.valueOf(15, 1));
+        return entity;
+    }
+
+    private VisitDto dto() {
+        return new VisitDto(
+                null,
+                1L,
+                LocalDate.now().plusDays(1),
+                "Reason text 1",
+                BigDecimal.valueOf(15, 1));
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(null)).extracting(VisitDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void listsByPet() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(1L)).hasSize(1);
+        assertThat(service.list(2L)).isEmpty();
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(petRepository.findById(1L)).thenReturn(Optional.of(new Pet()));
+        when(repository.save(any(Visit.class))).thenAnswer(call -> {
+            Visit saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        VisitDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Visit.class));
+    }
+
+    @Test
+    void createWithMissingPetIsBadRequest() {
+        when(petRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(petRepository.findById(1L)).thenReturn(Optional.of(new Pet()));
+        when(repository.save(any(Visit.class))).thenAnswer(call -> {
+            Visit saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Visit.class), any(Visit.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Visit entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/controller/VisitControllerTest.java
+package com.example.clinic.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.clinic.dto.VisitDto;
+import com.example.clinic.service.VisitService;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(VisitController.class)
+class VisitControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private VisitService service;
+
+    private VisitDto dto(Long id) {
+        return new VisitDto(
+                id,
+                1L,
+                LocalDate.now().plusDays(1),
+                "Reason text 1",
+                BigDecimal.valueOf(15, 1));
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list(null)).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/visits"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void listsByPet() throws Exception {
+        when(service.list(eq(1L))).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/visits").param("petId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/visits/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/visits/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(VisitDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/visits")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/visits").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(VisitDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/visits/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/visits/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/model/Dose.java
+package com.example.clinic.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import java.time.LocalDate;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
+
+/** A dose, stored in the doses table. */
+@Data
+@Entity
+@Table(name = "doses")
+public class Dose {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @ManyToOne
+    @JoinColumn(name = "pet_id")
+    private Pet pet;
+
+    @Column(nullable = false)
+    private LocalDate givenOn;
+}
+
+=== FILE: src/main/java/com/example/clinic/dto/DoseDto.java
+package com.example.clinic.dto;
+
+import jakarta.validation.constraints.NotNull;
+import java.time.LocalDate;
+
+/** A dose as the API reads and writes it; id is null in a request to create one. */
+public record DoseDto(
+        Long id,
+        Long petId,
+        @NotNull LocalDate givenOn) {}
+
+=== FILE: src/main/java/com/example/clinic/repository/DoseRepository.java
+package com.example.clinic.repository;
+
+import com.example.clinic.model.Dose;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes doses. */
+public interface DoseRepository extends JpaRepository<Dose, Long> {
+
+    boolean existsByPetId(Long petId);
+}
+
+=== FILE: src/main/java/com/example/clinic/service/DoseRules.java
+package com.example.clinic.service;
+
+import com.example.clinic.model.Dose;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a dose, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class DoseRules {
+
+    /**
+     * Checks a dose before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Dose before, Dose after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/service/DoseService.java
+package com.example.clinic.service;
+
+import com.example.clinic.dto.DoseDto;
+import com.example.clinic.model.Dose;
+import com.example.clinic.repository.DoseRepository;
+import com.example.clinic.repository.PetRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes doses. */
+@Service
+@Transactional
+public class DoseService {
+
+    private final DoseRepository repository;
+    private final PetRepository petRepository;
+    private final DoseRules rules;
+
+    public DoseService(
+            DoseRepository repository,
+            PetRepository petRepository,
+            DoseRules rules) {
+        this.repository = repository;
+        this.petRepository = petRepository;
+        this.rules = rules;
+    }
+
+    /**
+     * The doses, optionally only those of the given references.
+     */
+    @Transactional(readOnly = true)
+    public List<DoseDto> list(Long petId) {
+        return repository.findAll().stream()
+                .filter(e -> petId == null
+                        || e.getPet() != null && petId.equals(e.getPet().getId()))
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One dose; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public DoseDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a dose. */
+    public DoseDto create(DoseDto dto) {
+        Dose entity = new Dose();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a dose's fields; 404 if there is none with this id. */
+    public DoseDto update(Long id, DoseDto dto) {
+        Dose before = find(id);
+        Dose entity = new Dose();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a dose; 404 if there is none. */
+    public void delete(Long id) {
+        Dose entity = find(id);
+        repository.delete(entity);
+    }
+
+    /** The stored dose; 404 if there is none with this id. */
+    public Dose find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Dose " + id + " not found"));
+    }
+
+    /** The dose as the API shows it. */
+    public DoseDto toDto(Dose entity) {
+        return new DoseDto(
+                entity.getId(),
+                entity.getPet() == null ? null : entity.getPet().getId(),
+                entity.getGivenOn());
+    }
+
+    private void apply(DoseDto dto, Dose entity) {
+        entity.setPet(dto.petId() == null
+                ? null
+                : petRepository.findById(dto.petId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST, "Pet " + dto.petId() + " not found")));
+        entity.setGivenOn(dto.givenOn());
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/controller/DoseController.java
+package com.example.clinic.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.clinic.dto.DoseDto;
+import com.example.clinic.service.DoseService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for doses at /api/doses. */
+@RestController
+@Tag(name = "Dose")
+@RequestMapping("/api/doses")
+public class DoseController {
+
+    private final DoseService service;
+
+    public DoseController(DoseService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List doses")
+    @GetMapping
+    public List<DoseDto> list(
+            @RequestParam(name = "petId", required = false) Long petId) {
+        return service.list(petId);
+    }
+
+    @Operation(summary = "Get a dose")
+    @ApiResponse(responseCode = "404", description = "No such dose")
+    @GetMapping("/{id}")
+    public DoseDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a dose")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public DoseDto create(@Valid @RequestBody DoseDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a dose")
+    @ApiResponse(responseCode = "404", description = "No such dose")
+    @PutMapping("/{id}")
+    public DoseDto update(@PathVariable("id") Long id, @Valid @RequestBody DoseDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a dose")
+    @ApiResponse(responseCode = "404", description = "No such dose")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/service/DoseServiceTest.java
+package com.example.clinic.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.clinic.dto.DoseDto;
+import com.example.clinic.model.Dose;
+import com.example.clinic.model.Pet;
+import com.example.clinic.repository.DoseRepository;
+import com.example.clinic.repository.PetRepository;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class DoseServiceTest {
+
+    @Mock DoseRepository repository;
+    @Mock PetRepository petRepository;
+    @Mock DoseRules rules;
+
+    private DoseService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new DoseService(repository, petRepository, rules);
+    }
+
+    private Dose entity(Long id) {
+        Dose entity = new Dose();
+        entity.setId(id);
+        Pet petRef = new Pet();
+        petRef.setId(1L);
+        entity.setPet(petRef);
+        entity.setGivenOn(LocalDate.now().plusDays(1));
+        return entity;
+    }
+
+    private DoseDto dto() {
+        return new DoseDto(
+                null,
+                1L,
+                LocalDate.now().plusDays(1));
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(null)).extracting(DoseDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void listsByPet() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list(1L)).hasSize(1);
+        assertThat(service.list(2L)).isEmpty();
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(petRepository.findById(1L)).thenReturn(Optional.of(new Pet()));
+        when(repository.save(any(Dose.class))).thenAnswer(call -> {
+            Dose saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        DoseDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Dose.class));
+    }
+
+    @Test
+    void createWithMissingPetIsBadRequest() {
+        when(petRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(petRepository.findById(1L)).thenReturn(Optional.of(new Pet()));
+        when(repository.save(any(Dose.class))).thenAnswer(call -> {
+            Dose saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Dose.class), any(Dose.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Dose entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/controller/DoseControllerTest.java
+package com.example.clinic.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.clinic.dto.DoseDto;
+import com.example.clinic.service.DoseService;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(DoseController.class)
+class DoseControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private DoseService service;
+
+    private DoseDto dto(Long id) {
+        return new DoseDto(
+                id,
+                1L,
+                LocalDate.now().plusDays(1));
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list(null)).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/doses"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void listsByPet() throws Exception {
+        when(service.list(eq(1L))).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/doses").param("petId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/doses/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/doses/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(DoseDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/doses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void createInvalidIsBadRequest() throws Exception {
+        mvc.perform(post("/api/doses").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(DoseDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/doses/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/doses/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/model/Slot.java
+package com.example.clinic.model;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.LocalDateTime;
+import lombok.Data;
+
+/** A slot, stored in the slots table. */
+@Data
+@Entity
+@Table(name = "slots")
+public class Slot {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private LocalDateTime startsAt;
+}
+
+=== FILE: src/main/java/com/example/clinic/dto/SlotDto.java
+package com.example.clinic.dto;
+
+import java.time.LocalDateTime;
+
+/** A slot as the API reads and writes it; id is null in a request to create one. */
+public record SlotDto(
+        Long id,
+        LocalDateTime startsAt) {}
+
+=== FILE: src/main/java/com/example/clinic/repository/SlotRepository.java
+package com.example.clinic.repository;
+
+import com.example.clinic.model.Slot;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Reads and writes slots. */
+public interface SlotRepository extends JpaRepository<Slot, Long> {
+}
+
+=== FILE: src/main/java/com/example/clinic/service/SlotRules.java
+package com.example.clinic.service;
+
+import com.example.clinic.model.Slot;
+import org.springframework.stereotype.Component;
+
+/**
+ * The business rules for a slot, checked before every save. To refuse a change, throw a ResponseStatusException
+ * (BAD_REQUEST or CONFLICT) with a message the user can read.
+ */
+@Component
+public class SlotRules {
+
+    /**
+     * Checks a slot before it is saved.
+     *
+     * @param before the stored one, or null when it is being created
+     * @param after the one about to be saved
+     */
+    public void check(Slot before, Slot after) {
+        // No rules beyond the field checks.
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/service/SlotService.java
+package com.example.clinic.service;
+
+import com.example.clinic.dto.SlotDto;
+import com.example.clinic.model.Slot;
+import com.example.clinic.repository.SlotRepository;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Lists, reads, creates, updates and deletes slots. */
+@Service
+@Transactional
+public class SlotService {
+
+    private final SlotRepository repository;
+    private final SlotRules rules;
+
+    public SlotService(
+            SlotRepository repository,
+            SlotRules rules) {
+        this.repository = repository;
+        this.rules = rules;
+    }
+
+    /**
+     * The slots.
+     */
+    @Transactional(readOnly = true)
+    public List<SlotDto> list() {
+        return repository.findAll().stream()
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** One slot; 404 if there is none with this id. */
+    @Transactional(readOnly = true)
+    public SlotDto get(Long id) {
+        return toDto(find(id));
+    }
+
+    /** Creates a slot. */
+    public SlotDto create(SlotDto dto) {
+        Slot entity = new Slot();
+        apply(dto, entity);
+        rules.check(null, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Replaces a slot's fields; 404 if there is none with this id. */
+    public SlotDto update(Long id, SlotDto dto) {
+        Slot before = find(id);
+        Slot entity = new Slot();
+        entity.setId(id);
+        apply(dto, entity);
+        rules.check(before, entity);
+        return toDto(repository.save(entity));
+    }
+
+    /** Deletes a slot; 404 if there is none. */
+    public void delete(Long id) {
+        Slot entity = find(id);
+        repository.delete(entity);
+    }
+
+    /** The stored slot; 404 if there is none with this id. */
+    public Slot find(Long id) {
+        return repository
+                .findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Slot " + id + " not found"));
+    }
+
+    /** The slot as the API shows it. */
+    public SlotDto toDto(Slot entity) {
+        return new SlotDto(
+                entity.getId(),
+                entity.getStartsAt());
+    }
+
+    private void apply(SlotDto dto, Slot entity) {
+        entity.setStartsAt(dto.startsAt());
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/controller/SlotController.java
+package com.example.clinic.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.example.clinic.dto.SlotDto;
+import com.example.clinic.service.SlotService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The REST API for slots at /api/slots. */
+@RestController
+@Tag(name = "Slot")
+@RequestMapping("/api/slots")
+public class SlotController {
+
+    private final SlotService service;
+
+    public SlotController(SlotService service) {
+        this.service = service;
+    }
+
+    @Operation(summary = "List slots")
+    @GetMapping
+    public List<SlotDto> list() {
+        return service.list();
+    }
+
+    @Operation(summary = "Get a slot")
+    @ApiResponse(responseCode = "404", description = "No such slot")
+    @GetMapping("/{id}")
+    public SlotDto get(@PathVariable("id") Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Create a slot")
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public SlotDto create(@Valid @RequestBody SlotDto dto) {
+        return service.create(dto);
+    }
+
+    @Operation(summary = "Update a slot")
+    @ApiResponse(responseCode = "404", description = "No such slot")
+    @PutMapping("/{id}")
+    public SlotDto update(@PathVariable("id") Long id, @Valid @RequestBody SlotDto dto) {
+        return service.update(id, dto);
+    }
+
+    @Operation(summary = "Delete a slot")
+    @ApiResponse(responseCode = "404", description = "No such slot")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable("id") Long id) {
+        service.delete(id);
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/service/SlotServiceTest.java
+package com.example.clinic.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.example.clinic.dto.SlotDto;
+import com.example.clinic.model.Slot;
+import com.example.clinic.repository.SlotRepository;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class SlotServiceTest {
+
+    @Mock SlotRepository repository;
+    @Mock SlotRules rules;
+
+    private SlotService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new SlotService(repository, rules);
+    }
+
+    private Slot entity(Long id) {
+        Slot entity = new Slot();
+        entity.setId(id);
+        entity.setStartsAt(LocalDateTime.now().plusDays(1).withNano(0));
+        return entity;
+    }
+
+    private SlotDto dto() {
+        return new SlotDto(
+                null,
+                LocalDateTime.now().plusDays(1).withNano(0));
+    }
+
+    @Test
+    void listsAll() {
+        when(repository.findAll()).thenReturn(List.of(entity(1L)));
+
+        assertThat(service.list()).extracting(SlotDto::id).containsExactly(1L);
+    }
+
+    @Test
+    void getsOne() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+
+        assertThat(service.get(1L).id()).isEqualTo(1L);
+    }
+
+    @Test
+    void getMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.get(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void creates() {
+        when(repository.save(any(Slot.class))).thenAnswer(call -> {
+            Slot saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        SlotDto created = service.create(dto());
+
+        assertThat(created.id()).isEqualTo(1L);
+        verify(rules).check(isNull(), any(Slot.class));
+    }
+
+    @Test
+    void updates() {
+        when(repository.findById(1L)).thenReturn(Optional.of(entity(1L)));
+        when(repository.save(any(Slot.class))).thenAnswer(call -> {
+            Slot saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(1L);
+            }
+            return saved;
+        });
+
+        assertThat(service.update(1L, dto()).id()).isEqualTo(1L);
+        verify(rules).check(any(Slot.class), any(Slot.class));
+    }
+
+    @Test
+    void updateMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(9L, dto()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void deletes() {
+        Slot entity = entity(1L);
+        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+
+        service.delete(1L);
+
+        verify(repository).delete(entity);
+    }
+
+    @Test
+    void deleteMissingIsNotFound() {
+        when(repository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(9L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/controller/SlotControllerTest.java
+package com.example.clinic.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.clinic.dto.SlotDto;
+import com.example.clinic.service.SlotService;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+@WebMvcTest(SlotController.class)
+class SlotControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @MockitoBean
+    private SlotService service;
+
+    private SlotDto dto(Long id) {
+        return new SlotDto(
+                id,
+                LocalDateTime.now().plusDays(1).withNano(0));
+    }
+
+    @Test
+    void lists() throws Exception {
+        when(service.list()).thenReturn(List.of(dto(1L)));
+
+        mvc.perform(get("/api/slots"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    @Test
+    void getsOne() throws Exception {
+        when(service.get(1L)).thenReturn(dto(1L));
+
+        mvc.perform(get("/api/slots/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void getMissingIsNotFound() throws Exception {
+        when(service.get(9L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Not here"));
+
+        mvc.perform(get("/api/slots/9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Not here"));
+    }
+
+    @Test
+    void creates() throws Exception {
+        when(service.create(any(SlotDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(post("/api/slots")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void updates() throws Exception {
+        when(service.update(eq(1L), any(SlotDto.class))).thenReturn(dto(1L));
+
+        mvc.perform(put("/api/slots/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(dto(1L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+    }
+
+    @Test
+    void deletes() throws Exception {
+        mvc.perform(delete("/api/slots/1")).andExpect(status().isNoContent());
+
+        verify(service).delete(1L);
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/exception/ApiExceptionHandler.java
+package com.example.clinic.exception;
+
+import java.util.stream.Collectors;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Turns the API's errors into {"status": 404, "message": "..."} JSON. */
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    /**
+     * An error as the API returns it.
+     *
+     * @param status the HTTP status
+     * @param message what went wrong, for the user
+     */
+    public record ApiError(int status, String message) {}
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiError> status(ResponseStatusException e) {
+        int status = e.getStatusCode().value();
+        String message = e.getReason() == null ? e.getMessage() : e.getReason();
+        return ResponseEntity.status(status).body(new ApiError(status, message));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiError> invalid(MethodArgumentNotValidException e) {
+        String message = e.getBindingResult().getFieldErrors().stream()
+                .map(f -> f.getField() + " " + f.getDefaultMessage())
+                .sorted()
+                .collect(Collectors.joining("; "));
+        return ResponseEntity.badRequest().body(new ApiError(400, message));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException e) {
+        return ResponseEntity.badRequest()
+                .body(new ApiError(400, "The request body is not valid for this resource"));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> conflict(DataIntegrityViolationException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ApiError(409, "The change conflicts with other data"));
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/exception/ApiExceptionHandlerTest.java
+package com.example.clinic.exception;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.web.server.ResponseStatusException;
+
+class ApiExceptionHandlerTest {
+
+    private final ApiExceptionHandler handler = new ApiExceptionHandler();
+
+    @Test
+    void statusKeepsTheReason() {
+        var answer = handler.status(new ResponseStatusException(HttpStatus.CONFLICT, "Taken"));
+        assertThat(answer.getStatusCode().value()).isEqualTo(409);
+        assertThat(answer.getBody().message()).isEqualTo("Taken");
+    }
+
+    @Test
+    void statusWithoutReason() {
+        var answer = handler.status(new ResponseStatusException(HttpStatus.NOT_FOUND));
+        assertThat(answer.getBody().status()).isEqualTo(404);
+    }
+
+    @Test
+    void unreadableIsBadRequest() {
+        var answer = handler.unreadable(
+                new HttpMessageNotReadableException("x", new MockHttpInputMessage(new byte[0])));
+        assertThat(answer.getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void integrityIsConflict() {
+        var answer = handler.conflict(new DataIntegrityViolationException("x"));
+        assertThat(answer.getStatusCode().value()).isEqualTo(409);
+    }
+}
+
+=== FILE: src/main/java/com/example/clinic/config/DataSeeder.java
+package com.example.clinic.config;
+
+import com.example.clinic.model.Dose;
+import com.example.clinic.model.Pet;
+import com.example.clinic.model.Slot;
+import com.example.clinic.model.Visit;
+import com.example.clinic.repository.DoseRepository;
+import com.example.clinic.repository.PetRepository;
+import com.example.clinic.repository.SlotRepository;
+import com.example.clinic.repository.VisitRepository;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.stereotype.Component;
+
+/** Seeds a few rows of every entity when the database starts empty. */
+@Component
+public class DataSeeder implements CommandLineRunner {
+
+    private static final int ROWS = 3;
+
+    private final PetRepository petRepository;
+    private final VisitRepository visitRepository;
+    private final DoseRepository doseRepository;
+    private final SlotRepository slotRepository;
+
+    public DataSeeder(
+            PetRepository petRepository,
+            VisitRepository visitRepository,
+            DoseRepository doseRepository,
+            SlotRepository slotRepository) {
+        this.petRepository = petRepository;
+        this.visitRepository = visitRepository;
+        this.doseRepository = doseRepository;
+        this.slotRepository = slotRepository;
+    }
+
+    @Override
+    public void run(String... args) {
+        if (petRepository.count() > 0) {
+            return;
+        }
+        List<Pet> pets = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Pet row = new Pet();
+            row.setName("Pet " + i);
+            pets.add(petRepository.save(row));
+        }
+        List<Visit> visits = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Visit row = new Visit();
+            row.setPet(pets.get((i - 1) % pets.size()));
+            row.setVisitDate(LocalDate.now().plusDays(i));
+            row.setReason("Reason for visit " + i);
+            row.setCost(BigDecimal.valueOf(i * 10L + 5, 1));
+            visits.add(visitRepository.save(row));
+        }
+        List<Dose> doses = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Dose row = new Dose();
+            row.setPet(pets.get((i - 1) % pets.size()));
+            row.setGivenOn(LocalDate.now().plusDays(i));
+            doses.add(doseRepository.save(row));
+        }
+        List<Slot> slots = new ArrayList<>();
+        for (int i = 1; i <= ROWS; i++) {
+            Slot row = new Slot();
+            row.setStartsAt(LocalDateTime.now().plusDays(i).withHour(9).withMinute(0).withSecond(0).withNano(0));
+            slots.add(slotRepository.save(row));
+        }
+    }
+}
+
+=== FILE: src/test/java/com/example/clinic/OpenApiPathsTest.java
+package com.example.clinic;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+
+/** Every entity's CRUD is documented in the OpenAPI spec. */
+@SpringBootTest
+@AutoConfigureMockMvc
+class OpenApiPathsTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Test
+    void everyEntityIsDocumented() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/pets'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/pets/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/visits'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/visits/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/doses'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/doses/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/slots'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/slots/{id}'].delete").exists())
+                ;
+    }
+}
+
+=== FILE: docs/README.md
+# clinic-api
+
+Clinic
+
+**Stack:** Spring Boot 4.2.0 on Java 21, built with Gradle; Spring Data JPA on an in-memory H2 database.
+
+<!-- git-agent:run start -->
+## Run it
+
+```bash
+./gradlew bootRun   # http://localhost:8180
+./gradlew test      # the tests
+./gradlew build     # compile, tests and the coverage gate, then the jar in build/libs
+```
+
+Needs a JDK for Gradle; the wrapper downloads Gradle itself. `./gradlew build` fails unless the tests cover at least 80% of lines (JaCoCo). The H2 database lives in memory: data is reset at each start. Swagger UI: http://localhost:8180/swagger-ui.html (the spec: /v3/api-docs).
+
+The API is described by `openapi.yaml`, which clinic-app has too: change it with the code, in both repos.
+
+<!-- git-agent:run end -->
+
+<!-- git-agent:entities start -->
+## Entities
+
+| Entity | What it is for | Fields |
+|---|---|---|
+| Pet |  | name string required |
+| Visit |  | pet → Pet required, visitDate date required, reason text required, cost decimal positive |
+| Dose |  | pet → Pet, givenOn date required |
+| Slot |  | startsAt datetime |
+
+<!-- git-agent:entities end -->
+
+<!-- git-agent:endpoints start -->
+## Endpoints
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/doses` | List |
+| POST | `/api/doses` | Create |
+| GET | `/api/doses/{id}` | Get |
+| PUT | `/api/doses/{id}` | Update |
+| DELETE | `/api/doses/{id}` | Delete |
+| GET | `/api/pets` | Every pet on file |
+| POST | `/api/pets` | addPet |
+| GET | `/api/pets/{id}` | Get |
+| PUT | `/api/pets/{id}` | Update |
+| DELETE | `/api/pets/{id}` | Delete |
+| GET | `/api/slots` | List |
+| POST | `/api/slots` | Create |
+| GET | `/api/slots/{id}` | Get |
+| PUT | `/api/slots/{id}` | Update |
+| DELETE | `/api/slots/{id}` | Delete |
+| GET | `/api/visits` | List |
+| POST | `/api/visits` | Create |
+| GET | `/api/visits/{id}` | Get |
+| PUT | `/api/visits/{id}` | Update |
+| DELETE | `/api/visits/{id}` | Delete |
+
+<!-- git-agent:endpoints end -->
+
+Generated by git-agent's `create_app`; the blocks marked `git-agent:` are rewritten by `enhance_app`, the rest is yours to edit.
+
+=== FILE: docs/CLAUDE.md
+# clinic-api
+
+Clinic
+
+Stack: Spring Boot 4.2.0 on Java 21, built with Gradle; Spring Data JPA on an in-memory H2 database. How to run it: README.md.
+
+<!-- git-agent:commands start -->
+## Build and test
+
+- `./gradlew build`: compile (Spotless formats first), tests, and the coverage gate: at least 80% of lines.
+- `./gradlew test --tests '*ServiceTest'` runs the matching test classes.
+
+<!-- git-agent:commands end -->
+
+<!-- git-agent:layout start -->
+## Layout
+
+- `com.example.clinic` — Application
+- `config/`: configuration: CORS for the dev server, the startup data seeder — CorsConfig, DataSeeder, OpenApiConfig
+- `controller/`: REST controllers under `/api` — DoseController, PetController, SlotController, VisitController
+- `dto/`: the API's request and response records — DoseDto, PetDto, SlotDto, VisitDto
+- `exception/`: error handling: errors as `{status, message}` JSON — ApiExceptionHandler
+- `model/`: JPA entities and enums — Dose, Pet, Slot, Visit
+- `repository/`: Spring Data repositories — DoseRepository, PetRepository, SlotRepository, VisitRepository
+- `service/`: business logic — DoseRules, DoseService, PetRules, PetService, SlotRules, SlotService, VisitRules, VisitService
+- Tests mirror these packages under `src/test/java`.
+
+<!-- git-agent:layout end -->
+
+<!-- git-agent:conventions start -->
+## Conventions
+
+- Everything is in the package `com.example.clinic`; use no library the build file doesn't have.
+- Spotless (google-java-format) reformats the code before every compile and never fails the build: don't hand-format.
+- Lombok wherever it fits; entities are `@Data`, with references left out of toString/equals. DTOs are Java records.
+- Business rules go in `service/<Entity>Rules.check(before, after)`, which the service calls before every save (`before` is null when creating); refuse with `ResponseStatusException` (400 or 409) and a message for the user.
+- Throw `ResponseStatusException` for errors; `ApiExceptionHandler` turns it into `{status, message}` JSON.
+- `config/DataSeeder` puts sample rows in the in-memory database at startup.
+- Tests: JUnit 5, Mockito and AssertJ. Controller tests are `@WebMvcTest` with `@MockitoBean` services and Spring's `ObjectMapper` (autowired, so dates work), never `new ObjectMapper()`; a stub throws what the service throws.
+- Spring Boot 4: `@WebMvcTest`/`@AutoConfigureMockMvc` are in `org.springframework.boot.webmvc.test.autoconfigure`, `@DataJpaTest` in `org.springframework.boot.data.jpa.test.autoconfigure`, but `MockMvcRequestBuilders` and `MockMvcResultMatchers` stay in `org.springframework.test.web.servlet.request` and `.result`; there is no `@MockBean` or `TestRestTemplate`. JSON is Jackson 3: `tools.jackson.databind.ObjectMapper`, `JacksonException` (unchecked); the annotations stay in `com.fasterxml.jackson.annotation`.
+- Don't edit `gradlew` or `gradle/wrapper/`.
+- `openapi.yaml` is the API contract, shared with clinic-app: change `openapi.yaml` and clinic-app together.
+
+<!-- git-agent:conventions end -->
+
+The blocks marked `git-agent:` are rewritten by git-agent's `enhance_app`; write your own notes outside them.
+

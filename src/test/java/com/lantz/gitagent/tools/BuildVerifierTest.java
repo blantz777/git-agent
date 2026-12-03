@@ -227,4 +227,42 @@ class BuildVerifierTest {
             new BuildVerifier.Result(BuildVerifier.Status.FAILED, sb.toString()));
     assertThat(fb).contains("more lines — see the build log").doesNotContain("line99");
   }
+
+  @Test
+  void condense_exactlyTheTailIsKeptWhole_aSummaryThatIsAlsoAKeyLineOnce() {
+    StringBuilder tail = new StringBuilder();
+    for (int i = 0; i < BuildVerifier.OUTPUT_TAIL_LINES; i++) {
+      tail.append("line ").append(i).append('\n');
+    }
+    assertThat(BuildVerifier.condense(tail.toString())).isEqualTo(tail.toString().strip());
+    String one = BuildVerifier.condense("first\n" + tail);
+    assertThat(one).startsWith("…\nline 0\n").doesNotContain("first");
+
+    String summary = "      Tests  2 failed | 3 passed (5)";
+    String kept = BuildVerifier.condense("noise\n" + summary + "\n" + tail);
+    assertThat(kept).startsWith(summary + "\n…\n");
+    assertThat(kept.split(java.util.regex.Pattern.quote(summary), -1)).hasSize(2);
+  }
+
+  @Test
+  void verify_recordsTheBuildInTheRun(@TempDir Path records) throws Exception {
+    com.lantz.gitagent.status.RunRecords runs =
+        new com.lantz.gitagent.status.RunRecords(
+            records, Duration.ofDays(1), java.time.Clock.systemUTC());
+    BuildVerifier v = verifier("echo built");
+    runs.record(
+        1,
+        "fix_issue",
+        java.util.Map.of(),
+        () -> {
+          assertThat(v.verify(tmp.toFile()).ok()).isTrue();
+          return "## Done";
+        });
+    try (var dirs = Files.list(records)) {
+      Path run = dirs.filter(Files::isDirectory).findFirst().orElseThrow();
+      assertThat(Files.readString(run.resolve("build-001.txt")))
+          .startsWith("status: PASSED")
+          .contains("built");
+    }
+  }
 }

@@ -6,6 +6,7 @@ import com.lantz.gitagent.config.GitAgentProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -889,5 +890,323 @@ class BuildRepairsTest {
             "x.WantedButNotInvoked: Wanted but not invoked: repo.deleteById(1L); However, there"
                 + " was 1: repo.delete(x);");
     assertThat(BuildRepairs.summary("")).isEmpty();
+  }
+
+  @Test
+  void trailingProse_onlyJavaAndScripts() {
+    Map<String, String> files = new LinkedHashMap<>();
+    // Not a script: its markdown after a closing brace stays.
+    files.put("README.md", "x {\n}\n- a note\n");
+    // A script gets no Java treatment: a "package" line doesn't start the code.
+    files.put("src/a.ts", "Intro words\npackage notes\nexport const a = 1;\n");
+    files.put("src/b.js", "export const b = {\n};\n- a note\n");
+    ImportFixer.Fixes fixes = BuildRepairs.trailingProse(files);
+    assertThat(fixes.changed()).containsOnly(Map.entry("src/b.js", "export const b = {\n};\n"));
+    assertThat(fixes.notes()).containsExactly("src/b.js: dropped the notes around its code");
+    assertThat(files.get("README.md")).isEqualTo("x {\n}\n- a note\n");
+  }
+
+  @Test
+  void cssModuleImports_onlyScriptsAndSideEffectImportsKeepTheFile() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/Null.tsx", null);
+    files.put("docs/notes.md", "import styles from './Notes.css';\n");
+    files.put("src/Header.tsx", "import styles from './Header.css';\n");
+    files.put("src/Side.tsx", "import \"./Header.css\";\n");
+    files.put("src/Header.css", ".h {}");
+    ImportFixer.Fixes fixes = BuildRepairs.cssModuleImports(files);
+    assertThat(files.get("docs/notes.md")).isEqualTo("import styles from './Notes.css';\n");
+    assertThat(files.get("src/Header.tsx"))
+        .isEqualTo("import styles from './Header.module.css';\n");
+    assertThat(files.get("src/Header.css")).isEqualTo(".h {}");
+    assertThat(files.get("src/Header.module.css")).isEqualTo(".h {}");
+    assertThat(fixes.changed()).containsOnlyKeys("src/Header.tsx", "src/Header.module.css");
+    assertThat(fixes.notes())
+        .containsExactly(
+            "src/Header.tsx: imports its styles as a CSS module (Header.module.css)",
+            "src/Header.css: copied to src/Header.module.css");
+  }
+
+  @Test
+  void missingStylesheets_onlyScriptsAndRealNamesakes() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("docs/notes.md", "import './gone.css';\n");
+    files.put("src/pages/A.tsx", "import a from './A.module.css';\n");
+    files.put("src/styles/A.module.css", ".a {}");
+    files.put("src/old/A.module.css", null);
+    files.put("node_modules/lib/A.module.css", ".lib {}");
+    ImportFixer.Fixes fixes = BuildRepairs.missingStylesheets(files);
+    assertThat(files).doesNotContainKey("docs/gone.css");
+    assertThat(files.get("src/pages/A.tsx")).isEqualTo("import a from '../styles/A.module.css';\n");
+    assertThat(fixes.changed()).containsOnlyKeys("src/pages/A.tsx");
+    assertThat(fixes.notes())
+        .containsExactly(
+            "src/pages/A.tsx: imports src/styles/A.module.css (./A.module.css didn't exist)");
+  }
+
+  @Test
+  void withoutVoidLinesAndConflictMarkers_cases() {
+    assertThat(BuildRepairs.withoutVoidLines("notes.md", "void Box;\n")).isEqualTo("void Box;\n");
+    String conflict = "<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE\n";
+    assertThat(BuildRepairs.withoutConflictMarkers("notes.md", conflict)).isEqualTo(conflict);
+    assertThat(BuildRepairs.withoutConflictMarkers("a.ts", "a\n" + conflict + "b"))
+        .isEqualTo("a\nnew\nb");
+    assertThat(BuildRepairs.withoutConflictMarkers("A.java", "a\n<<<<<<<\nold\n=======   \nb\n"))
+        .isEqualTo("a\nb\n");
+    assertThat(BuildRepairs.withoutConflictMarkers("a.css", "")).isEmpty();
+  }
+
+  @Test
+  void jsxInTs_leavesDeclarationsMissingFilesAndPlainTs() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/types.d.ts", "declare const x: <A />;\n");
+    files.put("src/plain.ts", "const a = b < c;\n");
+    String out =
+        "src/types.d.ts(1,1): error TS1005: '>' expected.\n"
+            + "src/plain.ts(1,1): error TS1005: '>' expected.\n"
+            + "src/gone.ts(1,1): error TS1005: '>' expected.\n";
+    ImportFixer.Fixes fixes = BuildRepairs.jsxInTs(out, files);
+    assertThat(fixes.changed()).isEmpty();
+    assertThat(files).containsOnlyKeys("src/types.d.ts", "src/plain.ts");
+  }
+
+  @Test
+  void routeParamsInTests_onlyTestsAndAppCode() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/App.tsx",
+        "<Route path=\"/a/:id\" element={<APage />} />\n"
+            + "<Route path=\"/b/:id\" element={<BPage />} />\n");
+    files.put("src/APage.tsx", "export function APage() {\n  return null;\n}\n");
+    files.put("src/BPage.tsx", "export function BPage() {\n  useParams();\n}\n");
+    // A test helper that defines APage and reads params doesn't make the app's APage read them.
+    files.put("src/__tests__/helpers.tsx", "function APage() {\n  useParams();\n}\n");
+    files.put("src/a.test.tsx", "render(<MemoryRouter><APage /></MemoryRouter>);\n");
+    // A route a test declares isn't the app's.
+    files.put("src/CPage.tsx", "export function CPage() {\n  useParams();\n}\n");
+    files.put("src/__tests__/routes.tsx", "<Route path=\"/c/:id\" element={<CPage />} />\n");
+    files.put("src/c.test.tsx", "render(<MemoryRouter><CPage /></MemoryRouter>);\n");
+    // A test with a route of its own is left alone.
+    files.put(
+        "src/d.test.tsx",
+        "render(<MemoryRouter><BPage /></MemoryRouter>);\nconst r = <Route path=\"/x\" element={<X />} />;\n");
+    // Not a test: left alone.
+    files.put("src/Preview.tsx", "render(<MemoryRouter><BPage /></MemoryRouter>);\n");
+    String b = "src/b.test.tsx";
+    String imports = "import { MemoryRouter, Routes, Route } from 'react-router';\n";
+    files.put(b, imports + "render(<MemoryRouter><BPage /></MemoryRouter>);\n");
+    ImportFixer.Fixes fixes = BuildRepairs.routeParamsInTests(files);
+    assertThat(fixes.changed()).containsOnlyKeys(b);
+    assertThat(files.get(b))
+        .isEqualTo(
+            imports
+                + "render(<MemoryRouter><Routes><Route path=\"/b/:id\" element={<BPage />} />"
+                + "</Routes></MemoryRouter>);\n");
+  }
+
+  @Test
+  void routerDomImports_exactLines() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("package.json", "{\"dependencies\": {\"react-router\": \"8.5.2\"}}");
+    files.put("src/a.tsx", "import { Link, } from 'react-router-dom';\nx();\n");
+    ImportFixer.Fixes fixes = BuildRepairs.routerDomImports(files);
+    assertThat(files.get("src/a.tsx")).isEqualTo("import { Link } from 'react-router';\nx();\n");
+    assertThat(fixes.changed()).containsOnlyKeys("src/a.tsx");
+  }
+
+  @Test
+  void ambiguousTextQueries_notesOnlyWhatChanged() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String page = "src/a.test.tsx";
+    files.put(page, "screen.getByText('Save');\n");
+    String out =
+        " FAIL  src/a.test.tsx > A > b\n"
+            + "Found multiple elements with the text: Save\n"
+            + "Found multiple elements with the text: Elsewhere\n";
+    ImportFixer.Fixes fixes = BuildRepairs.ambiguousTextQueries(out, files);
+    assertThat(fixes.notes())
+        .containsExactly(
+            page + ": tells apart the elements that say \"Save\" (the button by role)");
+    assertThat(files.get(page)).isEqualTo("screen.getAllByText('Save')[0];\n");
+  }
+
+  @Test
+  void vitestMessages_patternWithoutGroups() {
+    assertThat(
+            BuildRepairs.vitestMessages(
+                " FAIL  src/a.test.tsx > A\nboom: 42\n",
+                java.util.regex.Pattern.compile("boom: \\d+")))
+        .containsExactly(Map.entry("src/a.test.tsx", Set.of("boom: 42")));
+  }
+
+  @Test
+  void jsonPathNumbers_onlyJavaAndDecimals() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String decimal = ".andExpect(jsonPath(\"$.a\", is(5.5)))";
+    files.put("notes.md", decimal);
+    files.put("src/test/java/p/ATest.java", ".andExpect(jsonPath(\"$.a\", is(5)))");
+    files.put("src/test/java/p/NullTest.java", null);
+    ImportFixer.Fixes fixes = BuildRepairs.jsonPathNumbers(files);
+    assertThat(fixes.changed()).isEmpty();
+    assertThat(fixes.notes()).isEmpty();
+    assertThat(files.get("notes.md")).isEqualTo(decimal);
+  }
+
+  @Test
+  void overloadedBodyStubs_needsBothMessagesAndABareStub() {
+    String body = "RestClient c; when(spec.body(any())).thenReturn(spec);";
+    String both = "Strict stubbing argument mismatch ... 'body' method";
+    for (String out :
+        List.of("Strict stubbing argument mismatch", "the 'body' method", "nothing")) {
+      Map<String, String> files = new LinkedHashMap<>();
+      files.put("src/test/java/p/ATest.java", body);
+      assertThat(BuildRepairs.overloadedBodyStubs(out, files).changed()).isEmpty();
+      assertThat(files.get("src/test/java/p/ATest.java")).isEqualTo(body);
+    }
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/BTest.java", "RestClient c; when(spec.body(x)).thenReturn(spec);");
+    ImportFixer.Fixes fixes = BuildRepairs.overloadedBodyStubs(both, files);
+    assertThat(fixes.changed()).isEmpty();
+    assertThat(fixes.notes()).isEmpty();
+  }
+
+  @Test
+  void misplacedNamedImports_edges() {
+    Map<String, String> files = new LinkedHashMap<>();
+    String routes = "src/routes.tsx";
+    files.put(
+        routes,
+        "import { List, Create } from './pages/List';\n"
+            + "import {Edit} from './pages/List';\n"
+            + "export const Create = 1;");
+    files.put("src/pages/List.tsx", "export default function List() {}\n");
+    files.put("src/pages/Create.tsx", "export function Create() {}\n");
+    files.put("src/pages/Null.tsx", null);
+    // Neither counts as Edit's home: a default export of a file named otherwise, and a file named
+    // Edit that doesn't export it by default.
+    files.put("src/pages/Other.tsx", "export default Edit;\n");
+    files.put("src/pages/Edit.tsx", "export default function Other() {}\n");
+    String out =
+        "src/routes.tsx(1,16): error TS2305: Module '\"./pages/List\"' has no exported member"
+            + " 'Create'.\n"
+            + "src/routes.tsx(2,9): error TS2305: Module '\"./pages/List\"' has no exported member"
+            + " 'Edit'.\n"
+            + "src/routes.tsx(4,9): error TS2305: Module '\"./pages/List\"' has no exported member"
+            + " 'Gone'.\n";
+    ImportFixer.Fixes fixes = BuildRepairs.misplacedNamedImports(out, files);
+    assertThat(files.get(routes))
+        .isEqualTo(
+            "import { List } from './pages/List';\n"
+                + "import { Create } from './pages/Create';\n"
+                + "import {Edit} from './pages/List';\n"
+                + "export const Create = 1;");
+    assertThat(fixes.notes())
+        .containsExactly(routes + ": imports Create from the files that export them");
+  }
+
+  @Test
+  void missingPackages_noRefusalNoteWhenAllAllowed() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("package.json", "{\"dependencies\": {}}");
+    ImportFixer.Fixes fixes =
+        BuildRepairs.missingPackages(
+            "error TS2307: Cannot find module 'axios' or its", files, Map.of("axios", "1.2.3"));
+    assertThat(fixes.notes())
+        .containsExactly("package.json: added axios 1.2.3 (imported, not listed)");
+  }
+
+  @Test
+  void withNamedImport_afterADefaultImport() {
+    assertThat(BuildRepairs.withNamedImport("import React from 'react';\nx();\n", "useId", "react"))
+        .isEqualTo("import React, { useId } from 'react';\nx();\n");
+  }
+
+  @Test
+  void unknownPackages_keepsAListedRealPackageAndNotesOnlyWhatHappened() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "package.json",
+        "{\"devDependencies\": {\"vitest-ui\": \"^1\", \"@vitest/ui\": \"0.9.0\"}}");
+    ImportFixer.Fixes fixes =
+        BuildRepairs.unknownPackages(
+            "npm error 404 Not Found - GET https://registry.npmjs.org/vitest-ui - Not found",
+            files,
+            Map.of("@vitest/ui", "3.0.0"));
+    assertThat(files.get("package.json"))
+        .contains("\"@vitest/ui\" : \"0.9.0\"")
+        .doesNotContain("vitest-ui\"");
+    assertThat(fixes.notes())
+        .containsExactly("package.json: vitest-ui → @vitest/ui 3.0.0 (no such package)");
+  }
+
+  @Test
+  void withTestFailures_needsAFailedBuildWhoseTestsRan() throws Exception {
+    Files.writeString(
+        results().resolve("TEST-a.B.xml"),
+        "<testsuite><testcase classname='a.B' name='c'><failure message='m'>x</failure>"
+            + "</testcase></testsuite>");
+    BuildVerifier.Result ran = failed("1 test completed, 1 failed");
+    assertThat(BuildRepairs.withTestFailures(ran, tmp.toFile(), Map.of(), "p").output())
+        .isEqualTo(
+            "1 test completed, 1 failed\n\nFailed tests (build/test-results):\nFAILED a.B B.c: m");
+    BuildVerifier.Result passed =
+        new BuildVerifier.Result(BuildVerifier.Status.PASSED, "1 test completed, 1 failed");
+    assertThat(BuildRepairs.withTestFailures(passed, tmp.toFile(), Map.of(), "p")).isSameAs(passed);
+    assertThat(BuildRepairs.withTestFailures(ran, tmp.toFile(), Map.of(), null)).isSameAs(ran);
+    BuildVerifier.Result other = failed("Execution failed for task ':test'");
+    assertThat(BuildRepairs.withTestFailures(other, tmp.toFile(), Map.of(), "p")).isSameAs(other);
+  }
+
+  @Test
+  void testFailures_onlyReportsInNameOrderAndNoDoctype() throws Exception {
+    Path dir = results();
+    String failing =
+        "<testsuite><testcase classname='a.%s' name='t'><failure message='m'/>"
+            + "</testcase></testsuite>";
+    Files.writeString(dir.resolve("TEST-z.xml"), failing.formatted("Z"));
+    Files.writeString(dir.resolve("TEST-m.xml"), failing.formatted("M"));
+    Files.writeString(dir.resolve("TEST-b.xml"), failing.formatted("B"));
+    Files.writeString(dir.resolve("TEST-c.txt"), failing.formatted("C"));
+    Files.writeString(dir.resolve("d.xml"), failing.formatted("D"));
+    Files.writeString(
+        dir.resolve("TEST-e.xml"),
+        "<!DOCTYPE testsuite [<!ENTITY x 'boom'>]>" + failing.formatted("E"));
+    assertThat(BuildRepairs.testFailures(dir.toFile(), Map.of(), "p"))
+        .containsExactly("FAILED a.B B.t: m", "FAILED a.M M.t: m", "FAILED a.Z Z.t: m");
+  }
+
+  @Test
+  void unwantedCallsRootCauseSummaryAndCut() {
+    assertThat(BuildRepairs.unnecessaryStubs("-> at p.T.m(T.java:1)")).isEmpty();
+    assertThat(
+            BuildRepairs.unwantedCalls(
+                "However, there were exactly 1 interactions with repo:\nrepo.x();\n-> at a.B(B.java:1)\n"))
+        .isEmpty();
+    String trace =
+        "However, there were exactly 1 interactions with repo:\n"
+            + "repo.delete(1L);\n-> at a.B.c(B.java:2)\n"
+            + "Wanted but not invoked:\nrepo.deleteById(1L);\n-> at a.T.m(T.java:9)\n";
+    assertThat(BuildRepairs.unwantedCalls(trace))
+        .isEqualTo(
+            " — verify at a.T.m(T.java:9) wants repo.deleteById(…) but the code called"
+                + " repo.delete(1 arg), repo.deleteById(1 arg)");
+    String exact = "x".repeat(BuildRepairs.MAX_CAUSE);
+    assertThat(BuildRepairs.rootCause("Caused by: " + exact)).isEqualTo(" — root cause: " + exact);
+    assertThat(BuildRepairs.summary("\nfirst\nsecond")).isEqualTo("first second");
+    assertThat(BuildRepairs.summary("Wanted:\n\n  repo.x();\n-> at a.B(B.java:1)\n"))
+        .isEqualTo("Wanted: repo.x();");
+  }
+
+  @Test
+  void testFailures_messageOfExactlyTheLimitIsKept() throws Exception {
+    Path dir = results();
+    String message = "m".repeat(BuildRepairs.MAX_MESSAGE);
+    Files.writeString(
+        dir.resolve("TEST-a.xml"),
+        "<testsuite><testcase classname='a.B' name='t'><failure message='"
+            + message
+            + "'/></testcase></testsuite>");
+    assertThat(BuildRepairs.testFailures(dir.toFile(), Map.of(), "p"))
+        .containsExactly("FAILED a.B B.t: " + message);
   }
 }

@@ -1,0 +1,868 @@
+=== FILE: src/form.ts
+/** How a field is edited. */
+export type Kind =
+  | 'text'
+  | 'multiline'
+  | 'email'
+  | 'integer'
+  | 'decimal'
+  | 'boolean'
+  | 'date'
+  | 'datetime'
+  | 'choice'
+  | 'ref';
+
+/** One field of a form. */
+export interface FieldSpec {
+  key: string;
+  label: string;
+  kind: Kind;
+  required: boolean;
+  choices?: readonly string[];
+  options?: () => Promise<{ value: number; label: string }[]>;
+}
+
+/** A form's values: text for most fields, a flag for a switch. */
+export type FormValues = Record<string, string | boolean>;
+
+/** The form's values for a row, or empty ones for a new row. */
+export function toForm(fields: FieldSpec[], row?: Record<string, unknown>): FormValues {
+  const values: FormValues = {};
+  for (const f of fields) {
+    const value = row?.[f.key];
+    values[f.key] =
+      f.kind === 'boolean' ? value === true : value === null || value === undefined ? '' : String(value);
+  }
+  return values;
+}
+
+/** The input to save, or the first problem with the values. */
+export function fromForm(
+  fields: FieldSpec[],
+  values: FormValues,
+): { input?: Record<string, unknown>; error?: string } {
+  const input: Record<string, unknown> = {};
+  for (const f of fields) {
+    const value = values[f.key];
+    if (f.kind === 'boolean') {
+      input[f.key] = value === true;
+      continue;
+    }
+    const text = String(value ?? '').trim();
+    if (text === '') {
+      if (f.required) return { error: `${f.label} is required.` };
+      input[f.key] = null;
+      continue;
+    }
+    if (f.kind === 'integer' || f.kind === 'decimal' || f.kind === 'ref') {
+      const n = Number(text);
+      if (!Number.isFinite(n) || (f.kind !== 'decimal' && !Number.isInteger(n))) {
+        return { error: `${f.label} must be a ${f.kind === 'decimal' ? 'number' : 'whole number'}.` };
+      }
+      input[f.key] = n;
+    } else {
+      input[f.key] = text;
+    }
+  }
+  return { input };
+}
+
+=== FILE: test/form.test.ts
+import { fromForm, toForm, type FieldSpec } from '../src/form';
+
+const fields: FieldSpec[] = [
+  { key: 'name', label: 'Name', kind: 'text', required: true },
+  { key: 'count', label: 'Count', kind: 'integer', required: false },
+  { key: 'price', label: 'Price', kind: 'decimal', required: false },
+  { key: 'done', label: 'Done', kind: 'boolean', required: false },
+  { key: 'ownerId', label: 'Owner', kind: 'ref', required: false },
+];
+
+test('a row becomes text, and empty values for a new one', () => {
+  expect(toForm(fields, { name: 'A', count: 2, price: null, done: true, ownerId: 3 })).toEqual({
+    name: 'A',
+    count: '2',
+    price: '',
+    done: true,
+    ownerId: '3',
+  });
+  expect(toForm(fields)).toEqual({ name: '', count: '', price: '', done: false, ownerId: '' });
+});
+
+test('values become the input, with numbers and nulls', () => {
+  expect(fromForm(fields, { name: ' A ', count: '2', price: '1.5', done: true, ownerId: '' })).toEqual({
+    input: { name: 'A', count: 2, price: 1.5, done: true, ownerId: null },
+  });
+});
+
+test('a missing required value or a bad number is the problem', () => {
+  expect(fromForm(fields, { name: '', count: '', price: '', done: false, ownerId: '' }).error).toBe(
+    'Name is required.',
+  );
+  expect(fromForm(fields, { name: 'A', count: '2.5', price: '', done: false, ownerId: '' }).error).toBe(
+    'Count must be a whole number.',
+  );
+  expect(fromForm(fields, { name: 'A', count: '', price: 'x', done: false, ownerId: '' }).error).toBe(
+    'Price must be a number.',
+  );
+});
+
+=== FILE: src/components/EntityList.tsx
+import { useEffect, useState } from 'react';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { Link } from 'expo-router';
+import { message } from '@app/core/format';
+
+interface Props<T extends { id: number }> {
+  load: () => Promise<T[]>;
+  label: (row: T) => string;
+  href: (row: T) => string;
+  newHref: string;
+  empty: string;
+}
+
+/** Loads rows and lists them, each a link to its form, with a link to add one. */
+export function EntityList<T extends { id: number }>({ load, label, href, newHref, empty }: Props<T>) {
+  const [rows, setRows] = useState<T[] | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    load().then(
+      (loaded) => live && setRows(loaded),
+      (err: unknown) => live && setError(message(err)),
+    );
+    return () => {
+      live = false;
+    };
+    // Loads once: screens pass a new function on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <View style={styles.page}>
+      <Link href={newHref} style={styles.add}>
+        <Text>Add</Text>
+      </Link>
+      {!!error && <Text accessibilityRole="alert">{error}</Text>}
+      {!rows && !error && <Text>Loading…</Text>}
+      {rows && rows.length === 0 && <Text>{empty}</Text>}
+      {rows && (
+        <FlatList
+          data={rows}
+          keyExtractor={(row) => String(row.id)}
+          renderItem={({ item }) => (
+            <Link href={href(item)} style={styles.row}>
+              <Text>{label(item)}</Text>
+            </Link>
+          )}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, padding: 16, gap: 8 },
+  add: { alignSelf: 'flex-end', padding: 8, color: '#0f8b7d', fontWeight: '600' },
+  row: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#e5e5e5', fontSize: 17 },
+});
+
+=== FILE: test/EntityList.test.tsx
+import { render, screen } from '@testing-library/react-native';
+import { EntityList } from '../src/components/EntityList';
+
+jest.mock('expo-router', () => {
+  const { Text } = jest.requireActual('react-native');
+  return {
+    Link: ({ href, children }: { href: string; children: unknown }) => (
+      <Text accessibilityLabel={String(href)}>{children as string}</Text>
+    ),
+  };
+});
+
+const props = {
+  label: (r: { id: number }) => `Row ${r.id}`,
+  href: (r: { id: number }) => `/rows/${r.id}`,
+  newHref: '/rows/new',
+  empty: 'No rows yet.',
+};
+
+test('lists rows, each linking to its form', async () => {
+  await render(<EntityList {...props} load={() => Promise.resolve([{ id: 1 }, { id: 2 }])} />);
+  expect(await screen.findByText('Row 2')).toBeTruthy();
+  expect(screen.getByLabelText('/rows/1')).toBeTruthy();
+  expect(screen.getByLabelText('/rows/new')).toBeTruthy();
+});
+
+test('says when there are none, and shows a failure', async () => {
+  await render(<EntityList {...props} load={() => Promise.resolve([])} />);
+  expect(await screen.findByText('No rows yet.')).toBeTruthy();
+  await render(<EntityList {...props} load={() => Promise.reject(new Error('Down'))} />);
+  expect(await screen.findByText('Down')).toBeTruthy();
+});
+
+=== FILE: src/components/EntityForm.tsx
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { message, words } from '@app/core/format';
+import { fromForm, toForm, type FieldSpec, type FormValues } from '../form';
+
+interface Props {
+  fields: FieldSpec[];
+  load?: () => Promise<object>;
+  save: (input: Record<string, unknown>) => Promise<unknown>;
+  remove?: () => Promise<unknown>;
+  done: () => void;
+  submitLabel: string;
+}
+
+/** A form over the fields: loads the row to edit, checks the values, saves or deletes. */
+export function EntityForm({ fields, load, save, remove, done, submitLabel }: Props) {
+  const [values, setValues] = useState<FormValues>(() => toForm(fields));
+  const [options, setOptions] = useState<Record<string, { value: number; label: string }[]>>({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    load?.().then(
+      (row) => live && setValues(toForm(fields, row as Record<string, unknown>)),
+      (err: unknown) => live && setError(message(err)),
+    );
+    fields
+      .filter((f) => f.options)
+      .forEach((f) =>
+        f.options!().then(
+          (list) => live && setOptions((o) => ({ ...o, [f.key]: list })),
+          () => undefined,
+        ),
+      );
+    return () => {
+      live = false;
+    };
+    // Loads once: screens pass a new function on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const set = (key: string, value: string | boolean) => setValues((v) => ({ ...v, [key]: value }));
+
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      done();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = () => {
+    const { input, error: problem } = fromForm(fields, values);
+    if (problem || !input) {
+      setError(problem ?? '');
+      return;
+    }
+    void run(() => save(input));
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.form}>
+      {fields.map((f) => (
+        <View key={f.key} style={styles.field}>
+          <Text style={styles.label}>
+            {f.label}
+            {f.required ? ' *' : ''}
+          </Text>
+          {f.kind === 'boolean' ? (
+            <Switch
+              accessibilityLabel={f.key}
+              value={values[f.key] === true}
+              onValueChange={(v) => set(f.key, v)}
+            />
+          ) : f.kind === 'choice' || f.kind === 'ref' ? (
+            <View style={styles.chips}>
+              {(f.kind === 'choice'
+                ? (f.choices ?? []).map((c) => ({ value: c, label: words(c) }))
+                : (options[f.key] ?? []).map((o) => ({ value: String(o.value), label: o.label }))
+              ).map((c) => (
+                <Pressable
+                  key={c.value}
+                  accessibilityLabel={`${f.key}:${c.value}`}
+                  accessibilityState={{ selected: values[f.key] === c.value }}
+                  onPress={() => set(f.key, c.value)}
+                  style={[styles.chip, values[f.key] === c.value && styles.chosen]}
+                >
+                  <Text>{c.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : (
+            <TextInput
+              accessibilityLabel={f.key}
+              value={String(values[f.key] ?? '')}
+              onChangeText={(t) => set(f.key, t)}
+              multiline={f.kind === 'multiline'}
+              keyboardType={
+                f.kind === 'integer' || f.kind === 'decimal'
+                  ? 'numeric'
+                  : f.kind === 'email'
+                    ? 'email-address'
+                    : 'default'
+              }
+              placeholder={f.kind === 'date' ? 'YYYY-MM-DD' : f.kind === 'datetime' ? 'YYYY-MM-DDTHH:MM' : ''}
+              autoCapitalize={f.kind === 'email' ? 'none' : 'sentences'}
+              style={styles.input}
+            />
+          )}
+        </View>
+      ))}
+      {!!error && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      )}
+      <Pressable accessibilityRole="button" disabled={busy} onPress={submit} style={styles.button}>
+        <Text style={styles.buttonText}>{submitLabel}</Text>
+      </Pressable>
+      {remove && (
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => void run(remove)}
+          style={styles.delete}
+        >
+          <Text>Delete</Text>
+        </Pressable>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  form: { padding: 16, gap: 14 },
+  field: { gap: 6 },
+  label: { fontWeight: '600' },
+  input: { borderWidth: 1, borderColor: '#cfcfcf', borderRadius: 8, padding: 10, fontSize: 16 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 16, backgroundColor: '#eee' },
+  chosen: { backgroundColor: '#bfe3de' },
+  error: { color: '#b3261e' },
+  button: { padding: 14, borderRadius: 10, backgroundColor: '#0f8b7d', alignItems: 'center' },
+  buttonText: { color: '#fff', fontWeight: '600' },
+  delete: { padding: 14, alignItems: 'center' },
+});
+
+=== FILE: test/EntityForm.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { EntityForm } from '../src/components/EntityForm';
+import type { FieldSpec } from '../src/form';
+
+const fields: FieldSpec[] = [
+  { key: 'name', label: 'Name', kind: 'text', required: true },
+  { key: 'size', label: 'Size', kind: 'choice', required: false, choices: ['SMALL', 'LARGE'] },
+  { key: 'ownerId', label: 'Owner', kind: 'ref', required: false, options: () => Promise.resolve([{ value: 7, label: 'Ann' }]) },
+  { key: 'done', label: 'Done', kind: 'boolean', required: false },
+];
+
+test('checks, saves the values and is done', async () => {
+  const save = jest.fn(() => Promise.resolve());
+  const done = jest.fn();
+  await render(<EntityForm fields={fields} save={save} done={done} submitLabel="Create" />);
+  await fireEvent.press(screen.getByText('Create'));
+  expect(await screen.findByText('Name is required.')).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('name'), 'Box');
+  await fireEvent.press(screen.getByLabelText('size:LARGE'));
+  await fireEvent.press(await screen.findByLabelText('ownerId:7'));
+  await fireEvent(screen.getByLabelText('done'), 'valueChange', true);
+  await fireEvent.press(screen.getByText('Create'));
+  await waitFor(() => expect(done).toHaveBeenCalled());
+  expect(save).toHaveBeenCalledWith({ name: 'Box', size: 'LARGE', ownerId: 7, done: true });
+});
+
+test('loads the row, shows a failed save, and deletes', async () => {
+  const save = jest.fn(() => Promise.reject(new Error('Taken')));
+  const remove = jest.fn(() => Promise.resolve());
+  const done = jest.fn();
+  await render(
+    <EntityForm
+      fields={fields}
+      load={() => Promise.resolve({ name: 'Old', size: 'SMALL', ownerId: null, done: false })}
+      save={save}
+      remove={remove}
+      done={done}
+      submitLabel="Save"
+    />,
+  );
+  expect(await screen.findByDisplayValue('Old')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Save'));
+  expect(await screen.findByText('Taken')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Delete'));
+  await waitFor(() => expect(remove).toHaveBeenCalled());
+  expect(done).toHaveBeenCalled();
+});
+
+test('a row that fails to load says why', async () => {
+  await render(
+    <EntityForm fields={fields} load={() => Promise.reject(new Error('Gone'))} save={jest.fn()} done={jest.fn()} submitLabel="Save" />,
+  );
+  expect(await screen.findByText('Gone')).toBeTruthy();
+});
+
+=== FILE: src/fields.ts
+import type { FieldSpec } from './form';
+import { listOwners } from '@app/core/api/owners';
+import { ownerLabel } from '@app/core/labels';
+
+/** How each of a owner's fields is edited. */
+export const ownerFields: FieldSpec[] = [
+  { key: 'name', label: 'Name', kind: 'text', required: true },
+  { key: 'nickname', label: 'Nickname', kind: 'text', required: false },
+  { key: 'email', label: 'Email', kind: 'email', required: true },
+  { key: 'backupEmail', label: 'Backup email', kind: 'email', required: false },
+  { key: 'bio', label: 'Bio', kind: 'multiline', required: true },
+  { key: 'notes', label: 'Notes', kind: 'multiline', required: false },
+  { key: 'age', label: 'Age', kind: 'integer', required: true },
+  { key: 'rank', label: 'Rank', kind: 'integer', required: false },
+  { key: 'budget', label: 'Budget', kind: 'decimal', required: true },
+  { key: 'rating', label: 'Rating', kind: 'decimal', required: false },
+  { key: 'active', label: 'Active', kind: 'boolean', required: true },
+  { key: 'vip', label: 'Vip', kind: 'boolean', required: false },
+  { key: 'born', label: 'Born', kind: 'date', required: true },
+  { key: 'due', label: 'Due', kind: 'date', required: false },
+  { key: 'seenAt', label: 'Seen at', kind: 'datetime', required: true },
+  { key: 'nextVisit', label: 'Next visit', kind: 'datetime', required: false },
+  { key: 'level', label: 'Level', kind: 'choice', required: true, choices: ['LOW', 'HIGH'] },
+  { key: 'mood', label: 'Mood', kind: 'choice', required: false, choices: ['HAPPY', 'SAD'] },
+  { key: 'mentorId', label: 'Mentor', kind: 'ref', required: false, options: () => listOwners().then((rows) => rows.map((r) => ({ value: r.id, label: ownerLabel(r) }))) },
+  { key: 'defaultValue', label: 'Default value', kind: 'text', required: false },
+];
+
+/** How each of a visit's fields is edited. */
+export const visitFields: FieldSpec[] = [
+  { key: 'hostId', label: 'Host', kind: 'ref', required: true, options: () => listOwners().then((rows) => rows.map((r) => ({ value: r.id, label: ownerLabel(r) }))) },
+  { key: 'guestId', label: 'Guest', kind: 'ref', required: false, options: () => listOwners().then((rows) => rows.map((r) => ({ value: r.id, label: ownerLabel(r) }))) },
+  { key: 'score', label: 'Score', kind: 'integer', required: false },
+];
+
+=== FILE: src/customScreens.ts
+/** A screen of the app's own, in the home menu after the CRUD lists. */
+export interface CustomScreen {
+  href: string;
+  label: string;
+}
+
+/** The app's own screens (files in app/). */
+export const customScreens: CustomScreen[] = [];
+
+=== FILE: app/index.tsx
+import { Link, Stack } from 'expo-router';
+import { ScrollView, StyleSheet, Text } from 'react-native';
+import { customScreens } from '../src/customScreens';
+
+const ENTITIES = [
+  { href: '/owners', label: 'Owners' },
+  { href: '/visits', label: 'Visits' },
+];
+
+/** The home menu: every entity's list, then the app's own screens. */
+export default function Home() {
+  return (
+    <ScrollView contentContainerStyle={styles.menu}>
+      <Stack.Screen options={{ title: 'Kitchen' }} />
+      {[...ENTITIES, ...customScreens].map((item) => (
+        <Link key={item.href} href={item.href} style={styles.item}>
+          <Text>{item.label}</Text>
+        </Link>
+      ))}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  menu: { padding: 16, gap: 8 },
+  item: { padding: 14, borderRadius: 10, backgroundColor: '#eef4f3', fontSize: 17 },
+});
+
+=== FILE: test/home.test.tsx
+import { render, screen } from '@testing-library/react-native';
+import Home from '../app/index';
+
+const mockBack = jest.fn();
+jest.mock('expo-router', () => {
+  const { Text } = jest.requireActual('react-native');
+  return {
+    Link: ({ href, children }: { href: string; children: unknown }) => (
+      <Text accessibilityLabel={String(href)}>{children as string}</Text>
+    ),
+    Stack: { Screen: () => null },
+    useRouter: () => ({ back: mockBack }),
+    useLocalSearchParams: () => ({ id: '1' }),
+  };
+});
+
+test('the home menu links every entity', async () => {
+  await render(<Home />);
+  expect(screen.getByLabelText('/owners')).toBeTruthy();
+  expect(mockBack).not.toHaveBeenCalled();
+});
+
+=== FILE: app/owners/index.tsx
+import { Stack } from 'expo-router';
+import { listOwners } from '@app/core/api/owners';
+import { ownerLabel } from '@app/core/labels';
+import { EntityList } from '../../src/components/EntityList';
+
+/** Every owner, each opening its form. */
+export default function OwnerListScreen() {
+  return (
+    <>
+      <Stack.Screen options={{ title: 'Owners' }} />
+      <EntityList
+        load={() => listOwners()}
+        label={ownerLabel}
+        href={(row) => `/owners/${row.id}`}
+        newHref="/owners/new"
+        empty="No owners yet."
+      />
+    </>
+  );
+}
+
+=== FILE: app/owners/new.tsx
+import { Stack, useRouter } from 'expo-router';
+import { createOwner } from '@app/core/api/owners';
+import type { OwnerInput } from '@app/core/types';
+import { EntityForm } from '../../src/components/EntityForm';
+import { ownerFields } from '../../src/fields';
+
+/** Adds a owner. */
+export default function NewOwnerScreen() {
+  const router = useRouter();
+  return (
+    <>
+      <Stack.Screen options={{ title: 'New owner' }} />
+      <EntityForm
+        fields={ownerFields}
+        save={(input) => createOwner(input as unknown as OwnerInput)}
+        done={() => router.back()}
+        submitLabel="Create owner"
+      />
+    </>
+  );
+}
+
+=== FILE: app/owners/[id].tsx
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { deleteOwner, getOwner, updateOwner } from '@app/core/api/owners';
+import type { OwnerInput } from '@app/core/types';
+import { EntityForm } from '../../src/components/EntityForm';
+import { ownerFields } from '../../src/fields';
+
+/** Changes or deletes a owner. */
+export default function EditOwnerScreen() {
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const key = Number(id);
+  return (
+    <>
+      <Stack.Screen options={{ title: 'Edit owner' }} />
+      <EntityForm
+        fields={ownerFields}
+        load={() => getOwner(key)}
+        save={(input) => updateOwner(key, input as unknown as OwnerInput)}
+        remove={() => deleteOwner(key)}
+        done={() => router.back()}
+        submitLabel="Save changes"
+      />
+    </>
+  );
+}
+
+=== FILE: test/owners.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { createOwner, deleteOwner, getOwner, listOwners, updateOwner } from '@app/core/api/owners';
+import { sampleOwner } from '@app/core/test/samples';
+import List from '../app/owners/index';
+import New from '../app/owners/new';
+import Edit from '../app/owners/[id]';
+
+const mockBack = jest.fn();
+jest.mock('@app/core/api/owners');
+jest.mock('expo-router', () => {
+  const { Text } = jest.requireActual('react-native');
+  return {
+    Link: ({ href, children }: { href: string; children: unknown }) => (
+      <Text accessibilityLabel={String(href)}>{children as string}</Text>
+    ),
+    Stack: { Screen: () => null },
+    useRouter: () => ({ back: mockBack }),
+    useLocalSearchParams: () => ({ id: '1' }),
+  };
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.mocked(listOwners).mockResolvedValue([sampleOwner(1)]);
+});
+
+test('lists owners', async () => {
+  jest.mocked(listOwners).mockResolvedValue([sampleOwner(1)]);
+  await render(<List />);
+  expect(await screen.findByLabelText('/owners/1')).toBeTruthy();
+  expect(screen.getByLabelText('/owners/new')).toBeTruthy();
+});
+
+test('creates a owner from a filled form', async () => {
+  const row = sampleOwner(1);
+  jest.mocked(createOwner).mockResolvedValue(row);
+  await render(<New />);
+  await fill(row);
+  await fireEvent.press(screen.getByText('Create owner'));
+  await waitFor(() => expect(createOwner).toHaveBeenCalledTimes(1));
+  expect(mockBack).toHaveBeenCalled();
+});
+
+test('saves and deletes a owner', async () => {
+  const row = sampleOwner(1);
+  jest.mocked(getOwner).mockResolvedValue(row);
+  jest.mocked(updateOwner).mockResolvedValue(row);
+  jest.mocked(deleteOwner).mockResolvedValue(undefined);
+  await render(<Edit />);
+  expect(await screen.findByDisplayValue(String(row.name))).toBeTruthy();
+  await fireEvent.press(screen.getByText('Save changes'));
+  await waitFor(() => expect(updateOwner).toHaveBeenCalledWith(1, expect.any(Object)));
+  await fireEvent.press(screen.getByText('Delete'));
+  await waitFor(() => expect(deleteOwner).toHaveBeenCalledWith(1));
+});
+
+async function fill(row: object) {
+  for (const [key, value] of Object.entries(row)) {
+    if (key === 'id' || value === null || value === undefined) continue;
+    const input = screen.queryByLabelText(key);
+    if (input && typeof value !== 'boolean') {
+      await fireEvent.changeText(input, String(value));
+    } else if (typeof value === 'boolean' && input) {
+      await fireEvent(input, 'valueChange', value);
+    }
+  }
+  await fireEvent.press(screen.getByLabelText('level:LOW'));
+  await fireEvent.press(screen.getByLabelText('mood:HAPPY'));
+  await fireEvent.press(await screen.findByLabelText('mentorId:1'));
+}
+
+
+=== FILE: app/visits/index.tsx
+import { Stack } from 'expo-router';
+import { listVisits } from '@app/core/api/visits';
+import { visitLabel } from '@app/core/labels';
+import { EntityList } from '../../src/components/EntityList';
+
+/** Every visit, each opening its form. */
+export default function VisitListScreen() {
+  return (
+    <>
+      <Stack.Screen options={{ title: 'Visits' }} />
+      <EntityList
+        load={() => listVisits()}
+        label={visitLabel}
+        href={(row) => `/visits/${row.id}`}
+        newHref="/visits/new"
+        empty="No visits yet."
+      />
+    </>
+  );
+}
+
+=== FILE: app/visits/new.tsx
+import { Stack, useRouter } from 'expo-router';
+import { createVisit } from '@app/core/api/visits';
+import type { VisitInput } from '@app/core/types';
+import { EntityForm } from '../../src/components/EntityForm';
+import { visitFields } from '../../src/fields';
+
+/** Adds a visit. */
+export default function NewVisitScreen() {
+  const router = useRouter();
+  return (
+    <>
+      <Stack.Screen options={{ title: 'New visit' }} />
+      <EntityForm
+        fields={visitFields}
+        save={(input) => createVisit(input as unknown as VisitInput)}
+        done={() => router.back()}
+        submitLabel="Create visit"
+      />
+    </>
+  );
+}
+
+=== FILE: app/visits/[id].tsx
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { deleteVisit, getVisit, updateVisit } from '@app/core/api/visits';
+import type { VisitInput } from '@app/core/types';
+import { EntityForm } from '../../src/components/EntityForm';
+import { visitFields } from '../../src/fields';
+
+/** Changes or deletes a visit. */
+export default function EditVisitScreen() {
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const key = Number(id);
+  return (
+    <>
+      <Stack.Screen options={{ title: 'Edit visit' }} />
+      <EntityForm
+        fields={visitFields}
+        load={() => getVisit(key)}
+        save={(input) => updateVisit(key, input as unknown as VisitInput)}
+        remove={() => deleteVisit(key)}
+        done={() => router.back()}
+        submitLabel="Save changes"
+      />
+    </>
+  );
+}
+
+=== FILE: test/visits.test.tsx
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { createVisit, deleteVisit, getVisit, listVisits, updateVisit } from '@app/core/api/visits';
+import { sampleOwner, sampleVisit } from '@app/core/test/samples';
+import { listOwners } from '@app/core/api/owners';
+import List from '../app/visits/index';
+import New from '../app/visits/new';
+import Edit from '../app/visits/[id]';
+
+const mockBack = jest.fn();
+jest.mock('@app/core/api/visits');
+jest.mock('@app/core/api/owners');
+jest.mock('expo-router', () => {
+  const { Text } = jest.requireActual('react-native');
+  return {
+    Link: ({ href, children }: { href: string; children: unknown }) => (
+      <Text accessibilityLabel={String(href)}>{children as string}</Text>
+    ),
+    Stack: { Screen: () => null },
+    useRouter: () => ({ back: mockBack }),
+    useLocalSearchParams: () => ({ id: '1' }),
+  };
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.mocked(listOwners).mockResolvedValue([sampleOwner(1)]);
+});
+
+test('lists visits', async () => {
+  jest.mocked(listVisits).mockResolvedValue([sampleVisit(1)]);
+  await render(<List />);
+  expect(await screen.findByLabelText('/visits/1')).toBeTruthy();
+  expect(screen.getByLabelText('/visits/new')).toBeTruthy();
+});
+
+test('creates a visit from a filled form', async () => {
+  const row = sampleVisit(1);
+  jest.mocked(createVisit).mockResolvedValue(row);
+  await render(<New />);
+  await fill(row);
+  await fireEvent.press(screen.getByText('Create visit'));
+  await waitFor(() => expect(createVisit).toHaveBeenCalledTimes(1));
+  expect(mockBack).toHaveBeenCalled();
+});
+
+test('saves and deletes a visit', async () => {
+  const row = sampleVisit(1);
+  jest.mocked(getVisit).mockResolvedValue(row);
+  jest.mocked(updateVisit).mockResolvedValue(row);
+  jest.mocked(deleteVisit).mockResolvedValue(undefined);
+  await render(<Edit />);
+  expect(await screen.findByDisplayValue(String(row.score))).toBeTruthy();
+  await fireEvent.press(screen.getByText('Save changes'));
+  await waitFor(() => expect(updateVisit).toHaveBeenCalledWith(1, expect.any(Object)));
+  await fireEvent.press(screen.getByText('Delete'));
+  await waitFor(() => expect(deleteVisit).toHaveBeenCalledWith(1));
+});
+
+async function fill(row: object) {
+  for (const [key, value] of Object.entries(row)) {
+    if (key === 'id' || value === null || value === undefined) continue;
+    const input = screen.queryByLabelText(key);
+    if (input && typeof value !== 'boolean') {
+      await fireEvent.changeText(input, String(value));
+    } else if (typeof value === 'boolean' && input) {
+      await fireEvent(input, 'valueChange', value);
+    }
+  }
+  await fireEvent.press(await screen.findByLabelText('hostId:1'));
+  await fireEvent.press(await screen.findByLabelText('guestId:1'));
+}
+
+
+=== FILE: docs/README.md
+# kitchen-app
+
+Kitchen
+
+**Stack:** React Native with Expo, Expo Router and TypeScript.
+
+<!-- git-agent:run start -->
+## Run it
+
+```bash
+npm install
+npx expo start      # then open it in Expo Go or a simulator
+npx tsc --noEmit    # type check
+```
+
+<!-- git-agent:run end -->
+
+<!-- git-agent:entities start -->
+## Entities
+
+| Entity | What it is for | Fields |
+|---|---|---|
+| Owner |  | name string required unique, nickname string, email email required unique, backupEmail email, bio text required, notes text, age int required unique positive, rank int, budget decimal required, rating decimal positive, active boolean required, vip boolean, born date required, due date not past, seenAt datetime required, nextVisit datetime not past, level Level [LOW, HIGH] required, mood Mood [HAPPY, SAD], mentor → Owner, defaultValue string |
+| Visit |  | host → Owner required, guest → Owner, score int |
+
+<!-- git-agent:entities end -->
+
+Generated by git-agent's `create_app`; the blocks marked `git-agent:` are rewritten by `enhance_app`, the rest is yours to edit.
+
+=== FILE: docs/CLAUDE.md
+# kitchen-app
+
+Kitchen
+
+Stack: React Native with Expo, Expo Router and TypeScript. How to run it: README.md.
+
+<!-- git-agent:commands start -->
+## Build and test
+
+- `npx tsc --noEmit`: the type check (there are no tests yet).
+
+<!-- git-agent:commands end -->
+
+<!-- git-agent:layout start -->
+## Layout
+
+- the root — metro.config
+- `app/` — _layout, index
+- `app/owners/` — index, new
+- `app/visits/` — index, new
+- `src/` — apiBase, customScreens, fields, form
+- `src/components/` — EntityForm, EntityList
+
+<!-- git-agent:layout end -->
+
+<!-- git-agent:conventions start -->
+## Conventions
+
+- Expo Router: screens are files under `app/`.
+
+<!-- git-agent:conventions end -->
+
+The blocks marked `git-agent:` are rewritten by git-agent's `enhance_app`; write your own notes outside them.
+
