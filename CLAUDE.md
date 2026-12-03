@@ -26,8 +26,8 @@ A standalone `./gradlew bootJar` in this directory also works, but resolves the 
 from the `ai` org's Maven registry on Forgejo (CI publishes them after a passing push to a library's
 master; credentials `forgejoMavenUser` / `forgejoMavenToken` in `~/.gradle/gradle.properties`).
 
-Mutation testing (PIT, STRONGER mutators, from the build-logic convention plugin): 92.2%
-(7,184 of 7,795 mutants detected, 2026-12-02; 81.0% before). Run it only in a scratch copy of this
+Mutation testing (PIT, STRONGER mutators, from the build-logic convention plugin): 96.1%
+(7,494 of 7,795 mutants detected, 2026-12-03; 92.2% on 2026-12-02, 81.0% before). Run it only in a scratch copy of this
 repo, never in `~/git/ai` (it takes about an hour). The model-free generators (`CrudBackend`,
 `CrudWeb`, `CrudMobile`, `Scaffolds`, `Workspace`, `AppDocs`, `AppGenerator.outline`) are pinned by
 golden files in `src/test/resources/golden/` (`CrudGoldenTest`); after an intended template change,
