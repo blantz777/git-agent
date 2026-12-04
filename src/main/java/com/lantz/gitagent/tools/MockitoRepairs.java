@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Model-free fixes for the Mockito mistakes generated Java tests keep making. In run 17 they were
@@ -51,12 +52,14 @@ final class MockitoRepairs {
     Map<String, List<String>> byTest = new LinkedHashMap<>();
     Matcher m = NOT_FOUND_IN_LAMBDA.matcher(buildOutput == null ? "" : buildOutput);
     while (m.find()) {
-      String test = files.get(m.group(1)) != null ? m.group(1) : null;
+      String test = m.group(1);
+      String testContent = files.get(test);
       String main = mainFile(m.group(3), files);
-      if (test == null || main == null || !files.get(test).contains("@Mock")) {
+      String mainContent = files.get(main);
+      if (testContent == null || mainContent == null || !testContent.contains("@Mock")) {
         continue;
       }
-      List<String> lines = files.get(main).lines().toList();
+      List<String> lines = mainContent.lines().toList();
       int row = Integer.parseInt(m.group(4));
       if (row > lines.size()) {
         continue;
@@ -79,7 +82,7 @@ final class MockitoRepairs {
               assigned.group(1) + "." + assigned.group(2) + "(" + assigned.group(3).strip() + ")";
         }
       }
-      if (call != null && files.get(test).contains(call.substring(0, call.indexOf('.')))) {
+      if (call != null && testContent.contains(call.substring(0, call.indexOf('.')))) {
         String note = m.group(2) + " (" + call + ", " + m.group(3) + ":" + row + ")";
         List<String> notes = byTest.computeIfAbsent(test, k -> new ArrayList<>());
         if (!notes.contains(note)) {
@@ -106,7 +109,7 @@ final class MockitoRepairs {
     return sb.toString();
   }
 
-  private static String mainFile(String name, Map<String, String> files) {
+  private static @Nullable String mainFile(String name, Map<String, String> files) {
     for (Map.Entry<String, String> f : files.entrySet()) {
       if (f.getKey().endsWith("/" + name)
           && !AppGenerator.isTestFile(f.getKey())

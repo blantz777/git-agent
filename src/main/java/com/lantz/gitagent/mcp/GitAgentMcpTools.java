@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -474,7 +475,7 @@ public class GitAgentMcpTools implements McpToolProvider {
   }
 
   /** An integer argument sent as a number or a numeric string; {@code null} when absent. */
-  static Integer intArg(JsonNode node) {
+  static @Nullable Integer intArg(JsonNode node) {
     if (node.isIntegralNumber()) {
       return node.asInt();
     }

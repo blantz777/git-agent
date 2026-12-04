@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -239,7 +240,7 @@ public class AlertDiagnosis {
    * group when it started within the window of the group's first (a member firing again much later
    * is handled on its own, since the group's issue may be closed by then).
    */
-  private HostGroup group(final Alert alert) {
+  private @Nullable HostGroup group(final Alert alert) {
     final String host = alert.host();
     if (host == null || settings.getGroupWindow().isZero()) return null;
     final HostGroup g = groups.get(host);
@@ -287,7 +288,7 @@ public class AlertDiagnosis {
     return "Resolved: every alert on " + alert.host() + "; commented on " + issue.url();
   }
 
-  private String resolved(final Alert alert, final String repo, final Issue open) {
+  private String resolved(final Alert alert, final String repo, final @Nullable Issue open) {
     if (open == null) return "Resolved; no open issue for " + alert.key();
     final Duration fired = alert.firedFor();
     forgejo.comment(
@@ -317,7 +318,7 @@ public class AlertDiagnosis {
   }
 
   /** The alert's open issue in its repo, by marker; none when Forgejo can't be read either. */
-  private Issue find(final String repo, final String marker) {
+  private @Nullable Issue find(final String repo, final String marker) {
     for (final Issue i : forgejo.openIssues(repo, settings.getLabel())) {
       if (i.body() != null && i.body().contains(marker)) return i;
     }
@@ -421,7 +422,7 @@ public class AlertDiagnosis {
     return b.toString();
   }
 
-  private static String when(final Instant t) {
+  private static String when(final @Nullable Instant t) {
     return t == null ? "an unknown time" : WHEN.format(t);
   }
 

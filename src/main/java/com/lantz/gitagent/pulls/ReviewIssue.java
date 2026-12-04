@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The text of a review issue (git-agent#9): a review's findings in the current files as a numbered
@@ -155,7 +156,7 @@ public final class ReviewIssue {
    * @param body the issue's text
    * @return the target, or null if it isn't a review issue git-agent wrote
    */
-  static Target target(String body) {
+  static @Nullable Target target(String body) {
     Matcher m = TARGET.matcher(body);
     return m.find() ? new Target(m.group(1), m.group(2)) : null;
   }

@@ -13,6 +13,7 @@ import com.lantz.gitagent.status.ToolRunTracker;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -160,7 +161,9 @@ public class IssueQueue {
   }
 
   private void work(Issue issue) {
-    String repo = RepoNames.of(props.getRepos()).key(issue.repo());
+    // waiting() lists the issues of the registered repos only.
+    String repo =
+        Objects.requireNonNull(RepoNames.of(props.getRepos()).key(issue.repo()), "registered");
     if (!Allowed.users(props).test(issue.author())) {
       giveBack(issue, Allowed.refusal(issue.author()));
       return;

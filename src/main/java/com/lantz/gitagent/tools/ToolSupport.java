@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import org.slf4j.Logger;
@@ -141,7 +142,8 @@ public final class ToolSupport {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Critic review interrupted", e);
     } catch (ExecutionException e) {
-      throw new IllegalStateException("Critic review failed: " + e.getCause().getMessage(), e);
+      throw new IllegalStateException(
+          "Critic review failed: " + Objects.requireNonNullElse(e.getCause(), e).getMessage(), e);
     }
   }
 

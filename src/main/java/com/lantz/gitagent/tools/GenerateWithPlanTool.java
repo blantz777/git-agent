@@ -10,6 +10,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -332,16 +334,17 @@ public class GenerateWithPlanTool {
     }
 
     // Commit the best attempt, not merely the last (git-agent#15).
-    if (best.number() != attempts) {
+    final Attempt chosen = Objects.requireNonNull(best, "the loop makes at least one attempt");
+    if (chosen.number() != attempts) {
       log.info(
-          "GenerateWithPlanTool: committing attempt {} of {}, the best", best.number(), attempts);
-      writeFile(targetFile, best.content());
+          "GenerateWithPlanTool: committing attempt {} of {}, the best", chosen.number(), attempts);
+      writeFile(targetFile, chosen.content());
       git.run(treeDir, "add", "--", filepath);
       diff = git.run(treeDir, "diff", "--cached", "--unified=5");
     }
-    final AcceptanceResult lastAcceptance = best.acceptance();
-    final BuildVerifier.Result lastBuild = best.build();
-    final String lastGenerated = best.generated();
+    final AcceptanceResult lastAcceptance = chosen.acceptance();
+    final BuildVerifier.Result lastBuild = chosen.build();
+    final String lastGenerated = chosen.generated();
 
     if (diff.isBlank()) {
       return "## Implementation: "
@@ -372,7 +375,7 @@ public class GenerateWithPlanTool {
         lastAcceptance,
         lastBuild,
         attempts,
-        best.number(),
+        chosen.number(),
         filepath);
   }
 
@@ -460,8 +463,8 @@ public class GenerateWithPlanTool {
       String plan,
       String description,
       String existingContext,
-      String feedback,
-      String previous) {
+      @Nullable String feedback,
+      @Nullable String previous) {
     StringBuilder sb = new StringBuilder(CODER_PROMPT);
     sb.append("\n\nTarget file: ").append(filepath);
     sb.append("\n\nImplementation plan:\n").append(plan);

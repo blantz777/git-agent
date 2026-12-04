@@ -442,8 +442,8 @@ final class CrudMobile {
       }
       body.append("];\n");
       for (Field f : e.refs()) {
-        String refVar = DomainModel.camel(f.ref());
-        String refPlural = DomainModel.plural(f.ref());
+        String refVar = DomainModel.camel(f.refEntity());
+        String refPlural = DomainModel.plural(f.refEntity());
         String cap = Character.toUpperCase(refPlural.charAt(0)) + refPlural.substring(1);
         String importLine = "import { list" + cap + " } from '@app/core/api/" + refPlural + "';\n";
         if (imports.indexOf(importLine) < 0) {
@@ -486,8 +486,8 @@ final class CrudMobile {
           .append("]");
     }
     if (f.type() == DomainModel.Type.REF) {
-      String refVar = DomainModel.camel(f.ref());
-      String refPlural = DomainModel.plural(f.ref());
+      String refVar = DomainModel.camel(f.refEntity());
+      String refPlural = DomainModel.plural(f.refEntity());
       String cap = Character.toUpperCase(refPlural.charAt(0)) + refPlural.substring(1);
       sb.append(", options: () => list")
           .append(cap)

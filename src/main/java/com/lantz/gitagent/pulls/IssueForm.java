@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The job an issue asks git-agent to do, written as {@code ### Tool}, {@code ### Ref} and {@code
@@ -147,14 +148,14 @@ final class IssueForm {
     return repo + ":" + ref;
   }
 
-  private static String firstLine(String section) {
+  private static String firstLine(@Nullable String section) {
     if (section == null) {
       return "";
     }
     return section.strip().lines().findFirst().orElse("").replace("`", "").strip();
   }
 
-  private static String afterFirstLine(String section) {
+  private static String afterFirstLine(@Nullable String section) {
     if (section == null) {
       return "";
     }

@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -60,9 +61,9 @@ public class QueueView {
       String url) {}
 
   private volatile List<WaitingIssue> issues = List.of();
-  private volatile Instant issuesRead;
+  private volatile @Nullable Instant issuesRead;
   private volatile List<OpenPull> pulls = List.of();
-  private volatile Instant pullsRead;
+  private volatile @Nullable Instant pullsRead;
 
   /**
    * Keeps the waiting issues just read.
@@ -122,7 +123,7 @@ public class QueueView {
    * @param task the task, or null
    * @return its words, or {@code ""}
    */
-  static String words(PullTriage.Task task) {
+  static String words(PullTriage.@Nullable Task task) {
     if (task == null) {
       return "";
     }

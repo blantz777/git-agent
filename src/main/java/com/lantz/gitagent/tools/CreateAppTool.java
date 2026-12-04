@@ -13,7 +13,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -143,7 +145,8 @@ public class CreateAppTool {
    *     git-agent.create-app.default-port}
    * @return markdown summary of created repos, build results and push instructions
    */
-  public String createApp(String description, String baseName, String typeSpec, Integer port) {
+  public String createApp(
+      String description, String baseName, String typeSpec, @Nullable Integer port) {
     if (description == null || description.isBlank()) {
       throw new IllegalArgumentException("description is required");
     }
@@ -243,7 +246,7 @@ public class CreateAppTool {
    * @param model its entities, or null
    * @return the description for the contract
    */
-  static String contractDescription(String description, DomainModel model) {
+  static String contractDescription(String description, @Nullable DomainModel model) {
     if (model == null) {
       return description;
     }
@@ -404,7 +407,8 @@ public class CreateAppTool {
         Thread.currentThread().interrupt();
         throw new IllegalStateException("Interrupted while scaffolding", e);
       } catch (java.util.concurrent.ExecutionException e) {
-        throw new IllegalStateException(e.getCause().getMessage(), e);
+        throw new IllegalStateException(
+            Objects.requireNonNullElse(e.getCause(), e).getMessage(), e);
       }
     }
     // Back in the order the apps were asked for.
@@ -436,7 +440,7 @@ public class CreateAppTool {
             + (ok ? "" : " [does-not-compile]"));
   }
 
-  private ScaffoldResult scaffold(AppGenerator.Spec spec, String sibling) {
+  private ScaffoldResult scaffold(AppGenerator.Spec spec, @Nullable String sibling) {
     log.info("CreateAppTool: scaffolding {} → {}", spec.type().label, spec.repoName());
     String repoName = spec.repoName();
     // A frontend is one app folder of the repo's npm workspace (git-agent#5); the API is its own

@@ -14,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -42,10 +44,10 @@ public class ApplyChangeTool {
   private final GitWorkspace workspace;
   private final GitRunner git;
   private final BuildVerifier verifier;
-  private final com.lantz.gitagent.forgejo.PullRequests pulls;
+  private final com.lantz.gitagent.forgejo.@Nullable PullRequests pulls;
 
   /** One file to write: its path, new content, and the blob it was based on (or null if new). */
-  record Change(String path, String content, String base) {}
+  record Change(String path, String content, @Nullable String base) {}
 
   /**
    * Creates the tool.
@@ -72,7 +74,7 @@ public class ApplyChangeTool {
       GitWorkspace workspace,
       GitRunner git,
       BuildVerifier verifier,
-      com.lantz.gitagent.forgejo.PullRequests pulls) {
+      com.lantz.gitagent.forgejo.@Nullable PullRequests pulls) {
     this.workspace = workspace;
     this.git = git;
     this.verifier = verifier;
@@ -182,7 +184,8 @@ public class ApplyChangeTool {
     body.append('\n').append(build.summary());
     try {
       com.lantz.gitagent.forgejo.ForgejoClient.Pull pull =
-          pulls.open(r.repo(), branch, r.branch(), subject, body.toString());
+          Objects.requireNonNull(pulls, "viaPull checked it")
+              .open(r.repo(), branch, r.branch(), subject, body.toString());
       out.put("pr", pull.number()).put("url", pull.url());
     } catch (com.lantz.gitagent.forgejo.ForgejoException | IllegalArgumentException e) {
       log.warn("ApplyChangeTool: no pull request for {}: {}", branch, e.getMessage());

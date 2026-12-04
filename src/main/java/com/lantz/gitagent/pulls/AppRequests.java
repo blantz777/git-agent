@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -56,7 +57,7 @@ public class AppRequests {
    * @param port the backend's port, or null for the default
    * @param description what the app does
    */
-  record Request(String type, String baseName, Integer port, String description) {}
+  record Request(String type, String baseName, @Nullable Integer port, String description) {}
 
   /** Runs create_app for a request; answers its report. */
   @FunctionalInterface

@@ -7,9 +7,11 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A generated app's coverage gate, from the repair loop's side: whether a build failed only on it,
@@ -202,12 +204,13 @@ final class CoverageGate {
       double share = 1 - Double.parseDouble(v.group(2)) / 100;
       String path = byName(v.group(1), files);
       if (share > 0 && path != null) {
-        missed.merge(path, share * files.get(path).lines().count(), Double::sum);
+        missed.merge(
+            path, share * Objects.requireNonNull(files.get(path)).lines().count(), Double::sum);
       }
     }
     List<String> untested = untested(files);
     return missed.entrySet().stream()
-        .filter(e -> testable(e.getKey(), files.get(e.getKey())))
+        .filter(e -> testable(e.getKey(), Objects.requireNonNullElse(files.get(e.getKey()), "")))
         .filter(e -> !untested.contains(e.getKey()))
         .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
         .map(Map.Entry::getKey)
@@ -235,7 +238,7 @@ final class CoverageGate {
   }
 
   // The app's file with this name, if only one has it (Vitest's table shows names under folders).
-  private static String byName(String name, Map<String, String> files) {
+  private static @Nullable String byName(String name, Map<String, String> files) {
     List<String> matches = files.keySet().stream().filter(p -> p.endsWith("/" + name)).toList();
     return matches.size() == 1 ? matches.get(0) : null;
   }

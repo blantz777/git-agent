@@ -2,6 +2,7 @@ package com.lantz.gitagent.status;
 
 import java.time.Instant;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One MCP tool call, as shown on the status page.
@@ -26,11 +27,11 @@ public record ToolRun(
     String args,
     Map<String, String> fullArgs,
     Instant started,
-    Instant finished,
+    @Nullable Instant finished,
     long durationMs,
     String outcome,
-    String detail,
-    String branch,
+    @Nullable String detail,
+    @Nullable String branch,
     long waitedMs) {
 
   /** Outcome of a call waiting its turn in a lane. */

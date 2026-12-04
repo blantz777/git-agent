@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Where an alert's evidence is and which repo it belongs to: the Loki selector for its service's
@@ -46,7 +47,7 @@ final class AlertScope {
    * @param alert the alert
    * @return the name, lower case, or {@code null} when the alert names none
    */
-  static String service(final Alert alert) {
+  static @Nullable String service(final Alert alert) {
     final String s = alert.service();
     if (s == null) return null;
     final String lower = s.toLowerCase(Locale.ROOT);
@@ -59,7 +60,7 @@ final class AlertScope {
    * @param alert the alert
    * @return the selector, such as <code>{service="ai-router"}</code>
    */
-  static String logSelector(final Alert alert) {
+  static @Nullable String logSelector(final Alert alert) {
     final String node = alert.labels().get("node");
     if (node != null && !node.isBlank()) return NODE_LOGS.get(node);
     final String service = service(alert);

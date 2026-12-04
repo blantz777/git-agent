@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
@@ -226,7 +227,7 @@ public class AppIssues {
     if (chosen == null) {
       return false;
     }
-    act(chosen, task);
+    act(chosen, Objects.requireNonNull(task, "chosen with its task"));
     return true;
   }
 

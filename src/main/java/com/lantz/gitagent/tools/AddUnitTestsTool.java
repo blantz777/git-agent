@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -143,7 +145,7 @@ public class AddUnitTestsTool {
                 + ToolSupport.read(new File(treeDir, testRel), testRel);
         ToolSupport.write(
             new File(treeDir, testRel),
-            generate(treeDir, generated.get(testRel), feedback),
+            generate(treeDir, Objects.requireNonNull(generated.get(testRel), testRel), feedback),
             testRel);
       }
       if (!broken.isEmpty()) {
@@ -167,7 +169,7 @@ public class AddUnitTestsTool {
     return formatResult(proposalBranch, sha, testPaths, skipped, empty, diff, build);
   }
 
-  private String generate(File treeDir, String sourceRel, String feedback) {
+  private String generate(File treeDir, String sourceRel, @Nullable String feedback) {
     String source = ToolSupport.read(new File(treeDir, sourceRel), sourceRel);
     String prompt =
         CODER_PROMPT

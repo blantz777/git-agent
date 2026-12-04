@@ -13,6 +13,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
@@ -119,7 +120,7 @@ final class AppDocs {
    * @return {@code README.md} and {@code CLAUDE.md} → content
    */
   static Map<String, String> fresh(
-      AppGenerator.Spec spec, Map<String, String> files, String sibling) {
+      AppGenerator.Spec spec, Map<String, String> files, @Nullable String sibling) {
     Facts facts = new Facts(spec, files, sibling);
     Map<String, String> docs = new LinkedHashMap<>();
     docs.put(README, readme(facts));
@@ -137,7 +138,7 @@ final class AppDocs {
    * @return {@code README.md} and {@code CLAUDE.md} → content
    */
   static Map<String, String> docs(
-      AppGenerator.Spec spec, Map<String, String> files, String sibling) {
+      AppGenerator.Spec spec, Map<String, String> files, @Nullable String sibling) {
     Map<String, String> docs = new LinkedHashMap<>();
     fresh(spec, files, sibling)
         .forEach((path, text) -> docs.put(path, merged(files.get(path), text)));
@@ -152,7 +153,7 @@ final class AppDocs {
    * @param fresh the newly generated file
    * @return the merged text
    */
-  static String merged(String existing, String fresh) {
+  static String merged(@Nullable String existing, String fresh) {
     if (existing == null) {
       return fresh;
     }
@@ -173,7 +174,7 @@ final class AppDocs {
    * @param repos every repo of the set, name → type
    * @return the sibling's name, or null
    */
-  static String sibling(AppType type, Map<String, AppType> repos) {
+  static @Nullable String sibling(AppType type, Map<String, AppType> repos) {
     List<AppType> wanted =
         type == AppType.BACKEND
             ? List.of(AppType.REACT, AppType.REACT_NATIVE)
@@ -327,11 +328,11 @@ final class AppDocs {
   private record Facts(
       AppGenerator.Spec spec,
       Map<String, String> files,
-      String sibling,
+      @Nullable String sibling,
       String gate,
       boolean contract) {
 
-    Facts(AppGenerator.Spec spec, Map<String, String> files, String sibling) {
+    Facts(AppGenerator.Spec spec, Map<String, String> files, @Nullable String sibling) {
       this(
           spec,
           files,
@@ -352,7 +353,7 @@ final class AppDocs {
       return files.keySet().stream().anyMatch(p -> p.matches(regex));
     }
 
-    String found(String file, Pattern pattern) {
+    @Nullable String found(String file, Pattern pattern) {
       Matcher m = pattern.matcher(files.getOrDefault(file, ""));
       return m.find() ? m.group(1) : null;
     }
@@ -557,7 +558,7 @@ final class AppDocs {
   private static String layout(Facts f) {
     String root =
         switch (f.type()) {
-          case BACKEND -> "src/main/java/" + f.spec().javaPackage().replace('.', '/') + "/";
+          case BACKEND -> "src/main/java/" + f.spec().backendPackage().replace('.', '/') + "/";
           case REACT -> "src/";
           case REACT_NATIVE -> "";
         };

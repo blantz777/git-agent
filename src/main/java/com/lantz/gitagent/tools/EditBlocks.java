@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Search/replace edit blocks: a way for the coder model to change a few lines of a file without
@@ -162,7 +163,7 @@ final class EditBlocks {
   }
 
   /** Applies one edit, or adds a problem and returns null. */
-  private static String applyOne(String text, Edit edit, List<String> problems) {
+  private static @Nullable String applyOne(String text, Edit edit, List<String> problems) {
     String search = edit.search();
     int at = text.indexOf(search);
     if (at >= 0) {
@@ -181,7 +182,7 @@ final class EditBlocks {
   }
 
   /** Matches the SEARCH lines ignoring surrounding whitespace, and replaces them re-indented. */
-  private static String applyLoose(String text, Edit edit, List<String> problems) {
+  private static @Nullable String applyLoose(String text, Edit edit, List<String> problems) {
     List<String> lines = new ArrayList<>(Arrays.asList(text.split(NL, -1)));
     String[] want = edit.search().split(NL, -1);
     int found = -1;

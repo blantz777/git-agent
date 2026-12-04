@@ -9,6 +9,7 @@ import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Hands every model call of git-agent's beans to {@link RunRecords} (git-agent#18): the prompt (the
@@ -83,7 +84,7 @@ public final class RunRecordingListener implements ChatModelListener {
     return "";
   }
 
-  private static long millis(final Object start) {
+  private static long millis(final @Nullable Object start) {
     return start instanceof Long nanos ? (System.nanoTime() - nanos) / 1_000_000 : 0;
   }
 }

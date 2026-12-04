@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -183,13 +184,13 @@ public final class RunRecords {
    * @param finishReason why it stopped, or {@code null}
    */
   public static void call(
-      final String model,
+      final @Nullable String model,
       final String prompt,
       final String answer,
-      final Integer inputTokens,
-      final Integer outputTokens,
+      final @Nullable Integer inputTokens,
+      final @Nullable Integer outputTokens,
       final long millis,
-      final String finishReason) {
+      final @Nullable String finishReason) {
     final String name = model == null ? "unknown" : model;
     if (inputTokens != null)
       Metrics.counter("gitagent.tokens", "model", name, "kind", "prompt").increment(inputTokens);
@@ -317,7 +318,8 @@ public final class RunRecords {
     return run;
   }
 
-  private void close(final OpenRun run, final String outcome, final String reportOrError) {
+  private void close(
+      final OpenRun run, final String outcome, final @Nullable String reportOrError) {
     final Instant ended = clock.instant();
     final long millis = Duration.between(run.started, ended).toMillis();
     run.json.put("ended", ended.toString()).put("outcome", outcome).put("millis", millis);

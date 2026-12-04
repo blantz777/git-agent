@@ -5,8 +5,10 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The layout of a generated frontend (git-agent#5): one repo with npm workspaces, the app's logic
@@ -74,7 +76,7 @@ final class Workspace {
    * @param path the planned path, relative to the app's folder or to the repo root
    * @return the path in the app's folder, or {@code null} when it isn't this app's
    */
-  static String inApp(AppType type, String path) {
+  static @Nullable String inApp(AppType type, String path) {
     if (!isFrontend(type)) {
       return path;
     }
@@ -132,7 +134,7 @@ final class Workspace {
     if (!path.matches(".*\\.[cm]?[jt]sx?") || !path.startsWith("src/")) {
       return text;
     }
-    Path dir = Path.of(path).getParent();
+    Path dir = Objects.requireNonNull(Path.of(path).getParent(), "a path under src/");
     Matcher m = RELATIVE.matcher(text);
     StringBuilder out = new StringBuilder();
     while (m.find()) {

@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -275,7 +276,7 @@ public class ToolRunTracker {
     }
   }
 
-  private void finish(ToolRun run, String outcome, String detail, String branch) {
+  private void finish(ToolRun run, String outcome, String detail, @Nullable String branch) {
     Instant finished = clock.instant();
     ToolRun done =
         new ToolRun(
@@ -338,7 +339,7 @@ public class ToolRunTracker {
   }
 
   /** First non-blank line of the report, without markdown heading/bold markers. */
-  static String headline(String report) {
+  static String headline(@Nullable String report) {
     if (report != null) {
       for (String line : report.split("\n")) {
         String text = line.replaceAll("^#+\\s*", "").replace("**", "").strip();
@@ -351,7 +352,7 @@ public class ToolRunTracker {
   }
 
   /** The {@code git-agent/…} proposal branch named in the report, or {@code null}. */
-  public static String proposalBranch(String report) {
+  public static @Nullable String proposalBranch(@Nullable String report) {
     if (report == null) {
       return null;
     }

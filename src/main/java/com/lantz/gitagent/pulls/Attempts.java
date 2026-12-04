@@ -5,6 +5,7 @@ import com.lantz.gitagent.forgejo.ForgejoClient.Comment;
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
 import com.lantz.gitagent.forgejo.ForgejoException;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,7 +55,7 @@ final class Attempts {
    * @param claim how a claim comment starts
    * @return the reason, or null
    */
-  static String exhausted(ForgejoClient forgejo, Issue issue, String self, String claim) {
+  static @Nullable String exhausted(ForgejoClient forgejo, Issue issue, String self, String claim) {
     if (!issue.has(IssueQueue.IN_PROGRESS)) {
       return null;
     }

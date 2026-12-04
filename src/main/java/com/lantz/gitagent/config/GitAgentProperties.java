@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -23,8 +24,8 @@ public class GitAgentProperties {
    */
   public GitAgentProperties() {}
 
-  private String workspace;
-  private String sshKey;
+  private @Nullable String workspace;
+  private @Nullable String sshKey;
   private Map<String, String> repos = new HashMap<>();
   private String commitName = "git-agent";
   private String commitEmail = "git-agent@blantz.net";
@@ -52,7 +53,7 @@ public class GitAgentProperties {
    *
    * @return the configured workspace root, e.g. {@code /opt/git-agent}
    */
-  public String getWorkspace() {
+  public @Nullable String getWorkspace() {
     return workspace;
   }
 
@@ -61,7 +62,7 @@ public class GitAgentProperties {
    *
    * @param workspace the workspace root path
    */
-  public void setWorkspace(String workspace) {
+  public void setWorkspace(@Nullable String workspace) {
     this.workspace = workspace;
   }
 
@@ -71,7 +72,7 @@ public class GitAgentProperties {
    *
    * @return the configured SSH key path
    */
-  public String getSshKey() {
+  public @Nullable String getSshKey() {
     return sshKey;
   }
 
@@ -80,7 +81,7 @@ public class GitAgentProperties {
    *
    * @param sshKey the SSH key path
    */
-  public void setSshKey(String sshKey) {
+  public void setSshKey(@Nullable String sshKey) {
     this.sshKey = sshKey;
   }
 

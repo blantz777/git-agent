@@ -15,9 +15,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,8 +42,8 @@ public class BuildVerifier {
   static final int OUTPUT_TAIL_LINES = 80;
 
   private final GitAgentProperties props;
-  private final GitWorkspace workspace;
-  private final TartSandbox sandbox;
+  private final @Nullable GitWorkspace workspace;
+  private final @Nullable TartSandbox sandbox;
   private final AtomicBoolean warnedHost = new AtomicBoolean();
 
   /** {@code includeBuild '../name'} / {@code includeBuild("../name")} in a settings file. */
@@ -64,7 +66,7 @@ public class BuildVerifier {
    * @param workspace provides the shared clones of included builds (e.g. {@code build-logic}); may
    *     be {@code null}, in which case none are provided
    */
-  public BuildVerifier(GitAgentProperties props, GitWorkspace workspace) {
+  public BuildVerifier(GitAgentProperties props, @Nullable GitWorkspace workspace) {
     this(props, workspace, null);
   }
 
@@ -78,7 +80,8 @@ public class BuildVerifier {
    *     {@code null}, in which case builds run on the host
    */
   @Autowired
-  public BuildVerifier(GitAgentProperties props, GitWorkspace workspace, TartSandbox sandbox) {
+  public BuildVerifier(
+      GitAgentProperties props, @Nullable GitWorkspace workspace, @Nullable TartSandbox sandbox) {
     this.props = props;
     this.workspace = workspace;
     this.sandbox = sandbox;
@@ -217,7 +220,8 @@ public class BuildVerifier {
     try {
       ProcessRunner.Result r;
       if (sandboxed()) {
-        if (!sandbox.tartAvailable()) {
+        final TartSandbox box = Objects.requireNonNull(sandbox, "sandboxed() checked it");
+        if (!box.tartAvailable()) {
           log.warn(
               "BuildVerifier: git-agent.sandbox.enabled but '{}' can't be run; the build fails"
                   + " instead of running on the host",
@@ -228,7 +232,7 @@ public class BuildVerifier {
                   + props.getSandbox().getTart()
                   + "') can't be run, so the build didn't run (git-agent.sandbox.enabled)");
         }
-        r = sandbox.run(treeDir, command, env, timeout);
+        r = box.run(treeDir, command, env, timeout);
       } else {
         if (warnedHost.compareAndSet(false, true)) {
           log.warn(

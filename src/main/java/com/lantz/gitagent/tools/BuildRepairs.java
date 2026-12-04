@@ -23,6 +23,7 @@ import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -833,7 +834,8 @@ final class BuildRepairs {
   // The one app file (not a test, not the importer) exporting a name: by name (an export list on
   // one line; a block of re-exports spanning lines doesn't count), else as the default export of a
   // file named after it.
-  private static Export exporter(String name, String importer, Map<String, String> files) {
+  private static @Nullable Export exporter(
+      String name, String importer, Map<String, String> files) {
     String n = Pattern.quote(name);
     Pattern named =
         Pattern.compile(
@@ -1197,7 +1199,10 @@ final class BuildRepairs {
    * @return the result, with a "Failed tests" section appended if there were any
    */
   static BuildVerifier.Result withTestFailures(
-      BuildVerifier.Result result, File repoDir, Map<String, String> files, String javaPackage) {
+      BuildVerifier.Result result,
+      File repoDir,
+      Map<String, String> files,
+      @Nullable String javaPackage) {
     if (result.status() != BuildVerifier.Status.FAILED
         || javaPackage == null
         || !TESTS_RAN.matcher(result.output()).find()) {

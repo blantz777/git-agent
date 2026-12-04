@@ -29,10 +29,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -231,9 +233,9 @@ public class AppGenerator {
       AppType type,
       int port,
       String contract,
-      String javaPackage,
-      DomainModel model,
-      Map<String, String> core,
+      @Nullable String javaPackage,
+      @Nullable DomainModel model,
+      @Nullable Map<String, String> core,
       boolean llmClient) {
 
     /** An app without git-agent's LLM client. */
@@ -243,9 +245,9 @@ public class AppGenerator {
         AppType type,
         int port,
         String contract,
-        String javaPackage,
-        DomainModel model,
-        Map<String, String> core) {
+        @Nullable String javaPackage,
+        @Nullable DomainModel model,
+        @Nullable Map<String, String> core) {
       this(description, repoName, type, port, contract, javaPackage, model, core, false);
     }
 
@@ -256,7 +258,7 @@ public class AppGenerator {
         AppType type,
         int port,
         String contract,
-        String javaPackage) {
+        @Nullable String javaPackage) {
       this(description, repoName, type, port, contract, javaPackage, null, null);
     }
 
@@ -267,9 +269,18 @@ public class AppGenerator {
         AppType type,
         int port,
         String contract,
-        String javaPackage,
-        DomainModel model) {
+        @Nullable String javaPackage,
+        @Nullable DomainModel model) {
       this(description, repoName, type, port, contract, javaPackage, model, null);
+    }
+
+    /**
+     * The base Java package of a backend.
+     *
+     * @return {@link #javaPackage}, which a backend always has
+     */
+    String backendPackage() {
+      return Objects.requireNonNull(javaPackage, "a backend has a package");
     }
   }
 
@@ -423,7 +434,7 @@ public class AppGenerator {
     String notes =
         techNotes(spec.type(), spec.port(), spec.javaPackage())
             + (spec.llmClient()
-                ? " " + LlmClient.notes(spec.javaPackage(), spec.description())
+                ? " " + LlmClient.notes(spec.backendPackage(), spec.description())
                 : "");
     if (spec.model() == null) {
       // enhance_app's frontends: the workspace's core as it is (git-agent#23).
@@ -434,7 +445,7 @@ public class AppGenerator {
     return notes
         + "\n\n"
         + switch (spec.type()) {
-          case BACKEND -> CrudBackend.notes(spec.model(), spec.javaPackage());
+          case BACKEND -> CrudBackend.notes(spec.model(), spec.backendPackage());
           case REACT ->
               CrudWeb.notes(spec.model()) + "\n\n" + Workspace.notes(coreFiles(spec), spec.type());
           case REACT_NATIVE ->
@@ -444,7 +455,7 @@ public class AppGenerator {
         };
   }
 
-  String techNotes(AppType type, int port, String javaPackage) {
+  String techNotes(AppType type, int port, @Nullable String javaPackage) {
     return techNotes(type, port, javaPackage, props.getCreateApp().getSpringBootVersion());
   }
 
@@ -458,7 +469,8 @@ public class AppGenerator {
    * @param bootVersion the app's Spring Boot version
    * @return the notes
    */
-  String techNotes(AppType type, int port, String javaPackage, String bootVersion) {
+  String techNotes(
+      AppType type, int port, @Nullable String javaPackage, @Nullable String bootVersion) {
     String scaffold = Scaffolds.notes(type, scaffoldValues("", port, javaPackage));
     return stackNotes(type, port, javaPackage, bootVersion)
         + (scaffold.isEmpty() ? "" : " " + scaffold);
@@ -474,7 +486,7 @@ public class AppGenerator {
    * @param fallback what to return when the build file names none
    * @return the version, or {@code fallback}
    */
-  static String bootVersion(Map<String, String> files, String fallback) {
+  static @Nullable String bootVersion(Map<String, String> files, @Nullable String fallback) {
     for (String build : List.of("build.gradle.kts", "build.gradle")) {
       Matcher m = BOOT_PLUGIN_VERSION.matcher(files.getOrDefault(build, ""));
       if (m.find()) {
@@ -490,7 +502,7 @@ public class AppGenerator {
    * @param bootVersion a version such as {@code 4.2.0}
    * @return true from 4 on
    */
-  static boolean isBoot4(String bootVersion) {
+  static boolean isBoot4(@Nullable String bootVersion) {
     Matcher m = Pattern.compile("^(\\d+)\\.").matcher(bootVersion == null ? "" : bootVersion);
     return m.find() && Integer.parseInt(m.group(1)) >= 4;
   }
@@ -513,7 +525,8 @@ public class AppGenerator {
           + " while the annotations (@JsonIgnore, @JsonFormat, ...) stay in"
           + " com.fasterxml.jackson.annotation. java.time values are ISO strings by default.";
 
-  private String stackNotes(AppType type, int port, String javaPackage, String bootVersion) {
+  private String stackNotes(
+      AppType type, int port, @Nullable String javaPackage, @Nullable String bootVersion) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     return switch (type) {
       case REACT ->
@@ -596,7 +609,7 @@ public class AppGenerator {
               + " in package "
               + javaPackage
               + " and its subpackages: main code under src/main/java/"
-              + javaPackage.replace('.', '/')
+              + Objects.requireNonNull(javaPackage, "a backend has a package").replace('.', '/')
               + "/ and tests under src/test/java/"
               + javaPackage.replace('.', '/')
               + "/. src/main/resources/application.properties sets server.port="
@@ -652,7 +665,7 @@ public class AppGenerator {
                 spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage())));
     files.putAll(crudFiles(spec));
     if (spec.llmClient()) {
-      files.putAll(LlmClient.files(spec.javaPackage(), spec.description()));
+      files.putAll(LlmClient.files(spec.backendPackage(), spec.description()));
     }
     return files;
   }
@@ -671,7 +684,7 @@ public class AppGenerator {
     return switch (spec.type()) {
       case BACKEND -> {
         Map<String, String> files =
-            new LinkedHashMap<>(CrudBackend.files(spec.model(), spec.javaPackage()));
+            new LinkedHashMap<>(CrudBackend.files(spec.model(), spec.backendPackage()));
         String properties = "src/main/resources/application.properties";
         String scaffold =
             Scaffolds.files(
@@ -788,7 +801,7 @@ public class AppGenerator {
    * @param path the planned path
    * @return the subject's path without its extension, or null if {@code path} isn't a TS test
    */
-  static String testedPath(String path) {
+  static @Nullable String testedPath(String path) {
     Matcher m = TS_TEST.matcher(path);
     if (!m.matches()) {
       return null;
@@ -850,7 +863,7 @@ public class AppGenerator {
    * @param description what the app does
    * @return the model, or null when neither answer was usable (the coder then writes the CRUD)
    */
-  DomainModel domainModel(String description) {
+  @Nullable DomainModel domainModel(String description) {
     String prompt = String.format(MODEL_PROMPT, description);
     String problem = null;
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -873,7 +886,7 @@ public class AppGenerator {
     return null;
   }
 
-  private Scaffolds.Values scaffoldValues(String repoName, int port, String javaPackage) {
+  private Scaffolds.Values scaffoldValues(String repoName, int port, @Nullable String javaPackage) {
     GitAgentProperties.CreateApp cfg = props.getCreateApp();
     return new Scaffolds.Values(
         repoName,
@@ -926,7 +939,12 @@ public class AppGenerator {
    * @return the file's content, cleaned; blank if the coder produced nothing
    */
   String writeFile(
-      Spec spec, String plan, Map<String, String> files, String path, String task, String current) {
+      Spec spec,
+      String plan,
+      Map<String, String> files,
+      String path,
+      String task,
+      @Nullable String current) {
     return writeFile(spec, plan, files, path, task, current, coderModel);
   }
 
@@ -936,7 +954,7 @@ public class AppGenerator {
       Map<String, String> files,
       String path,
       String task,
-      String current,
+      @Nullable String current,
       OllamaChatModel coder) {
     String prompt = filePrompt(spec, plan, files, path, task, current, WHOLE_FILE);
     return toCore(
@@ -958,7 +976,12 @@ public class AppGenerator {
    * @return the new content
    */
   String writeCoreFile(
-      Spec spec, String plan, Map<String, String> core, String path, String task, String current) {
+      Spec spec,
+      String plan,
+      Map<String, String> core,
+      String path,
+      String task,
+      @Nullable String current) {
     String prompt = filePrompt(spec, plan, core, path, task, current, WHOLE_FILE);
     return clean(path, singleFile(path, LlmText.codeJoined(ToolSupport.chat(coderModel, prompt))));
   }
@@ -982,7 +1005,7 @@ public class AppGenerator {
       Map<String, String> files,
       String path,
       String task,
-      String current,
+      @Nullable String current,
       String closing) {
     String contractBlock =
         spec.contract().isBlank()
@@ -1151,7 +1174,7 @@ public class AppGenerator {
    * @param current the file's content
    * @return the cleaned file, or {@code null} if the answer isn't the whole file
    */
-  private String wholeFileAnswer(String path, String answer, String current) {
+  private @Nullable String wholeFileAnswer(String path, String answer, String current) {
     String code = singleFile(path, LlmText.codeJoined(answer));
     if (code.isBlank()
         || code.strip().equals(current.strip())
@@ -1606,7 +1629,11 @@ public class AppGenerator {
     }
     StringBuilder sb = new StringBuilder("Declarations of the other files:\n\n");
     for (String p : others) {
-      sb.append("--- ").append(p).append('\n').append(outline(p, files.get(p))).append('\n');
+      sb.append("--- ")
+          .append(p)
+          .append('\n')
+          .append(outline(p, Objects.requireNonNullElse(files.get(p), "")))
+          .append('\n');
     }
     sb.append('\n');
     List<String> order = new ArrayList<>(others);
@@ -1616,7 +1643,14 @@ public class AppGenerator {
     full.addAll(order);
     StringBuilder texts = new StringBuilder();
     for (String p : full) {
-      String block = FILE_MARKER + p + " ===\n" + files.get(p).strip() + "\n" + END_MARKER + "\n\n";
+      String block =
+          FILE_MARKER
+              + p
+              + " ===\n"
+              + Objects.requireNonNullElse(files.get(p), "").strip()
+              + "\n"
+              + END_MARKER
+              + "\n\n";
       if (sb.length() + texts.length() + block.length() > budget) {
         continue;
       }
@@ -1988,7 +2022,7 @@ public class AppGenerator {
    * @param repoName the repo the plan is for, or {@code null} to keep paths as written
    * @return distinct paths in plan order
    */
-  static List<String> parsePlanPaths(String plan, String repoName) {
+  static List<String> parsePlanPaths(String plan, @Nullable String repoName) {
     List<String> paths = new ArrayList<>();
     for (String line : plan.lines().toList()) {
       Matcher m = PLAN_LINE.matcher(line);
@@ -2020,7 +2054,7 @@ public class AppGenerator {
    * @param repoName the repo, or {@code null} to keep the path as written
    * @return the repo-relative path, or {@code null} if it belongs to another part
    */
-  static String inRepo(String path, String repoName) {
+  static @Nullable String inRepo(String path, @Nullable String repoName) {
     if (repoName == null) {
       return path;
     }
@@ -2060,7 +2094,7 @@ public class AppGenerator {
    * @param repoName the repo the plan is for, or {@code null} to keep paths as written
    * @return the actions in plan order, one per path
    */
-  static List<Action> parseActions(String plan, String repoName) {
+  static List<Action> parseActions(String plan, @Nullable String repoName) {
     Map<String, Action> actions = new LinkedHashMap<>();
     for (String line : plan.lines().toList()) {
       Matcher d = DELETE_LINE.matcher(line);
@@ -2271,7 +2305,7 @@ public class AppGenerator {
     return updated.isBlank() ? current : updated;
   }
 
-  private String validContract(String prompt, String unchangedWord) {
+  private String validContract(String prompt, @Nullable String unchangedWord) {
     String ask = prompt;
     for (int attempt = 1; attempt <= 2; attempt++) {
       String yaml = ToolSupport.chatCode(plannerModel, ask);
@@ -2298,7 +2332,7 @@ public class AppGenerator {
    * @param yaml the contract
    * @return {@code null} if it's usable, else what's wrong
    */
-  static String contractProblem(String yaml) {
+  static @Nullable String contractProblem(String yaml) {
     try {
       Object doc = new Yaml(new SafeConstructor(new LoaderOptions())).load(yaml);
       if (!(doc instanceof Map<?, ?> map)) {
@@ -2312,7 +2346,8 @@ public class AppGenerator {
       }
       return null;
     } catch (RuntimeException e) {
-      return "invalid YAML: " + e.getMessage().lines().findFirst().orElse("");
+      return "invalid YAML: "
+          + Objects.requireNonNullElse(e.getMessage(), "").lines().findFirst().orElse("");
     }
   }
 
@@ -2626,7 +2661,8 @@ public class AppGenerator {
             .filter(e -> e.getValue() == null)
             .map(Map.Entry::getKey)
             .toList();
-    Trial trial = trial(0, change, spec, repoDir, command, files);
+    Trial trial =
+        Objects.requireNonNull(trial(0, change, spec, repoDir, command, files), "a change");
     if (trial.result().status() != BuildVerifier.Status.PASSED) {
       return result;
     }
@@ -2719,7 +2755,9 @@ public class AppGenerator {
       Map<String, String> listed) {
     String before = files.get("build.gradle.kts");
     String after =
-        OptionalDependencies.without(before, artifacts.stream().map(listed::get).toList());
+        OptionalDependencies.without(
+            Objects.requireNonNull(before, "a backend has build.gradle.kts"),
+            artifacts.stream().map(listed::get).toList());
     files.put("build.gradle.kts", after);
     writeFiles(Map.of("build.gradle.kts", after), repoDir);
     if (appBuild(spec, repoDir, command, files).status() == BuildVerifier.Status.PASSED) {
@@ -3123,7 +3161,7 @@ public class AppGenerator {
   private static final Pattern PACKAGE_DECL = Pattern.compile("(?m)^package\\s+([\\w.]+)\\s*;");
 
   /** The package of class {@code name} (simple or qualified), from its file, or {@code null}. */
-  static String packageOf(String name, Map<String, String> files) {
+  static @Nullable String packageOf(String name, Map<String, String> files) {
     String simple = name.substring(name.lastIndexOf('.') + 1);
     for (Map.Entry<String, String> f : files.entrySet()) {
       if (f.getKey().endsWith("/" + simple + ".java") && f.getValue() != null) {
@@ -3160,7 +3198,7 @@ public class AppGenerator {
    *     {@code ""}
    */
   static String missingClassLines(
-      String buildOutput, String javaPackage, Map<String, String> files) {
+      String buildOutput, @Nullable String javaPackage, Map<String, String> files) {
     if (javaPackage == null || buildOutput == null) {
       return "";
     }
@@ -3343,8 +3381,8 @@ public class AppGenerator {
     Matcher m = NOT_ASSIGNABLE.matcher(buildOutput);
     while (m.find()) {
       String caller = m.group(1);
-      String content = files.get(caller);
-      List<String> lines = content == null ? List.of() : content.lines().toList();
+      String content = Objects.requireNonNullElse(files.get(caller), "");
+      List<String> lines = content.lines().toList();
       int row = Integer.parseInt(m.group(2)) - 1;
       if (row >= lines.size()) {
         continue;
@@ -3414,7 +3452,8 @@ public class AppGenerator {
    * The file of the hook {@code fn} is destructured from in {@code content} ({@code const { fn } =
    * useThing(…)}), or {@code null}.
    */
-  static String hookFile(String caller, String content, String fn, Map<String, String> files) {
+  static @Nullable String hookFile(
+      String caller, String content, String fn, Map<String, String> files) {
     Matcher m =
         Pattern.compile(
                 "(?:const|let)\\s*\\{[^}]*\\b"
@@ -3425,7 +3464,7 @@ public class AppGenerator {
   }
 
   /** Whether {@code fn}'s declaration in {@code content} names {@code type} as its return. */
-  static boolean declaresReturn(String content, String fn, String type) {
+  static boolean declaresReturn(@Nullable String content, String fn, String type) {
     if (content == null) {
       return false;
     }
@@ -3446,7 +3485,7 @@ public class AppGenerator {
   }
 
   /** The project file {@code renderer} imports {@code name} from, or {@code null}. */
-  static String importedFile(
+  static @Nullable String importedFile(
       String renderer, String content, String name, Map<String, String> files) {
     Matcher imp =
         Pattern.compile(
@@ -3983,7 +4022,7 @@ public class AppGenerator {
   }
 
   // Builds the app with one repair applied, then puts the files back; null if it changes nothing.
-  private Trial trial(
+  private @Nullable Trial trial(
       int index,
       Map<String, String> changes,
       Spec spec,

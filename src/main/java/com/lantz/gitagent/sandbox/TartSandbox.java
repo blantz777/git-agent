@@ -19,6 +19,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -364,7 +365,7 @@ public class TartSandbox {
   }
 
   /** Why {@code root} must not be shared, or {@code null}: never a home folder or above one. */
-  static String refusal(File root) {
+  static @Nullable String refusal(File root) {
     Path r = root.toPath().normalize();
     Path home = Path.of(System.getProperty("user.home")).normalize();
     if (r.getNameCount() < 2 || home.startsWith(r)) {
@@ -436,16 +437,17 @@ public class TartSandbox {
   /** The VM's shared-folder paths in {@code text} as the host's, longest name first. */
   static String toHost(String text, Map<String, File> mounts) {
     String out = text;
-    List<String> names = new ArrayList<>(mounts.keySet());
-    names.sort(Comparator.comparingInt(String::length).reversed());
-    for (String name : names) {
-      out = out.replace(MOUNT + "/" + name, mounts.get(name).getPath());
+    List<Map.Entry<String, File>> byName = new ArrayList<>(mounts.entrySet());
+    byName.sort(
+        Comparator.comparingInt((Map.Entry<String, File> m) -> m.getKey().length()).reversed());
+    for (Map.Entry<String, File> mount : byName) {
+      out = out.replace(MOUNT + "/" + mount.getKey(), mount.getValue().getPath());
     }
     return out;
   }
 
   // Polls tart exec until the guest agent answers, the VM's process ends, or time runs out.
-  private String awaitBoot(String vm, Process running, Path runLog, Duration timeout)
+  private @Nullable String awaitBoot(String vm, Process running, Path runLog, Duration timeout)
       throws IOException, InterruptedException {
     long deadline = System.nanoTime() + timeout.toNanos();
     while (System.nanoTime() < deadline) {
@@ -460,7 +462,7 @@ public class TartSandbox {
     return "Sandbox: the VM didn't answer within " + timeout + ": " + tail(runLog);
   }
 
-  private void cleanUp(String vm, Process running, Path runLog) {
+  private void cleanUp(String vm, @Nullable Process running, @Nullable Path runLog) {
     Duration t = props.getSandbox().getStopTimeout();
     try {
       if (running != null && running.isAlive()) {
@@ -516,7 +518,7 @@ public class TartSandbox {
     return String.join("\n", lines.subList(Math.max(0, lines.size() - 20), lines.size()));
   }
 
-  private static void deleteQuietly(Path file) {
+  private static void deleteQuietly(@Nullable Path file) {
     if (file == null) {
       return;
     }

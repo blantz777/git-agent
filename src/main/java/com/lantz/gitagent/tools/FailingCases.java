@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Single test cases in a build's output and in test files: which ones failed, and a test file
@@ -153,7 +154,7 @@ final class FailingCases {
   }
 
   /** The string literal starting at {@code at}, unescaped, or null if none (or a template). */
-  static String literal(String s, int at) {
+  static @Nullable String literal(String s, int at) {
     if (at >= s.length()) {
       return null;
     }

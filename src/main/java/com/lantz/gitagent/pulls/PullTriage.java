@@ -13,6 +13,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What a pull request of git-agent's needs next, read only from the pull request itself: every
@@ -62,7 +63,7 @@ final class PullTriage {
    * @param task the task, or null when there is nothing to do
    * @param labels its labels
    */
-  record Decision(Task task, List<String> labels) {}
+  record Decision(@Nullable Task task, List<String> labels) {}
 
   private PullTriage() {}
 
@@ -197,7 +198,8 @@ final class PullTriage {
   }
 
   // Stopped: nothing until asked again. At the limit: say so once instead.
-  private static Task withinRounds(Task task, boolean capped, int rounds, int maxRounds) {
+  private static @Nullable Task withinRounds(
+      @Nullable Task task, boolean capped, int rounds, int maxRounds) {
     if (task == null || capped) {
       return capped ? null : task;
     }

@@ -15,6 +15,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -139,7 +141,7 @@ public class PullScanner {
     if (chosen == null) {
       return false;
     }
-    act(chosen, task);
+    act(chosen, Objects.requireNonNull(task, "chosen with its task"));
     return true;
   }
 
@@ -223,7 +225,8 @@ public class PullScanner {
               + output
               + "\n```";
     }
-    String key = RepoNames.of(props.getRepos()).key(repo);
+    // The scan lists the pulls of the registered repos only.
+    String key = Objects.requireNonNull(RepoNames.of(props.getRepos()).key(repo), "registered");
     PullReviser.Outcome[] outcome = new PullReviser.Outcome[1];
     String revision = request;
     try {
@@ -265,7 +268,7 @@ public class PullScanner {
   }
 
   // The end of the output CI saved for this commit, or null.
-  private String ciLog(String repo, String sha) {
+  private @Nullable String ciLog(String repo, String sha) {
     String dir = props.getPulls().getCiLogs();
     if (dir == null || dir.isBlank()) {
       return null;

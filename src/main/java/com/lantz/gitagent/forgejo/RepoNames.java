@@ -2,6 +2,7 @@ package com.lantz.gitagent.forgejo;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The repos git-agent works on, by both names: Forgejo's (the URL's last part, such as {@code
@@ -47,7 +48,7 @@ public record RepoNames(Map<String, String> byForgejoName) {
    * @param forgejoName Forgejo's name
    * @return git-agent's name, or null
    */
-  public String key(String forgejoName) {
+  public @Nullable String key(String forgejoName) {
     return byForgejoName.get(forgejoName);
   }
 }

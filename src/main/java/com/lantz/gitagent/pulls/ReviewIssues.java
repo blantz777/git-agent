@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -167,8 +168,8 @@ public class ReviewIssues {
     picked.forEach(
         n ->
             byFile
-                .computeIfAbsent(byNumber.get(n).path(), p -> new ArrayList<>())
-                .add(byNumber.get(n)));
+                .computeIfAbsent(item(byNumber, n).path(), p -> new ArrayList<>())
+                .add(item(byNumber, n)));
     Map<Integer, Integer> jobOf = new LinkedHashMap<>();
     for (Map.Entry<String, List<ReviewIssue.Item>> e : byFile.entrySet()) {
       int job = fileJob(issue, target, e.getKey(), e.getValue());
@@ -191,7 +192,10 @@ public class ReviewIssues {
       forgejo.editIssueBody(issue.repo(), issue.number(), body);
     }
     for (Comment c : asks) {
-      forgejo.comment(issue.repo(), issue.number(), answer(c, asked.get(c.id()), byNumber, jobOf));
+      forgejo.comment(
+          issue.repo(),
+          issue.number(),
+          answer(c, Objects.requireNonNull(asked.get(c.id())), byNumber, jobOf));
     }
     for (Comment c : refused) {
       forgejo.comment(
@@ -275,6 +279,10 @@ public class ReviewIssues {
     return "queued: #" + job;
   }
 
+  private static ReviewIssue.Item item(final Map<Integer, ReviewIssue.Item> items, final int n) {
+    return Objects.requireNonNull(items.get(n), "an item of this issue");
+  }
+
   private static String answer(
       Comment c,
       List<Integer> numbers,
@@ -301,7 +309,7 @@ public class ReviewIssues {
                     + ": "
                     + list(ns)
                     + " (`"
-                    + items.get(ns.get(0)).path()
+                    + item(items, ns.get(0)).path()
                     + "`)"));
     if (!before.isEmpty()) {
       lines.add("- Already picked before: " + list(before));

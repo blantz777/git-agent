@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Alerts on one host that share one issue ({@code git-agent.alerts.group-window}): the first
@@ -18,7 +19,7 @@ import java.util.Set;
  */
 final class HostGroup {
 
-  private final String host;
+  private final @Nullable String host;
   private final Issue issue;
   private final Instant start;
   private final String leader;

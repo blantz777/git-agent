@@ -57,8 +57,9 @@ public class OllamaHealthIndicator implements HealthIndicator {
       @Value("${ollama.coder-model}") String coderModel,
       @Value("${ollama.critic-model}") String criticModel) {
     String critic = criticBaseUrl == null || criticBaseUrl.isBlank() ? baseUrl : criticBaseUrl;
-    expected.computeIfAbsent(trim(baseUrl), k -> new LinkedHashSet<>()).add(plannerModel);
-    expected.get(trim(baseUrl)).add(coderModel);
+    final Set<String> local = expected.computeIfAbsent(trim(baseUrl), k -> new LinkedHashSet<>());
+    local.add(plannerModel);
+    local.add(coderModel);
     expected.computeIfAbsent(trim(critic), k -> new LinkedHashSet<>()).add(criticModel);
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
   }

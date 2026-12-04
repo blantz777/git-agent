@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -117,7 +118,7 @@ public class GitRunner {
    * StrictHostKeyChecking=accept-new} records a new host key without prompting but still rejects a
    * changed one.
    */
-  static String sshCommand(String sshKey) {
+  static String sshCommand(@Nullable String sshKey) {
     StringBuilder sb =
         new StringBuilder("ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new");
     if (sshKey != null && !sshKey.isBlank() && new File(sshKey).isFile()) {

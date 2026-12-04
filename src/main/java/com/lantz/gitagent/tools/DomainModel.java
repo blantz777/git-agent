@@ -7,8 +7,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The entities of an app, read from the planner's JSON, from which git-agent writes each entity's
@@ -55,14 +57,33 @@ record DomainModel(List<Entity> entities) {
   record Field(
       String name,
       Type type,
-      String enumName,
+      @Nullable String enumName,
       List<String> values,
-      String ref,
+      @Nullable String ref,
       boolean required,
       boolean unique,
       boolean positive,
       boolean notPast,
-      String example) {}
+      String example) {
+
+    /**
+     * The entity a reference refers to.
+     *
+     * @return {@link #ref}, which a {@link Type#REF} field always has
+     */
+    String refEntity() {
+      return Objects.requireNonNull(ref, "not a reference");
+    }
+
+    /**
+     * An enum's type name.
+     *
+     * @return {@link #enumName}, which a {@link Type#ENUM} field always has
+     */
+    String enumType() {
+      return Objects.requireNonNull(enumName, "not an enum");
+    }
+  }
 
   /**
    * One entity.
@@ -89,8 +110,18 @@ record DomainModel(List<Entity> entities) {
      * @param field the name
      * @return the field, or null
      */
-    Field field(String field) {
+    @Nullable Field field(@Nullable String field) {
       return fields.stream().filter(f -> f.name().equals(field)).findFirst().orElse(null);
+    }
+
+    /**
+     * A field this entity is known to have, such as its {@link #label} or {@link #fallbackLabel}.
+     *
+     * @param field the field's name
+     * @return the field
+     */
+    Field fieldNamed(@Nullable String field) {
+      return Objects.requireNonNull(field(field), "no such field");
     }
 
     /**
@@ -99,9 +130,10 @@ record DomainModel(List<Entity> entities) {
      *
      * @return its name, or null when there is none (the id is shown)
      */
-    String label() {
+    @Nullable String label() {
       for (String preferred : List.of("name", "title", "label")) {
-        if (field(preferred) != null && field(preferred).type() == Type.STRING) {
+        Field candidate = field(preferred);
+        if (candidate != null && candidate.type() == Type.STRING) {
           return preferred;
         }
       }
@@ -118,7 +150,7 @@ record DomainModel(List<Entity> entities) {
      *
      * @return the field's name, or null when the entity has a {@link #label()} or neither kind
      */
-    String fallbackLabel() {
+    @Nullable String fallbackLabel() {
       if (label() != null) {
         return null;
       }
@@ -312,9 +344,14 @@ record DomainModel(List<Entity> entities) {
     }
     for (Entity entity : byName.values()) {
       for (Field ref : entity.refs()) {
-        if (!byName.containsKey(ref.ref())) {
+        if (!byName.containsKey(ref.refEntity())) {
           throw new IllegalArgumentException(
-              entity.name() + "." + ref.name() + " refers to " + ref.ref() + ", not an entity");
+              entity.name()
+                  + "."
+                  + ref.name()
+                  + " refers to "
+                  + ref.refEntity()
+                  + ", not an entity");
         }
       }
     }
@@ -323,13 +360,14 @@ record DomainModel(List<Entity> entities) {
 
   // One field, or null for the id; enum names that clash with different values get the entity's
   // name in front.
-  private static Field field(String entity, JsonNode f, Map<String, List<String>> enumValues) {
+  private static @Nullable Field field(
+      String entity, JsonNode f, Map<String, List<String>> enumValues) {
     String name = camel(f.path("name").asText(""));
     Type type = type(f.path("type").asText(""));
     if (name.isEmpty() || "id".equals(name)) {
       return null;
     }
-    String ref = null;
+    @Nullable String ref = null;
     if (type == Type.REF) {
       ref = pascal(f.path("ref").asText(f.path("entity").asText("")));
       if (name.endsWith("Id")) {
@@ -339,7 +377,7 @@ record DomainModel(List<Entity> entities) {
     if (RESERVED.contains(name.toLowerCase(Locale.ROOT))) {
       name = name + "Value";
     }
-    String enumName = null;
+    @Nullable String enumName = null;
     List<String> values = List.of();
     if (type == Type.ENUM) {
       List<String> read = new ArrayList<>();
@@ -427,13 +465,14 @@ record DomainModel(List<Entity> entities) {
     return List.copyOf(result);
   }
 
-  private static Entity firstReady(List<Entity> left, List<Entity> placed, boolean requiredOnly) {
+  private static @Nullable Entity firstReady(
+      List<Entity> left, List<Entity> placed, boolean requiredOnly) {
     for (Entity e : left) {
       boolean ready =
           e.refs().stream()
               .filter(r -> !requiredOnly || r.required())
-              .filter(r -> !r.ref().equals(e.name()) || r.required())
-              .allMatch(r -> placed.stream().anyMatch(p -> p.name().equals(r.ref())));
+              .filter(r -> !r.refEntity().equals(e.name()) || r.required())
+              .allMatch(r -> placed.stream().anyMatch(p -> p.name().equals(r.refEntity())));
       if (ready) {
         return e;
       }
@@ -447,8 +486,18 @@ record DomainModel(List<Entity> entities) {
    * @param name the name
    * @return the entity, or null
    */
-  Entity entity(String name) {
+  @Nullable Entity entity(String name) {
     return entities.stream().filter(e -> e.name().equals(name)).findFirst().orElse(null);
+  }
+
+  /**
+   * An entity the model is known to have, such as one a reference or child list names.
+   *
+   * @param name the entity's name
+   * @return the entity
+   */
+  Entity entityNamed(String name) {
+    return Objects.requireNonNull(entity(name), "no such entity");
   }
 
   /**
@@ -461,7 +510,7 @@ record DomainModel(List<Entity> entities) {
     List<List<String>> children = new ArrayList<>();
     for (Entity e : entities) {
       for (Field r : e.refs()) {
-        if (r.ref().equals(name)) {
+        if (r.refEntity().equals(name)) {
           children.add(List.of(e.name(), r.name()));
         }
       }
@@ -479,7 +528,7 @@ record DomainModel(List<Entity> entities) {
     for (Entity e : entities) {
       for (Field f : e.fields()) {
         if (f.type() == Type.ENUM) {
-          enums.putIfAbsent(f.enumName(), f.values());
+          enums.putIfAbsent(f.enumType(), f.values());
         }
       }
     }
@@ -508,8 +557,8 @@ record DomainModel(List<Entity> entities) {
   static String describe(Field f) {
     String type =
         switch (f.type()) {
-          case REF -> "→ " + f.ref();
-          case ENUM -> f.enumName() + " " + f.values();
+          case REF -> "→ " + f.refEntity();
+          case ENUM -> f.enumType() + " " + f.values();
           default -> f.type().name().toLowerCase(Locale.ROOT);
         };
     return f.name()

@@ -14,6 +14,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -191,7 +192,7 @@ class ImportFixer {
   }
 
   // The one JDK_PACKAGES package with a public class of that name, or null.
-  static String jdkPackage(String name) {
+  static @Nullable String jdkPackage(String name) {
     String found = null;
     for (String pkg : JDK_PACKAGES) {
       try {
@@ -281,7 +282,7 @@ class ImportFixer {
   }
 
   /** One package; or, if several, the only one that isn't internal or shaded. */
-  static String pick(Set<String> pkgs) {
+  static @Nullable String pick(Set<String> pkgs) {
     if (pkgs.size() == 1) {
       return pkgs.iterator().next();
     }

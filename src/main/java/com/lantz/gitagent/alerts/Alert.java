@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One alert of a Grafana webhook notification.
@@ -30,8 +31,8 @@ public record Alert(
     String name,
     Map<String, String> labels,
     String summary,
-    Instant startsAt,
-    Instant endsAt,
+    @Nullable Instant startsAt,
+    @Nullable Instant endsAt,
     String fingerprint,
     Map<String, String> values,
     String url) {
@@ -82,7 +83,7 @@ public record Alert(
   }
 
   /** An RFC 3339 time, or {@code null}. */
-  static Instant time(final String text) {
+  static @Nullable Instant time(final String text) {
     if (text.isBlank()) return null;
     try {
       return OffsetDateTime.parse(text).toInstant();
@@ -96,7 +97,7 @@ public record Alert(
    *
    * @return the service
    */
-  public String service() {
+  public @Nullable String service() {
     for (final String l : SERVICE_LABELS) {
       final String v = labels.get(l);
       if (v != null && !v.isBlank()) return v;
@@ -109,7 +110,7 @@ public record Alert(
    *
    * @return its {@code host} label
    */
-  public String host() {
+  public @Nullable String host() {
     final String h = labels.get("host");
     return h == null || h.isBlank() ? null : h;
   }
@@ -154,7 +155,7 @@ public record Alert(
    *
    * @return the duration, or {@code null}
    */
-  public Duration firedFor() {
+  public @Nullable Duration firedFor() {
     return startsAt == null || endsAt == null ? null : Duration.between(startsAt, endsAt);
   }
 }

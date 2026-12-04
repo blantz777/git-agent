@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The few Forgejo API calls git-agent's pull-request flow needs, as git-agent's own user: the
@@ -623,7 +624,7 @@ public class ForgejoClient {
         node.path("user").path("login").asText());
   }
 
-  private JsonNode call(String method, String path, JsonNode body) {
+  private JsonNode call(String method, String path, @Nullable JsonNode body) {
     String what = method + " " + path.replaceFirst("\\?.*", "");
     String key = token.get();
     if (key.isBlank()) {

@@ -1,5 +1,7 @@
 package com.lantz.gitagent.forgejo;
 
+import org.jspecify.annotations.Nullable;
+
 /** A Forgejo API call that failed: the server answered an error, or couldn't be reached. */
 public class ForgejoException extends RuntimeException {
 
@@ -14,7 +16,7 @@ public class ForgejoException extends RuntimeException {
    * @param status the HTTP status, or 0 when there was no answer
    * @param cause the underlying failure, or null
    */
-  public ForgejoException(String message, int status, Throwable cause) {
+  public ForgejoException(String message, int status, @Nullable Throwable cause) {
     super(message, cause);
     this.status = status;
   }

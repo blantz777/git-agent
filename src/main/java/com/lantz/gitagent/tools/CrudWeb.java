@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The React CRUD code git-agent writes for each entity of a {@link DomainModel}, with tests that
@@ -156,7 +157,7 @@ final class CrudWeb {
     // The entities this one refers to, each once.
     private Set<String> refEntities() {
       Set<String> refs = new LinkedHashSet<>();
-      e.refs().forEach(f -> refs.add(f.ref()));
+      e.refs().forEach(f -> refs.add(f.refEntity()));
       return refs;
     }
 
@@ -419,14 +420,15 @@ final class CrudWeb {
           // git-agent#10: the long text or date that names the row links to it.
           value = link(detail, "{" + var + "Label(row)}");
         } else if (f.type() == Type.REF) {
-          String rows = f.ref().equals(name) ? "rows ?? []" : DomainModel.plural(f.ref());
+          String rows =
+              f.refEntity().equals(name) ? "rows ?? []" : DomainModel.plural(f.refEntity());
           value =
               "{nameOf("
                   + rows
                   + ", row."
                   + f.name()
                   + "Id, "
-                  + DomainModel.camel(f.ref())
+                  + DomainModel.camel(f.refEntity())
                   + "Label)}";
         } else if (f.type() == Type.ENUM) {
           value =
@@ -499,7 +501,7 @@ final class CrudWeb {
           + "        </table>\n          )}\n        </div>\n      )}\n    </section>\n  );\n}\n";
     }
 
-    private String link(String detail, String text) {
+    private String link(@Nullable String detail, String text) {
       return detail == null ? text : "<Link to={`" + detail + "`}>" + text + "</Link>";
     }
 
@@ -694,8 +696,8 @@ final class CrudWeb {
       typeImports.addAll(refs);
       for (Field f : e.fields()) {
         if (f.type() == Type.ENUM) {
-          valueImports.add(enumConst(f.enumName()));
-          typeImports.add(f.enumName());
+          valueImports.add(enumConst(f.enumType()));
+          typeImports.add(f.enumType());
         }
       }
       if (!valueImports.isEmpty()) {
@@ -836,8 +838,8 @@ final class CrudWeb {
         case STRING, TEXT, EMAIL, DATE, DATETIME -> req ? v : v + " === '' ? null : " + v;
         case ENUM ->
             req
-                ? v + " as " + f.enumName()
-                : v + " === '' ? null : (" + v + " as " + f.enumName() + ")";
+                ? v + " as " + f.enumType()
+                : v + " === '' ? null : (" + v + " as " + f.enumType() + ")";
         case INT, DECIMAL, REF ->
             req ? "Number(" + v + ")" : v + " === '' ? null : Number(" + v + ")";
       };
@@ -878,7 +880,7 @@ final class CrudWeb {
                     + onChange
                     + req
                     + ">\n            <option value=\"\">Choose…</option>\n            {"
-                    + enumConst(f.enumName())
+                    + enumConst(f.enumType())
                     + ".map((value) => (\n              <option key={value} value={value}>\n"
                     + "                {words(value)}\n              </option>\n            ))}\n"
                     + "          </select>";
@@ -893,10 +895,10 @@ final class CrudWeb {
                     + ">\n            <option value=\"\">"
                     + (f.required() ? "Choose…" : "None")
                     + "</option>\n            {"
-                    + DomainModel.plural(f.ref())
+                    + DomainModel.plural(f.refEntity())
                     + "Options.map((option) => (\n              <option key={option.id}"
                     + " value={option.id}>\n                {"
-                    + DomainModel.camel(f.ref())
+                    + DomainModel.camel(f.refEntity())
                     + "Label(option)}\n              </option>\n            ))}\n          </select>";
             default ->
                 "<input\n            id=\""
@@ -1377,7 +1379,7 @@ final class CrudWeb {
           + "    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('"
           + labelText(model, e, 1)
           + "');\n    expect(screen.getAllByText('"
-          + labelText(model, model.entity(firstChild), 2)
+          + labelText(model, model.entityNamed(firstChild), 2)
           + "').length).toBeGreaterThan(0);\n  });\n\n  it('says when nothing refers to it',"
           + " async () => {\n"
           + childEntities.stream()
@@ -1425,7 +1427,7 @@ final class CrudWeb {
             .append(")).toBe('")
             .append(labelText(model, e, 1))
             .append("');\n");
-        if (e.field(fallback).type() == Type.TEXT) {
+        if (e.fieldNamed(fallback).type() == Type.TEXT) {
           checks
               .append("    expect(")
               .append(fn)
@@ -1435,7 +1437,7 @@ final class CrudWeb {
               .append(fallback)
               .append(": 'x'.repeat(80) })).toBe('x'.repeat(59) + '…');\n");
         }
-        if (!e.field(fallback).required()) {
+        if (!e.fieldNamed(fallback).required()) {
           checks
               .append("    expect(")
               .append(fn)
@@ -1456,7 +1458,7 @@ final class CrudWeb {
             .append(".")
             .append(label)
             .append(");\n");
-        if (!e.field(label).required()) {
+        if (!e.fieldNamed(label).required()) {
           checks
               .append("    expect(")
               .append(fn)
@@ -1539,7 +1541,7 @@ final class CrudWeb {
       case STRING, TEXT, EMAIL, DATE, DATETIME -> "string";
       case INT, DECIMAL, REF -> "number";
       case BOOLEAN -> "boolean";
-      case ENUM -> f.enumName();
+      case ENUM -> f.enumType();
     };
   }
 
@@ -1555,7 +1557,9 @@ final class CrudWeb {
     boolean cuts =
         model.entities().stream()
             .anyMatch(
-                e -> e.fallbackLabel() != null && e.field(e.fallbackLabel()).type() == Type.TEXT);
+                e ->
+                    e.fallbackLabel() != null
+                        && e.fieldNamed(e.fallbackLabel()).type() == Type.TEXT);
     if (cuts) {
       sb.append(
           "\n/** A long text cut to fit a list or a menu. */\nfunction cut(text: string): string {\n"
@@ -1574,7 +1578,7 @@ final class CrudWeb {
           .append(
               label == null
                   ? fallbackLabel(e, fallback)
-                  : e.field(label).required()
+                  : e.fieldNamed(label).required()
                       ? "row." + label
                       : "row." + label + " ?? `#${row.id}`")
           .append(";\n}\n");
@@ -1583,11 +1587,11 @@ final class CrudWeb {
   }
 
   // A row's name from its long text or date field (git-agent#10), else its id.
-  private static String fallbackLabel(Entity e, String fallback) {
+  private static String fallbackLabel(Entity e, @Nullable String fallback) {
     if (fallback == null) {
       return "`#${row.id}`";
     }
-    Field f = e.field(fallback);
+    Field f = e.fieldNamed(fallback);
     String value =
         switch (f.type()) {
           case TEXT -> "cut(row." + fallback + ")";
@@ -1601,13 +1605,13 @@ final class CrudWeb {
   static String labelText(DomainModel model, Entity e, int n) {
     String label = e.label();
     if (label != null) {
-      return sampleString(e, e.field(label), n);
+      return sampleString(e, e.fieldNamed(label), n);
     }
     String fallback = e.fallbackLabel();
     if (fallback == null) {
       return "#" + n;
     }
-    Field f = e.field(fallback);
+    Field f = e.fieldNamed(fallback);
     return switch (f.type()) {
       case TEXT -> sampleString(e, f, n);
       case DATETIME -> "2030-01-0" + n + " 09:00";
@@ -1900,7 +1904,7 @@ final class CrudWeb {
     return all.get(all.size() - 1);
   }
 
-  private static Field dateField(Entity e) {
+  private static @Nullable Field dateField(Entity e) {
     return e.fields().stream()
         .filter(f -> f.type() == Type.DATE || f.type() == Type.DATETIME)
         .findFirst()

@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The Spring Boot CRUD code git-agent writes for each entity of a {@link DomainModel}, with tests
@@ -167,7 +168,8 @@ final class CrudBackend {
     private final Entity e;
     private final String name;
     private final String var;
-    private Imports imports;
+    // Replaced by fresh() at the start of each file.
+    private Imports imports = new Imports(Set.of());
 
     EntityFiles(DomainModel model, String pkg, Entity e) {
       this.model = model;
@@ -277,7 +279,7 @@ final class CrudBackend {
 
     // The field's Java type in the entity: a reference is the related entity.
     private String entityType(Field f) {
-      return f.type() == Type.REF ? imports.model(pkg, f.ref()) : valueType(f);
+      return f.type() == Type.REF ? imports.model(pkg, f.refEntity()) : valueType(f);
     }
 
     // The field's Java type in a DTO: a reference is the related row's id.
@@ -289,7 +291,7 @@ final class CrudBackend {
         case BOOLEAN -> "Boolean";
         case DATE -> imports.use("java.time.LocalDate");
         case DATETIME -> imports.use("java.time.LocalDateTime");
-        case ENUM -> imports.model(pkg, f.enumName());
+        case ENUM -> imports.model(pkg, f.enumType());
         case REF -> "Long";
       };
     }
@@ -416,8 +418,8 @@ final class CrudBackend {
     private Map<String, String> otherRepos() {
       Map<String, String> repos = new LinkedHashMap<>();
       for (Field f : e.refs()) {
-        if (!f.ref().equals(name)) {
-          repos.putIfAbsent(f.ref(), DomainModel.camel(f.ref()) + "Repository");
+        if (!f.refEntity().equals(name)) {
+          repos.putIfAbsent(f.refEntity(), DomainModel.camel(f.refEntity()) + "Repository");
         }
       }
       for (List<String> child : model.children(name)) {
@@ -527,7 +529,7 @@ final class CrudBackend {
       StringBuilder childChecks = new StringBuilder();
       for (List<String> child : model.children(name)) {
         String childPlural =
-            DomainModel.words(model.entity(child.get(0)).plural())
+            DomainModel.words(model.entityNamed(child.get(0)).plural())
                 .toLowerCase(java.util.Locale.ROOT);
         childChecks
             .append("        if (")
@@ -548,12 +550,12 @@ final class CrudBackend {
       for (Field f : e.fields()) {
         apply.append("        entity.set").append(cap(f.name())).append('(');
         if (f.type() == Type.REF) {
-          String refLabel = DomainModel.words(DomainModel.camel(f.ref()));
+          String refLabel = DomainModel.words(DomainModel.camel(f.refEntity()));
           apply
               .append("dto.")
               .append(f.name())
               .append("Id() == null\n                ? null\n                : ")
-              .append(repoField(f.ref()))
+              .append(repoField(f.refEntity()))
               .append(".findById(dto.")
               .append(f.name())
               .append("Id())\n                        .orElseThrow(() -> new ")
@@ -809,7 +811,7 @@ final class CrudBackend {
         case DATE -> imports.use("java.time.LocalDate") + ".now().plusDays(" + n + ")";
         case DATETIME ->
             imports.use("java.time.LocalDateTime") + ".now().plusDays(" + n + ").withNano(0)";
-        case ENUM -> imports.model(pkg, f.enumName()) + "." + f.values().get(0);
+        case ENUM -> imports.model(pkg, f.enumType()) + "." + f.values().get(0);
         case REF -> n + "L";
       };
     }
@@ -863,7 +865,7 @@ final class CrudBackend {
           .append("();\n        entity.setId(id);\n");
       for (Field f : e.fields()) {
         if (f.type() == Type.REF) {
-          String refType = im.model(pkg, f.ref());
+          String refType = im.model(pkg, f.refEntity());
           String v = f.name() + "Ref";
           entityBody
               .append("        ")
@@ -896,11 +898,11 @@ final class CrudBackend {
       StringBuilder refStubs = new StringBuilder();
       Set<String> stubbed = new TreeSet<>();
       for (Field f : e.refs()) {
-        if (stubbed.add(f.ref())) {
-          String refType = im.model(pkg, f.ref());
+        if (stubbed.add(f.refEntity())) {
+          String refType = im.model(pkg, f.refEntity());
           refStubs
               .append("        when(")
-              .append(repoField(f.ref()))
+              .append(repoField(f.refEntity()))
               .append(".findById(1L)).thenReturn(")
               .append(optional)
               .append(".of(new ")
@@ -1008,7 +1010,7 @@ final class CrudBackend {
             test(
                 "createWithMissing" + cap(first.name()) + "IsBadRequest",
                 "        when("
-                    + repoField(first.ref())
+                    + repoField(first.refEntity())
                     + ".findById(1L)).thenReturn("
                     + optional
                     + ".empty());\n\n        assertThatThrownBy(() -> service.create(dto()))\n"
@@ -1462,7 +1464,8 @@ final class CrudBackend {
 
   // The i-th seed row's value of a field, or null to leave it unset (a reference to an entity
   // seeded later).
-  private static String seedValue(Imports im, String pkg, Entity e, Field f, Set<String> seeded) {
+  private static @Nullable String seedValue(
+      Imports im, String pkg, Entity e, Field f, Set<String> seeded) {
     String words = DomainModel.words(f.name());
     return switch (f.type()) {
       case STRING ->
@@ -1485,14 +1488,14 @@ final class CrudBackend {
           im.use("java.time.LocalDateTime")
               + ".now().plusDays(i).withHour(9).withMinute(0).withSecond(0).withNano(0)";
       case ENUM -> {
-        String t = im.use(pkg + ".model." + f.enumName());
+        String t = im.use(pkg + ".model." + f.enumType());
         yield t + ".values()[(i - 1) % " + t + ".values().length]";
       }
       case REF -> {
-        if (!seeded.contains(f.ref())) {
+        if (!seeded.contains(f.refEntity())) {
           yield null;
         }
-        String rows = DomainModel.camel(DomainModel.plural(f.ref()));
+        String rows = DomainModel.camel(DomainModel.plural(f.refEntity()));
         yield rows + ".get((i - 1) % " + rows + ".size())";
       }
     };
