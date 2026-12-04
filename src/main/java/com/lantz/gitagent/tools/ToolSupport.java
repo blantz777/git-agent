@@ -16,7 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Helpers shared by the tool classes: model calls, file IO, and report fragments. */
-final class ToolSupport {
+public final class ToolSupport {
 
   private static final Logger log = LoggerFactory.getLogger(ToolSupport.class);
 
@@ -34,7 +34,7 @@ final class ToolSupport {
   }
 
   /** Sends a prompt whose answer is a single file; reasoning blocks and fences removed. */
-  static String chatCode(OllamaChatModel model, String prompt) {
+  public static String chatCode(OllamaChatModel model, String prompt) {
     return LlmText.code(chat(model, prompt));
   }
 
@@ -127,7 +127,7 @@ final class ToolSupport {
    *
    * @return {@code [critic1, critic2]}
    */
-  static String[] critics(
+  public static String[] critics(
       OllamaChatModel critic1, String prompt1, OllamaChatModel critic2, String prompt2) {
     CompletableFuture<String> c1 =
         CompletableFuture.supplyAsync(
@@ -145,7 +145,7 @@ final class ToolSupport {
     }
   }
 
-  static String read(File file, String relPath) {
+  public static String read(File file, String relPath) {
     try {
       return Files.readString(file.toPath());
     } catch (IOException e) {
@@ -166,7 +166,7 @@ final class ToolSupport {
     write(file, OpenApiAnnotations.documented(tree, relPath, content), relPath);
   }
 
-  static void write(File file, String content, String relPath) {
+  public static void write(File file, String content, String relPath) {
     try {
       Files.createDirectories(file.toPath().getParent());
       Files.writeString(file.toPath(), content);
@@ -209,7 +209,7 @@ final class ToolSupport {
   }
 
   /** A fenced diff block, truncated to {@code maxLines}. */
-  static String diffBlock(String diff, int maxLines, String where) {
+  public static String diffBlock(String diff, int maxLines, String where) {
     return "```diff\n" + LlmText.truncateLines(diff.strip(), maxLines, where) + "\n```";
   }
 }

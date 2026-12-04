@@ -15,11 +15,6 @@ class PromptsTest {
   @Test
   void readsAPromptAndFillsInItsValues() {
     assertThat(Prompts.text("review-pipeline/coder-system.txt")).startsWith("You are");
-    assertThat(ReviewPipeline.CRITIC1_SYSTEM)
-        .startsWith("You are a code reviewer focused on correctness.")
-        .endsWith(ReviewReport.TWO_PARTS)
-        .doesNotContain("{{");
-    assertThat(ReviewPipeline.CRITIC2_SYSTEM).endsWith(ReviewReport.TWO_PARTS);
   }
 
   @Test

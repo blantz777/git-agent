@@ -1,4 +1,4 @@
-package com.lantz.gitagent.tools;
+package com.lantz.gitagent.review;
 
 import static com.lantz.gitagent.GitFixture.FOO;
 import static com.lantz.gitagent.GitFixture.FOO_PATH;
@@ -18,6 +18,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ReviewPipelineTest {
+
+  @Test
+  void criticPromptsAreFilledIn() {
+    assertThat(ReviewPipeline.CRITIC1_SYSTEM)
+        .startsWith("You are a code reviewer focused on correctness.")
+        .endsWith(ReviewReport.TWO_PARTS)
+        .doesNotContain("{{");
+    assertThat(ReviewPipeline.CRITIC2_SYSTEM).endsWith(ReviewReport.TWO_PARTS);
+  }
 
   @TempDir Path tmp;
 

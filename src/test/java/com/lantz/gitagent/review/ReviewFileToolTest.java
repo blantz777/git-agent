@@ -1,4 +1,4 @@
-package com.lantz.gitagent.tools;
+package com.lantz.gitagent.review;
 
 import static com.lantz.gitagent.GitFixture.FOO;
 import static com.lantz.gitagent.GitFixture.FOO_PATH;

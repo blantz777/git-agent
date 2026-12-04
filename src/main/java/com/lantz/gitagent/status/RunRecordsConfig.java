@@ -1,6 +1,5 @@
-package com.lantz.gitagent.config;
+package com.lantz.gitagent.status;
 
-import com.lantz.gitagent.status.RunRecords;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;

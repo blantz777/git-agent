@@ -1,4 +1,4 @@
-package com.lantz.gitagent.tools;
+package com.lantz.gitagent.review;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

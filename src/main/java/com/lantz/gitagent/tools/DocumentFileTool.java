@@ -1,10 +1,10 @@
 package com.lantz.gitagent.tools;
 
 import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.FileWalker;
 import com.lantz.gitagent.git.GitRef;
 import com.lantz.gitagent.git.GitRunner;
 import com.lantz.gitagent.git.GitWorkspace;
-import com.lantz.gitagent.util.FileWalker;
 import com.lantz.gitagent.util.JavaSource;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import java.io.File;

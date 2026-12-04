@@ -1,11 +1,11 @@
-package com.lantz.gitagent.tools;
+package com.lantz.gitagent.review;
 
 import com.lantz.gitagent.config.GitAgentProperties;
+import com.lantz.gitagent.git.FileWalker;
 import com.lantz.gitagent.git.GitRef;
 import com.lantz.gitagent.git.GitWorkspace;
 import com.lantz.gitagent.pulls.ReviewIssue;
 import com.lantz.gitagent.pulls.ReviewIssues;
-import com.lantz.gitagent.util.FileWalker;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;

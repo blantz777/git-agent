@@ -84,8 +84,6 @@ src/main/java/com/lantz/gitagent/
 │   ├── GitAgentProperties.java    @ConfigurationProperties(prefix="git-agent") — workspace,
 │   │                              sshKey, repos map, commit identity, gitTimeout, report limits,
 │   │                              newRepoUrlTemplate, nested Verify (verify.*)
-│   ├── OllamaConfig.java          Creates four OllamaChatModel beans: plannerChatModel,
-│   │                              coderChatModel, critic1ChatModel, critic2ChatModel
 │   ├── OllamaHealthIndicator.java Actuator "ollama" health: GET /api/tags on each endpoint, checks
 │   │                              configured models are present; also logged at startup
 │   ├── SandboxSettings.java       git-agent.sandbox.* (git-agent#12)
@@ -102,6 +100,8 @@ src/main/java/com/lantz/gitagent/
 │   │                              accept-new, -i key only if the file exists), GIT_TERMINAL_PROMPT=0,
 │   │                              GIT_AUTHOR_* / GIT_COMMITTER_*; run() throws GitException on
 │   │                              non-zero exit or timeout; test() returns exit==0 for probes
+│   ├── FileWalker.java            Resolves a path in the tree to sorted .java files; always excludes
+│   │                              src/test/ at any depth; repoRelativePath() uses forward slashes
 │   └── GitWorkspace.java          Bare cache under repos/ (fetch refspec +refs/heads/*:refs/heads/*,
 │                                  fetch --prune under a per-repo lock); checkout() = refresh cache +
 │                                  git clone --local into work/{repo}/{label} + origin re-pointed at
@@ -139,18 +139,24 @@ src/main/java/com/lantz/gitagent/
 │   │                              headline and git-agent/… proposal branch
 │   ├── DiskPruner.java            Daily (and 2 min after start) prune: the run kit's old app runs
 │   │                              and leftover per-run clones in work/ (git-agent.prune.*)
-│   ├── ToolRun.java               Record shown on the page (id, tool, args summary, times,
-│   │                              outcome running/ok/error, detail, branch)
+│   └── ToolRun.java               Record shown on the page (id, tool, args summary, times,
+│                                  outcome running/ok/error, detail, branch)
+├── web/
 │   └── StatusController.java      GET /api/status (service, config, tools, runs) and
 │                                  GET /api/status/ollama (OllamaHealthIndicator); page is
 │                                  src/main/resources/static/index.html
-├── tools/
-│   ├── ToolSupport.java           Package-private helpers: chat/chatProse/chatCode, parallel
-│   │                              critics, read/write, accept/discard + diff report fragments
+├── review/                        review_file / deep_code_review; above tools and pulls (files
+│                                  its findings as review issues through pulls.ReviewIssues)
 │   ├── ReviewPipeline.java        Coder rewrite → git diff → restore original → Critic1 ∥ Critic2
 │   │                              (each critic answers in two parts: the current file, the
 │   │                              proposed change; ReviewReport keeps them apart, git-agent#2)
 │   │                              (critics skipped when the Coder changes nothing)
+│   ├── ReviewFileTool.java        Read-only: ReviewPipeline on one file
+│   └── DeepCodeReviewTool.java    Read-only: ReviewPipeline per .java file (FileWalker), capped at
+│                                  deep-review-max-files; per-file failures reported, run continues
+├── tools/
+│   ├── ToolSupport.java           Shared helpers (review uses a few): chat/chatProse/chatCode,
+│   │                              parallel critics, read/write, accept/discard + diff fragments
 │   ├── BuildVerifier.java         Links included sibling builds (../build-logic) next to the clone,
 │   │                              then runs git-agent.verify.command (sh -c) in it; PASSED /
 │   │                              FAILED / SKIPPED (disabled, or ./gradlew missing); output tail.
@@ -164,9 +170,6 @@ src/main/java/com/lantz/gitagent/
 │   │                              path (planned or changed by the build) → needs-you
 │   ├── ApplyChangeTool.java       git_apply_files: reviewed whole files → base-blob check → build
 │   │                              check → commit + push git-agent/apply/<branch>/<run> (Spock)
-│   ├── ReviewFileTool.java        Read-only: ReviewPipeline on one file
-│   ├── DeepCodeReviewTool.java    Read-only: ReviewPipeline per .java file (FileWalker), capped at
-│   │                              deep-review-max-files; per-file failures reported, run continues
 │   ├── DocumentFileTool.java      Write-back: Coder adds/updates Javadoc; a file is rejected (left
 │   │                              untouched) unless JavaSource.sameCode() — comments-only change
 │   ├── AddUnitTestsTool.java      Write-back: JUnit 5 + Mockito test class per source file lacking
@@ -185,6 +188,8 @@ src/main/java/com/lantz/gitagent/
 │   ├── EnhanceAppTool.java        Changes a create_app repo (or -api/-web/-mobile set): [contract
 │   │                              update] → change plan (write / DELETE per file) → Coder per file
 │   │                              → build + repair → commit on the current branch (undo in report)
+│   ├── OllamaConfig.java          Creates four OllamaChatModel beans: plannerChatModel,
+│   │                              coderChatModel, critic1ChatModel, critic2ChatModel
 │   ├── SkillLibrary.java          Agent Skills for git-agent's own prompts: classpath
 │   │                              skills/<name>/SKILL.md, attached per tool (git-agent.tool-skills)
 │   └── AppGenerator.java          Shared by both: per-file coder prompt (contract, declarations of
@@ -192,13 +197,15 @@ src/main/java/com/lantz/gitagent/
 │                                  up, contract + name prompts, Gradle wrapper / contract /
 │                                  .gitignore, build with planner-diagnosed repair rounds
 └── util/
-    ├── FileWalker.java            Resolves a path in the tree to sorted .java files; always excludes
-    │                              src/test/ at any depth; repoRelativePath() uses forward slashes
     ├── LlmText.java               prose(): strips <think>…</think>; code(): also unwraps markdown
     │                              fences (largest block); truncateLines() for reports
     ├── JavaSource.java            stripComments() (literal/text-block aware), sameCode()
     └── ProcessRunner.java         Process with timeout; stdout/stderr redirected to temp files
 ```
+
+No package cycles (ArchUnit's noCycles rule, build-logic): roughly bottom to top util, config, git,
+status, sandbox, forgejo, tools, pulls, review, alerts, mcp, web. A lower package never imports a
+higher one.
 
 ## Tool summary
 

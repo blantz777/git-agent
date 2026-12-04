@@ -1,6 +1,5 @@
-package com.lantz.gitagent.util;
+package com.lantz.gitagent.git;
 
-import com.lantz.gitagent.git.GitRef;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;

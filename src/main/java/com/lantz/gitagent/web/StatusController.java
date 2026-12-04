@@ -1,10 +1,11 @@
-package com.lantz.gitagent.status;
+package com.lantz.gitagent.web;
 
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.config.OllamaHealthIndicator;
 import com.lantz.gitagent.mcp.GitAgentMcpTools;
 import com.lantz.gitagent.pulls.QueueView;
 import com.lantz.gitagent.sandbox.SandboxSelfCheck;
+import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.mcp.api.ToolDefinition;
 import java.lang.management.ManagementFactory;
 import java.time.Instant;

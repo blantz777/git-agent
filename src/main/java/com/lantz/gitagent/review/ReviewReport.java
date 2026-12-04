@@ -1,5 +1,6 @@
-package com.lantz.gitagent.tools;
+package com.lantz.gitagent.review;
 
+import com.lantz.gitagent.tools.ToolSupport;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 

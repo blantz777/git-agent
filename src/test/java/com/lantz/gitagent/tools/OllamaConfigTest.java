@@ -1,4 +1,4 @@
-package com.lantz.gitagent.config;
+package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

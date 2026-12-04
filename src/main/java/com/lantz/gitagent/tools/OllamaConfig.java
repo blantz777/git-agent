@@ -1,4 +1,4 @@
-package com.lantz.gitagent.config;
+package com.lantz.gitagent.tools;
 
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import java.time.Duration;

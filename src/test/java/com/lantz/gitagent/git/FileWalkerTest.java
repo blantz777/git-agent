@@ -1,4 +1,4 @@
-package com.lantz.gitagent.util;
+package com.lantz.gitagent.git;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

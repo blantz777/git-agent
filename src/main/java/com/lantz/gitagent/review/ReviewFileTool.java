@@ -1,4 +1,4 @@
-package com.lantz.gitagent.tools;
+package com.lantz.gitagent.review;
 
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.git.GitRef;

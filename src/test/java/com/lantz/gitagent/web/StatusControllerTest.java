@@ -1,4 +1,4 @@
-package com.lantz.gitagent.status;
+package com.lantz.gitagent.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -7,6 +7,8 @@ import static org.mockito.Mockito.when;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.config.OllamaHealthIndicator;
 import com.lantz.gitagent.mcp.GitAgentMcpTools;
+import com.lantz.gitagent.status.ToolRun;
+import com.lantz.gitagent.status.ToolRunTracker;
 import com.lantz.mcp.api.ToolDefinition;
 import java.time.Instant;
 import java.util.List;
