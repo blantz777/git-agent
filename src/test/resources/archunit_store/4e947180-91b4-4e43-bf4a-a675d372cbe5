@@ -1,0 +1,2 @@
+Method <com.lantz.gitagent.sandbox.TartSandbox.tartEnv()> calls method <java.lang.System.getenv()> in (TartSandbox.java:506)
+Method <com.lantz.gitagent.tools.AppGenerator.build(java.io.File, java.lang.String)> calls method <java.lang.System.getenv()> in (AppGenerator.java:4054)

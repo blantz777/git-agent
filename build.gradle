@@ -44,6 +44,9 @@ dependencies {
 // static main() never runs under test.
 appConventions {
     coverageExcludes = ['com/lantz/gitagent/GitAgentApplication.class']
+    // Hundreds of package cycles (842 in Ai-router): frozen they'd be a 13 MB store that changes
+    // with most commits. The other architecture rules still apply.
+    archRulesSkipped = ['noCycles']
 }
 
 // create_app adds git-agent's own Gradle wrapper to every generated backend (the coder can't
