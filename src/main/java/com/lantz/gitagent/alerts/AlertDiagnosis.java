@@ -115,7 +115,7 @@ public class AlertDiagnosis {
         model,
         tracker,
         new Telemetry(settings.getLokiUrl(), settings.getPrometheusUrl()),
-        Clock.systemDefaultZone(),
+        Clock.system(ZoneId.systemDefault()),
         Executors.newSingleThreadExecutor(
             r -> {
               final Thread t = new Thread(r, "alerts");

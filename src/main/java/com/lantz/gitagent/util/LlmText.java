@@ -2,6 +2,7 @@ package com.lantz.gitagent.util;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -45,12 +46,12 @@ public final class LlmText {
     }
     String text = THINK_BLOCK.matcher(raw).replaceAll("");
     // Some servers drop the opening tag and leave "reasoning…</think>answer".
-    int close = text.toLowerCase().indexOf("</think>");
+    int close = text.toLowerCase(Locale.ROOT).indexOf("</think>");
     if (close >= 0) {
       text = text.substring(close + "</think>".length());
     }
     // An unterminated block (truncated output) leaves nothing usable after the tag.
-    int open = text.toLowerCase().indexOf("<think>");
+    int open = text.toLowerCase(Locale.ROOT).indexOf("<think>");
     if (open >= 0) {
       text = text.substring(0, open);
     }

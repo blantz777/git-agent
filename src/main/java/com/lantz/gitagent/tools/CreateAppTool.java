@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -267,7 +268,7 @@ public class CreateAppTool {
   static List<AppType> parseTypes(String typeSpec) {
     List<AppType> result = new ArrayList<>();
     for (String part : typeSpec.split("[,+]")) {
-      switch (part.strip().toLowerCase()) {
+      switch (part.strip().toLowerCase(Locale.ROOT)) {
         case "react" -> {
           if (!result.contains(AppType.REACT)) result.add(AppType.REACT);
         }
@@ -407,7 +408,8 @@ public class CreateAppTool {
       }
     }
     // Back in the order the apps were asked for.
-    Map<AppGenerator.Spec, ScaffoldResult> bySpec = new java.util.IdentityHashMap<>();
+    java.util.IdentityHashMap<AppGenerator.Spec, ScaffoldResult> bySpec =
+        new java.util.IdentityHashMap<>();
     List<List<AppGenerator.Spec>> grouped = new ArrayList<>(groups.values());
     for (int g = 0; g < grouped.size(); g++) {
       for (int i = 0; i < grouped.get(g).size(); i++) {

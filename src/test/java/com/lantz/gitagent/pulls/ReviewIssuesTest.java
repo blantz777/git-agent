@@ -174,12 +174,12 @@ class ReviewIssuesTest {
     String body = ReviewIssue.withState(reviewBody(), 2, 15, "queued: #15");
     openReviews(review(body));
     when(forgejo.issueState("spock", 15)).thenReturn(new IssueState(true, List.of("git-agent")));
-    when(forgejo.comments("spock", 9))
-        .thenReturn(
-            List.of(
-                new Comment(100, "brian", "/git-agent fix 1, 2, 9"),
-                new Comment(101, "git-agent", "/git-agent fix 4"),
-                new Comment(102, "brian", "Looks right")));
+    List<Comment> comments =
+        List.of(
+            new Comment(100, "brian", "/git-agent fix 1, 2, 9"),
+            new Comment(101, "git-agent", "/git-agent fix 4"),
+            new Comment(102, "brian", "Looks right"));
+    when(forgejo.comments("spock", 9)).thenReturn(comments);
 
     reviews.sync();
 
@@ -193,7 +193,7 @@ class ReviewIssuesTest {
         .endsWith("<!-- git-agent answered=comment:100 -->");
 
     // Answered: the next pass leaves the comment alone.
-    List<Comment> withAnswer = new ArrayList<>(forgejo.comments("spock", 9));
+    List<Comment> withAnswer = new ArrayList<>(comments);
     withAnswer.add(new Comment(103, "git-agent", reply.getValue()));
     when(forgejo.comments("spock", 9)).thenReturn(withAnswer);
     openReviews(review(ReviewIssue.withState(body, 1, 20, "queued: #20")));

@@ -6,6 +6,7 @@ import com.lantz.gitagent.tools.DomainModel.Type;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -491,7 +492,7 @@ final class CrudBackend {
               "\"A "
                   + label
                   + " with this "
-                  + DomainModel.words(f.name()).toLowerCase()
+                  + DomainModel.words(f.name()).toLowerCase(Locale.ROOT)
                   + " exists\"";
           uniqueCreate
               .append("        if (dto.")
@@ -1472,9 +1473,10 @@ final class CrudBackend {
           "\""
               + words
               + " for "
-              + DomainModel.words(DomainModel.camel(e.name())).toLowerCase()
+              + DomainModel.words(DomainModel.camel(e.name())).toLowerCase(Locale.ROOT)
               + " \" + i";
-      case EMAIL -> "\"" + DomainModel.camel(e.name()).toLowerCase() + "\" + i + \"@example.com\"";
+      case EMAIL ->
+          "\"" + DomainModel.camel(e.name()).toLowerCase(Locale.ROOT) + "\" + i + \"@example.com\"";
       case INT -> "i";
       case DECIMAL -> im.use("java.math.BigDecimal") + ".valueOf(i * 10L + 5, 1)";
       case BOOLEAN -> "i % 2 == 1";

@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
@@ -119,7 +120,7 @@ public class GitWorkspace {
    * @return a new run id
    */
   public static String newRunId() {
-    return LocalDateTime.now().format(TIMESTAMP)
+    return LocalDateTime.now(ZoneId.systemDefault()).format(TIMESTAMP)
         + "-"
         + String.format("%04x", RANDOM.nextInt(1 << 16));
   }

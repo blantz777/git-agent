@@ -9,6 +9,7 @@ import dev.langchain4j.model.ollama.OllamaChatModel;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -492,7 +493,7 @@ public class GenerateWithPlanTool {
     if (sanityResponse == null || sanityResponse.isBlank()) {
       return false;
     }
-    return sanityResponse.strip().toUpperCase().startsWith("APPROVED");
+    return sanityResponse.strip().toUpperCase(Locale.ROOT).startsWith("APPROVED");
   }
 
   /**
@@ -507,14 +508,14 @@ public class GenerateWithPlanTool {
       return new AcceptanceResult(false, List.of(), List.of(), "");
     }
 
-    String upper = response.toUpperCase();
+    String upper = response.toUpperCase(Locale.ROOT);
     // REWORK takes precedence — if both appear (model error), treat as REWORK
     boolean accepted = upper.contains("VERDICT: ACCEPT") && !upper.contains("VERDICT: REWORK");
 
     List<String> blockers = new ArrayList<>();
     List<String> suggestions = new ArrayList<>();
     for (String line : response.lines().toList()) {
-      String lineUpper = line.toUpperCase();
+      String lineUpper = line.toUpperCase(Locale.ROOT);
       if (lineUpper.contains("BLOCKER")) {
         blockers.add(line.strip());
       } else if (lineUpper.contains("SUGGESTION")) {
@@ -528,7 +529,7 @@ public class GenerateWithPlanTool {
   }
 
   private static String extractSection(String response, String marker) {
-    int idx = response.toUpperCase().indexOf(marker.toUpperCase());
+    int idx = response.toUpperCase(Locale.ROOT).indexOf(marker.toUpperCase(Locale.ROOT));
     if (idx < 0) {
       return "";
     }

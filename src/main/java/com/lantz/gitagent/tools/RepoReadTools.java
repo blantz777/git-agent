@@ -10,6 +10,7 @@ import com.lantz.gitagent.git.GitWorkspace;
 import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcp.api.ToolParameter;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,7 +57,7 @@ public class RepoReadTools {
                     "ref",
                     "repo:branch or repo:branch:directory, e.g. Ai-router:master:src; omit to list"
                         + " the repos")),
-            prompt -> prompt.toLowerCase().contains("git_ls_tree"),
+            prompt -> prompt.toLowerCase(Locale.ROOT).contains("git_ls_tree"),
             (args, key) ->
                 text(
                     args.path("ref").asText().isBlank() ? repos() : answer(args, this::listFiles))),
@@ -68,7 +69,7 @@ public class RepoReadTools {
                 new ToolParameter(
                     "ref",
                     "repo:branch:path, e.g. Ai-router:master:src/main/resources/mcp.properties")),
-            prompt -> prompt.toLowerCase().contains("git_cat_file"),
+            prompt -> prompt.toLowerCase(Locale.ROOT).contains("git_cat_file"),
             (args, key) -> text(answer(args, this::readFile))));
   }
 

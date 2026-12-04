@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -148,7 +149,7 @@ public class ApplyChangeTool {
           JSON.createObjectNode()
               .put("branch", proposalBranch)
               .put("commit", sha)
-              .put("build", build.status().name().toLowerCase());
+              .put("build", build.status().name().toLowerCase(Locale.ROOT));
       if (viaPull) {
         openPull(out, r, proposalBranch, subject, build, changes);
       }

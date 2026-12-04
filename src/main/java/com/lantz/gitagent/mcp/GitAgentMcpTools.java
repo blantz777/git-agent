@@ -22,6 +22,7 @@ import com.lantz.mcp.api.ToolParameter;
 import com.lantz.mcpserver.config.McpToolProvider;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import org.springframework.stereotype.Component;
 
@@ -161,7 +162,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                 "JSON array of {path, content, base}: the whole new content of each file and the"
                     + " blob id it was based on (omit base for a new file)"),
             new ToolParameter("message", "Commit message", true)),
-        prompt -> prompt.toLowerCase().contains("git_apply_files"),
+        prompt -> prompt.toLowerCase(Locale.ROOT).contains("git_apply_files"),
         (args, memoryKey) ->
             run(
                 "git_apply_files",
@@ -228,7 +229,7 @@ public class GitAgentMcpTools implements McpToolProvider {
             new ToolParameter("repo", "The repo, as in a ref, e.g. spock"),
             new ToolParameter("pr", "The pull request's number"),
             new ToolParameter("instructions", "What to change")),
-        prompt -> prompt.toLowerCase().contains("revise_pr"),
+        prompt -> prompt.toLowerCase(Locale.ROOT).contains("revise_pr"),
         (args, memoryKey) ->
             run(
                 "revise_pr",
@@ -258,7 +259,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                     + "Examples: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java  "
                     + "or Ai-router:main:src/main/java/com/lantz/airouter/service")),
         prompt -> {
-          String lower = prompt.toLowerCase();
+          String lower = prompt.toLowerCase(Locale.ROOT);
           return lower.contains("add_unit_tests")
               || lower.contains("add unit tests")
               || lower.contains("generate unit tests")
@@ -288,7 +289,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                     + "Examples: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java  "
                     + "or Ai-router:main:src/main/java/com/lantz/airouter/service")),
         prompt -> {
-          String lower = prompt.toLowerCase();
+          String lower = prompt.toLowerCase(Locale.ROOT);
           return lower.contains("document_file")
               || lower.contains("add javadoc")
               || lower.contains("add documentation")
@@ -316,7 +317,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                 "Git reference in the form repo:branch:filepath. "
                     + "Example: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java")),
         prompt -> {
-          String lower = prompt.toLowerCase();
+          String lower = prompt.toLowerCase(Locale.ROOT);
           return (lower.contains("review") || lower.contains("critique")) && lower.contains(":");
         },
         (args, memoryKey) -> {
@@ -340,7 +341,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                     + "Example: Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java"),
             new ToolParameter("description", "Plain-English description of the issue to fix.")),
         prompt -> {
-          String lower = prompt.toLowerCase();
+          String lower = prompt.toLowerCase(Locale.ROOT);
           return lower.contains("fix_issue")
               || lower.contains("fix the issue")
               || lower.contains("fix this bug")
@@ -373,7 +374,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                     + "Examples: Ai-router:main:src/main/java/com/lantz/airouter/service  "
                     + "or Ai-router:main")),
         prompt -> {
-          String lower = prompt.toLowerCase();
+          String lower = prompt.toLowerCase(Locale.ROOT);
           return lower.contains("deep_code_review")
               || lower.contains("review the project")
               || lower.contains("review the package")
@@ -424,7 +425,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                 true,
                 ToolParameter.Type.INTEGER)),
         prompt -> {
-          String lower = prompt.toLowerCase();
+          String lower = prompt.toLowerCase(Locale.ROOT);
           return lower.contains("create_app")
               || lower.contains("create a new app")
               || lower.contains("scaffold")
@@ -464,7 +465,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                 "description",
                 "What to add or change, e.g. 'list a department's employees with their roles' or "
                     + "'use /api/employees instead of /api/employee'.")),
-        prompt -> prompt.toLowerCase().contains("enhance_app"),
+        prompt -> prompt.toLowerCase(Locale.ROOT).contains("enhance_app"),
         (args, memoryKey) -> {
           String name = args.path("name").asText();
           String description = args.path("description").asText();
@@ -506,7 +507,7 @@ public class GitAgentMcpTools implements McpToolProvider {
                     + "Example: Ai-router:main:src/main/java/com/lantz/airouter/service/NewService.java"),
             new ToolParameter("description", "Plain-English description of what to implement.")),
         prompt -> {
-          String lower = prompt.toLowerCase();
+          String lower = prompt.toLowerCase(Locale.ROOT);
           return lower.contains("generate_with_plan")
               || lower.contains("generate with a plan")
               || lower.contains("implement with a plan")
