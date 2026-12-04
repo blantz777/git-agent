@@ -110,7 +110,7 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now git-agent-sandbox-firewall.service
-if sudo -n -l -U build 2>/dev/null | grep -q 'may run'; then
+if grep -q 'may run' <<<"$(sudo -n -l -U build 2>/dev/null)"; then
   echo "the build user must not have sudo" >&2
   exit 1
 fi

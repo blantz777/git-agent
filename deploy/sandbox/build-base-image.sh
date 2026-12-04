@@ -34,7 +34,7 @@ echo "== clone $FROM → $NEW"
 
 DIRS=(--dir=provision:"$HERE":ro)
 for i in "${!WARM[@]}"; do
-  DIRS+=(--dir=warm$i:"${WARM[$i]}":ro)
+  DIRS+=("--dir=warm$i:${WARM[$i]}:ro")
 done
 
 echo "== boot"

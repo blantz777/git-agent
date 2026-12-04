@@ -2,7 +2,7 @@
 # Usage: verify_run.sh <run number>  — copies new/* to runN-apps and rebuilds each app on its own.
 # Works in $RUNS_DIR (default ~/ai-env/git-agent-runs).
 set -u
-cd "${RUNS_DIR:-$HOME/ai-env/git-agent-runs}"
+cd "${RUNS_DIR:-$HOME/ai-env/git-agent-runs}" || exit 1
 N=$1; D=run$N-apps
 rm -rf "${D:?}"; mkdir "$D"
 rsync -a --exclude node_modules --exclude .gradle --exclude build ~/ai-env/git-agent-workspace/new/ $D/

@@ -3,7 +3,7 @@
 # Outputs go to $RUNS_DIR (default ~/ai-env/git-agent-runs)/reports.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
-cd "${RUNS_DIR:-$HOME/ai-env/git-agent-runs}"; mkdir -p reports
+cd "${RUNS_DIR:-$HOME/ai-env/git-agent-runs}" || exit 1; mkdir -p reports
 N=$1; ARGS=$2
 [ -f "$ARGS" ] || ARGS="$KIT/$ARGS"
 rm -rf "${HOME:?}"/ai-env/git-agent-workspace/new/*
