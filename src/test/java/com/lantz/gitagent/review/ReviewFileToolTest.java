@@ -156,4 +156,39 @@ class ReviewFileToolTest {
     assertThat(unchanged).startsWith("## Review:");
     verify(issues, never()).file(any(), any(), any(), any(), any(), any());
   }
+
+  @Test
+  void withoutReviewIssuesTheReportIsUnchanged() {
+    assertThat(
+            ReviewFileTool.withIssue(
+                null,
+                "review_file",
+                new com.lantz.gitagent.git.GitRef("r", "main", ""),
+                List.of(
+                    new com.lantz.gitagent.pulls.ReviewIssue.FileFindings(
+                        "A.java", List.of("x"), List.of())),
+                "report",
+                "trigger"))
+        .isEqualTo("report");
+  }
+
+  @Test
+  void issuesOffOrNoFindingsLeaveTheReportUnchanged() {
+    com.lantz.gitagent.git.GitRef ref = new com.lantz.gitagent.git.GitRef("r", "main", "");
+    com.lantz.gitagent.pulls.ReviewIssues off =
+        org.mockito.Mockito.mock(com.lantz.gitagent.pulls.ReviewIssues.class);
+    org.mockito.Mockito.when(off.enabled()).thenReturn(false);
+    List<com.lantz.gitagent.pulls.ReviewIssue.FileFindings> one =
+        List.of(
+            new com.lantz.gitagent.pulls.ReviewIssue.FileFindings(
+                "A.java", List.of("x"), List.of()));
+    assertThat(ReviewFileTool.withIssue(off, "review_file", ref, one, "report", "t"))
+        .isEqualTo("report");
+    com.lantz.gitagent.pulls.ReviewIssues on =
+        org.mockito.Mockito.mock(com.lantz.gitagent.pulls.ReviewIssues.class);
+    org.mockito.Mockito.when(on.enabled()).thenReturn(true);
+    assertThat(ReviewFileTool.withIssue(on, "review_file", ref, List.of(), "report", "t"))
+        .isEqualTo("report");
+    verify(on, never()).file(any(), any(), any(), any(), any(), any());
+  }
 }

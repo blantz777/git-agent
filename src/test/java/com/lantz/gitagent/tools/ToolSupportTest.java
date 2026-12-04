@@ -225,4 +225,10 @@ class ToolSupportTest {
     assertThatThrownBy(() -> ToolSupport.changeFile(nullText, "p", "A.java", LONG, 5))
         .hasMessageContaining("no edit blocks");
   }
+
+  @Test
+  void commitArgs_aSubjectOfExactlyTheLimitIsKept() {
+    String exact = "x".repeat(ToolSupport.SUBJECT_MAX);
+    assertThat(ToolSupport.commitArgs("", exact, "")).containsExactly("commit", "-m", exact);
+  }
 }

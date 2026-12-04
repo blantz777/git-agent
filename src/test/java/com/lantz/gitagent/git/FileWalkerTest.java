@@ -93,4 +93,12 @@ class FileWalkerTest {
       dir.setReadable(true);
     }
   }
+
+  @Test
+  void onlySrcTestIsLeftOutAndOnlyJavaFilesComeBack() {
+    GitFixture.write(tree, "lib/test/T.java", "class T {}");
+    GitFixture.write(tree, "lib/odd.java/C.java", "class C {}");
+    assertThat(rel(FileWalker.resolveJavaFiles(tree, "lib")))
+        .containsExactly("lib/odd.java/C.java", "lib/test/T.java");
+  }
 }
