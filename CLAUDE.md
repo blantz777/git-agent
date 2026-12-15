@@ -1188,7 +1188,7 @@ whole files.
   `org.springframework.boot.health.contributor`. The Boot version of the apps create_app generates
   (`git-agent.create-app.spring-boot-version`, 4.2.0 since 2026-11-22) is set apart from git-agent's
   own; see "Generated apps on Spring Boot 4".
-- **LangChain4j BOM `1.24.0`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
+- **LangChain4j BOM `1.24.1`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `com.lantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
   All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
 - **`com.lantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (built on the official MCP Java SDK);
