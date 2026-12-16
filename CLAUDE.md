@@ -441,89 +441,80 @@ required; `baseName` optional (the planner suggests one, made free with `-2`, `-
 optional (the backend's `server.port` and the frontend's proxy target; default
 `git-agent.create-app.default-port`, 8180, since 8080 is the router's on defiant).
 
-Why it works the way it does (the 2026-11-12 company-admin run, where neither app built — see
-`Ai-router/documentation/pending/Claude_Code_Frontend_Design.md`):
+How it works, as rules. Each came from a run that failed without it; which run, and what
+happened, is in `docs/HISTORY.md` (not loaded here: read it when changing one of these).
 
 - **Contract.** A backend with a frontend gets one OpenAPI 3 contract (`openapi.yaml`, written by
   the planner, checked with SnakeYAML, one retry) in both repos and in every planner and coder
-  prompt, so paths and schemas agree (they didn't: `/employees` vs `/employee`).
+  prompt, so paths and schemas agree. With CRUD templates it gets the fixed CRUD endpoints
+  (`CreateAppTool.contractDescription`).
+- **CRUD from templates** (`create-app.crud-templates`, on). One planner call lists the
+  description's entities as JSON (`AppGenerator.domainModel`, `DomainModel`; one retry; on failure
+  the coder writes everything). git-agent writes the API's entity, enums, DTO, repository,
+  service, controller, error handler, seeder and tests (`CrudBackend`) and the web app's types,
+  client, pages, routes, styles and tests (`CrudWeb`). The coder writes only each entity's
+  `<Entity>Rules.check(before, after)`, extra endpoints, and extra pages listed in
+  `src/customRoutes.tsx` (`AppGenerator.rewritable`); a planned file that duplicates a templated
+  one is skipped (`crudCovers`). `CrudSampleTest` writes whole sample apps when `CRUD_SAMPLE_DIR`
+  is set.
 - **Context.** Each coder prompt has the declarations of every other file (Java members and
-  mapping annotations, TS exports, the start of config files) and the full text of as many files
-  as fit in 40,000 characters, those named in the task first. Before, later files saw only the
-  first ~40,000 characters of earlier ones, and names drifted.
-- **Paths per repo.** Every planner prompt says paths are relative to the repo root and the repo
-  holds only its own part; `AppGenerator.inRepo` drops a leading `<repoName>/` and leaves out
-  paths under `frontend/`, `backend/`, `web/`, `client/`, `ui/`, `server/`, `api/` or `mobile/`.
-  In the 2026-11-13 run the backend's files all went under `hr-payroll-tracker-api/` next to a
-  `frontend/` folder, Gradle found no build at the root, and all three repair rounds were spent
-  on "does not contain a Gradle build".
-- **Fixed package and build files** (backend). The Java package is `com.example.<name>`
-  (`AppGenerator.javaPackage`: the repo name without `-api`, letters and digits; `enhance_app`
-  uses the existing `*Application.java`'s package) and every prompt says where Java files go.
-  git-agent writes `build.gradle.kts` (Boot + dependency-management plugins, the Java toolchain,
-  web, validation, data-jpa, H2, test) and `settings.gradle.kts` itself (`starterFiles`); the coder
-  is told to use no other library, and a repair round may still edit them. In the second
-  2026-11-13 run the plan's folders said `commanitymanager` while half the classes declared
-  `companymanager` (101 compile errors), and a coder-written `filtering { }` block in
-  `build.gradle.kts` survived all three repair rounds.
-- **One file per answer.** `AppGenerator.singleFile` drops a leading `=== FILE:` line, cuts at a
-  later marker, and cuts a Java file at a second `package` line (the coder had written whole
-  classes twice). It also drops bare tag lines (and lone `<`/`>`) at either end of a non-markup
-  file: in run 3 the coder's own markup (`</parameter>`, `</antThinking>`, `</output>`) ended up
-  in two Java tests and two `.tsx` files, and javac stopped there. And it joins the code blocks of
-  one answer that share the largest block's language (`LlmText.codeJoined`): in run 4 the coder
-  split two files into an imports block and a body block, and keeping only the larger dropped
-  every import. Import-only blocks go first (after a `package` line): in run 5 the coder sent the
-  class, then the missing import in a block of its own, and joined in order it landed after the
-  class.
-- **Provided files.** git-agent writes the Gradle wrapper itself (its own, bundled from
-  `gradlew` + `gradle/wrapper` by `processResources` into `create-app/`), the contract, and the
-  build folders in `.gitignore`; the coder never writes these (`AppGenerator.PROVIDED`).
-- **Build and repair.** The app is built in its folder; on failure the planner reads the end of the
-  build output and lists files to fix, create or `DELETE`, and the coder rewrites each, up to
-  `repair-rounds` times. git-agent adds a "create class X" line for every javac `symbol: class X /
-  location: package <app package>` (run 4's planner never created two missing exception classes in
-  three rounds), and a round rewrites at most 10 files, new and build-output-named ones first
-  (`AppGenerator.focus`; run 4's third round rewrote 31 and fixed nothing). Every project file the
-  build output names (a path with a folder) also gets a repair line (`AppGenerator.namedFileLines`):
-  in run 5 the web planner's answer named no file git-agent could parse, the loop stopped after one
-  round, and tsc's errors in one page stayed. When every error line names a test file (the app's
-  code compiles), the planner is skipped: each failing test is repaired on its own with the full
-  text of the app files it refers to by name and the instruction to change the test, not the code
-  (`AppGenerator.errorFiles`, `isTestFile`, `codeUnderTest`); in run 6 both apps' code compiled but
-  their tests called methods and a constructor by other names or argument orders, and three planner
-  rounds rewrote the code instead. Before each round, a wrong Java import (javac "cannot find
-  symbol" / "package does not exist" on an `import a.b.C;` line) is corrected without a model when
-  `C` is in exactly one other package of the app's own sources or its test compile classpath (read
-  with a Gradle init script; `ImportFixer`): run 7's last API error imported `MockitoExtension` from
-  a Spring package. Each build is scored (`BuildScore`: setup/dependencies < app code doesn't compile
-  < only tests don't < later step < passed, then fewer error lines), and a round that makes the
-  score worse is undone (files written back, new ones deleted): run 7's third web round rewrote
-  `package.json` and turned 7 type errors into a failed install. A coder-written `.json` must parse
-  (`AppGenerator.checkedJson`: strict, a trailing comma removed if that fixes it; `tsconfig*.json`
-  may have comments) or the file isn't written. The report lists each build's score and first
-  errors under "Repair rounds:". Run 8 added: a top-level file counts as named when a line gives it
-  as a compiler location (`tsconfig.json(25,18):`; `AppGenerator.names`); a `tsconfig` reference to
-  a file tsc reports missing (TS6053) was dropped without a model (removed in git-agent#20);
-  a TypeScript/JavaScript answer that repeats the file (its first `import` line again after code) is
-  cut there (`singleFile`); and when a Gradle app's tests ran and failed, the failed tests (file,
-  test, first message line, first app stack frame) are read from `build/test-results` and added to
-  the build output the planner and coder see, and the score counts failed tests
-  (`BuildRepairs.withTestFailures`). Run 9 added: blank lines around a stray tag no longer keep it
-  (a test ended `}`, `</thinking>`, blank); a missing `@testing-library/dom` (the peer of React
-  Testing Library 16, which `--legacy-peer-deps` doesn't install) is added to `package.json` when tsc
-  says `@testing-library/react` doesn't export `screen`/`waitFor` (`BuildRepairs.testingLibraryDom`, removed in git-agent#20),
-  and the React notes name it; and a round that clears javac syntax errors isn't undone for the
-  errors they were hiding (`BuildScore.syntaxOnly`). Run 10 added: any `import` line after code in a TypeScript/JavaScript answer
-  starts another file and is cut (a vitest test had been appended to a page); the import fixer moves an
-  import of the app's own package only to another of its packages, never to a library class of the
-  same name; and a method javac reports missing on one of the app's classes gets a repair line on that
-  class (`AppGenerator.missingMethodLines`). Run 11 added: a TypeScript file's declarations list the members of its exported objects, interfaces, types, classes and enums and its props interfaces, and a stylesheet's are its class names (`AppGenerator.scriptOutline`, `cssOutline`; the pages had guessed the API client's method names and `App.tsx` every page's props); files are written in dependency order, types → API clients and utilities → hooks → components → pages → `App` → entry point, tests last (`AppGenerator.generationOrder`); and a coder answer is capped at `ollama.coder-num-predict` tokens (12000), so a looping answer stops instead of running into the 10-minute timeout (run 11 lost 30 minutes to three). Run 12 added: Java and Kotlin sources are ordered by package too, entities and DTOs → repositories, exceptions and config → services (interface before `Impl`) → controllers → seeders → the application class (`AppGenerator.jvmRank`; the plan's alphabetical order had every controller guess its service's method names); an exported TypeScript function's outline adds the keys of the object it returns (`returns { … }`, so pages see what a hook gives them); before a repair round's model calls, a package tsc can't find is added to `package.json` (`BuildRepairs.missingPackages`; same-scope version, a known one, else `latest`) and a React hook or React Router name used without an import gets one (`BuildRepairs.missingNamedImports`); a tool call the model writes out (`</parameter>`, `</invoke>` lines) is stripped from its answer (`LlmText.prose`; one leaked into `package.json`); and the React notes say interfaces are compile-time only and a catch variable is `unknown`. Run 13 added: redundant export statements at the end of a TypeScript file (a second default export, `export { X }` for an exported `X`) are dropped from every coder answer (`AppGenerator.tidyExports`; half of run 13's web errors); fixes without a model repeat within a round while they find something; npm's 404 on a package renames a known misspelling (`vitest-ui` → `@vitest/ui`) or removes it, and a version npm can't match becomes `latest` (`BuildRepairs.unknownPackages`); a Spring test reading the port under a bare `@SpringBootTest` gets `webEnvironment = RANDOM_PORT` (`BuildRepairs.randomPortTests`); and `repair-rounds` went from 3 to 5 (run 13's API compiled in round 3, leaving no round for its failing tests). Run 14 (web 2 errors, API 1 left) added: in a chained Java statement javac reports "')' or ',' expected" for, each `.call(…)` line that leaves parentheses open is closed (`BuildRepairs.unbalancedChainCalls`; javac names the statement's last line, so three model rounds rewrote the wrong one); invented Hamcrest matchers (`isString()`, `isList()`) become `instanceOf(…)` (`BuildRepairs.hamcrestMatchers`) and the Spring notes list the real ones; and a component rendered with children it doesn't take gets a repair line for its own file, found through the renderer's import (`AppGenerator.childrenPropLines`; five rounds rewrote `App.tsx` around `<MainLayout>`). Run 15 (web 1 error, API 11 failed tests) added: tsc's parse errors (TS1005 and the like) count as syntax-only, so fixing one and uncovering the type errors it hid is progress, not worse (`BuildScore.syntaxOnly`; three rounds that fixed `main.tsx` were undone); with Hibernate creating the tables, a `data.sql` and no `schema.sql`, `application.properties` gets `spring.jpa.defer-datasource-initialization=true` (`BuildRepairs.deferredDataSql`; the context failed on "Table not found"); a `@RestControllerAdvice` whose catch-all `@ExceptionHandler(Exception.class)` would turn the services' `ResponseStatusException`s into 500s gets a handler that keeps their status (`BuildRepairs.responseStatusHandler`); a failed test's line ends with the root `Caused by:` of its stack trace (`BuildRepairs.testFailures`; "Failed to load ApplicationContext" alone hid it); and the Spring notes say a controller test's mock throws what the service throws and stubs only what it uses. Run 16 (web 3 errors, API 47 failed tests) added: when tsc says a value from `const x = await f(…)` doesn't fit and the imported `f` is declared to return exactly that type, `f`'s file gets a repair line (`AppGenerator.returnTypeLines`; four rounds rewrote a page while `departmentService.ts` declared the wrong return type); a root cause keeps the lines its message continues on, up to 600 characters (`BuildRepairs.rootCause`; Spring's "Ambiguous mapping" names both beans on later lines); a non-public controller class written into another class's file is removed when Spring reports its mapping as ambiguous (`BuildRepairs.duplicateMappingClasses`); a `@SpringBootTest` that autowires `MockMvc` gets `@AutoConfigureMockMvc` (`BuildRepairs.autoConfiguredMockMvc`); and the Spring notes say tests check a `ResponseStatusException`'s status, not its text, and verify the repository method the service really calls. Run 17 (web passed in round 2; API 36 failed tests) added Mockito repairs (`MockitoRepairs`): stubs Mockito reports as unnecessary are deleted from the test method, or marked `lenient()` in shared setup (`unnecessaryStubs`; the failed-test line now names where, from Mockito's message); a mocked call mixing a raw value with a matcher gets `eq(…)`, and a `MockMvc` test stubbing with a request object whose class has no `equals` uses `any(Type.class)` (`argumentMatchers`; the controller sees a copy read from JSON, so the stub never matched and the body was empty); a service test failing on a 404 from an `orElseThrow` gets a repair line naming the lookup it didn't stub (`unstubbedLookupLines`; a round rewrote the services instead and broke them). A failed test's message keeps the lines after a first line ending in ":" (`BuildRepairs.summary`: Mockito's "Wanted but not invoked" names the calls made), and `HttpStatus x = e.getStatusCode()` becomes `HttpStatus.valueOf(….value())` (`BuildRepairs.httpStatusCodes`). On run 17's API these took 36 failures to 15. Run 18 (web passed in round 3; API 2 errors) added: a file the coder answers with nothing is asked for once more (`CreateAppTool`; `SalaryRecordServiceImpl.java` came back empty); and a class javac reports missing from the app's own package where it's used unqualified ("location: class FooServiceTest") gets a create line when its name is an app class's (`…Impl`, `…Service`, `…Controller`, …) and no file declares it, which also stops the round being tests-only (`AppGenerator.missingClassLines`; five tests-only rounds rewrote the tests around the missing service). Run 19 (web 34 errors, API 1 error) added: javac's "')' or ',' expected" counts as a syntax error, so the errors fixing it uncovers are progress (`BuildScore.syntaxOnly`; three rounds that closed a test's missing ")" were undone); and a Java or script answer that is one line ending in ":" ("Here's the corrected file:" and no code) counts as empty, so the file keeps its content (`AppGenerator.singleFile`; it replaced `EmployeeForm.tsx`). Run 20 (web 3 errors, API 10 failed tests) added: an `@InjectMocks` field with an initializer (`= new FooServiceImpl(repo, …)`, run before the mocks exist) is declared as that class and left to Mockito (`MockitoRepairs.injectMocksInitializers`); a failed test's line names the calls the code made when Mockito says "Wanted but not invoked" (`BuildRepairs.unwantedCalls`), and a verify of `deleteById` where the code called only the namesake `delete` verifies that with `any()` arguments and drops its `doNothing()` stub (`MockitoRepairs.unwantedVerifies`; on a copy of run 20's API these two took 10 failed tests to none); and a script answer's closer lines after its last top-level `}` are dropped (`AppGenerator.withoutTrailingClosers`; answers repeated `</div>`, `);`, `}` once or for thousands of lines). Run 21 (web 4 errors, API 12 test compile errors) added: a class javac can't find with no import gets one: the app's one class of that name, else a JDK class (`java.util`, `java.time`, …), else the one library class (`ImportFixer.missingImports`; a service test lacked `Optional`, two repositories and `ResponseStatusException`, and three rounds created a `ResponseStatusException` class in the service package instead); `when(mock.voidMethod(…)).thenThrow(e)` (javac: "'void' type not allowed here") becomes `doThrow(e).when(mock).voidMethod(…)` (`MockitoRepairs.voidStubs`); and a page awaiting a hook function that returns nothing gets a repair line for the hook's file (`AppGenerator.returnTypeLines` via `hookFile`). Run 22 (web 3 errors, API 20 failed tests, all after the last round) added: when the last round leaves the build failing, the fixes without a model run once more (`AppGenerator.withoutModel`; the last round's tests lacked `@AutoConfigureMockMvc`, which `autoConfiguredMockMvc` adds, but no round followed); a Vite app tsc fails on `import.meta.env` or a CSS or image import gets `src/vite-env.d.ts` with the `vite/client` reference, or the reference put first in its own (`BuildRepairs.viteClientTypes`; the coder's replacement was 580 lines that didn't parse); and a package Node can't find while loading `vite.config.ts` ("Cannot find package '@vitejs/plugin-react'") is added to `package.json` like one tsc can't find (`BuildRepairs.missingPackages`). Run 23 (web 1 error hiding 153, API 4 test compile errors) added: a build whose tests ran is never scored as setup (`BuildScore.of`; Hibernate's "Could not resolve attribute" matched the setup pattern, so three rounds that made the tests compile were undone); a derived `findByXId` or a `@Query`'s `alias.xId` that Hibernate can't resolve, where the entity has a relation `x`, queries `x.id` (`BuildRepairs.relationIdQueries`); `jsonPath(…).value(n, delta)` loses the delta (`jsonPathDeltas`); a tsconfig with non-relative `paths` and no `baseUrl` gets `"baseUrl": "."` (`tsconfigBaseUrl`); top-level `void name;` lines are dropped from every script answer and file (`withoutVoidLines`, `voidLines`; 40 errors); tsc lacking jest-dom matchers gets `import '@testing-library/jest-dom/vitest'` in the config's `setupFiles` file, written when missing (`jestDomMatchers`); `vite.config.ts` using `path` or `__dirname` gets `@types/node` (`nodeTypes`); and a test whose `vi.mocked(api)` members lack mock methods gets `vi.mocked(api, true)` (`deepMocked`). On copies of run 23's apps, the API passed and the web went from 153 errors to 47. Run 24 (web 1 error, API 8 test compile errors) added: Vite's 'Could not resolve "./A.css"' is scored after compiling, not as setup (`BuildScore`; three rounds that made tsc pass were undone), and a relative stylesheet import with no file gets an empty one (`BuildRepairs.missingStylesheets`); javac's "illegal character" counts as syntax, as does a cascade of errors all on one line (`BuildScore.syntaxOnly`); markdown notes a coder writes after the last top-level `}` are dropped from every Java and script answer and file (`AppGenerator.withoutTrailingProse`, `BuildRepairs.trailingProse`; a repair answer ended a test with "- **Stubbing discipline**" bullets and four rounds never got past them); `import static org.hamcrest.Matchers.*` beside a Mockito wildcard becomes imports of the matchers used (`hamcrestWildcard`; `any` was ambiguous); `ResponseStatusException.getStatus()` becomes `getStatusCode()` (`responseStatusGetStatus`), Jackson 3 imports become Jackson 2's (`jackson2Imports`), `jsonPath(…).isList()` becomes `isArray()`, and `voidStubs` handles BDD `given(…).willThrow(…)`. Repair rounds now rewrite files with `repairCoderChatModel`: the coder with thinking on and a 24000-token cap (`ollama.coder-repair-think`, `ollama.coder-repair-num-predict`); first-pass files keep the plain coder. On a copy of run 24's API these took 8 compile errors (hiding 13 more) to a build that compiles with 23 of 67 tests failing. Run 25 (the last before the restructured flow; web passed in round 5, API 1 failed test) added: a service test failing on a 404 thrown right after `if (!repo.existsById(…))` in the service gets `when(repo.existsById(any())).thenReturn(true)` as its first line, unless it already stubs that check (`MockitoRepairs.existenceStubs`; the test stubbed only `findById`); on a copy of run 25's API that made the build pass. Run 26 (the first of the flow above; 3 h 16 m; API passed with 87 tests, web compiled with 13 of 54 tests failing in one file) added: a vitest spy expecting `/api/items` where the service passes `/items` to a client that adds `/api` drops that prefix from the test's `toHaveBeenCalledWith` paths, when every mismatch vitest shows in the file is the same leading segment (`BuildRepairs.calledPathPrefixes`; on a copy of run 26's web all 54 tests then pass); and the repair coder caps its answer at 12000 tokens, isn't retried, and falls back to the plain coder when its call fails (`fixFile`; four thinking repairs ran into the 10-minute timeout, each retried twice, about two hours lost). Run 27 (4 h 4 m; API passed, web compiled with 51 tests failing) added: where the code calls its client with `/api/items` though a file of the app sets `'/api'` as the client's base (so requests go to `/api/api/items`), the modules the failing test imports lose that prefix from their path literals, when every mismatch vitest shows for that test is the same leading segment (`BuildRepairs.doubledPathPrefixes`; two of four services); and the React scaffold's `src/setupTests.ts` stubs jsdom's missing `ResizeObserver`, `IntersectionObserver`, `matchMedia` and `scrollTo` (16 tests failed on `ResizeObserver`). On a copy of run 27's web these took 51 failures to 11, all tests that mock one `fetch` response and call twice. Run 28 (2 h 21 m; neither built: the web's route table was a `.ts` file with JSX, and the API had a service test written into the controller test's file) added: a `.ts` file tsc can't parse that has JSX is renamed `.tsx` (`BuildRepairs.jsxInTs`; a fix's changes can now map a path to `null`, which `writeFiles` deletes); `export const P = P;` after `export function P` is dropped from every answer (`AppGenerator.tidyExports`; 66 errors); a name imported from a module that doesn't export it, when exactly one app file does, is imported from that file (`misplacedNamedImports`; the route table took every page from the list page); a test class is renamed after its file (`testClassNames`); a decimal `jsonPath(…, is(2000000.0))` or `closeTo(…)` becomes `jsonPath(…).value(…)`, which converts the JSON number (`jsonPathNumbers`; a whole `BigDecimal` is written as an integer); and a failing test using `java.time` with its own `new ObjectMapper()` or standalone `MockMvc` reads and writes ISO dates (`javaTimeJson`). On copies of run 28's apps these took the API from 16 failed tests to 5 and the web from 14 errors (hiding 83) to 10. Run 29 added (API clean; web compiled with 8 failing tests): a custom hook's function parameter listed in a dependency array moves into a ref (`BuildRepairs.unstableHookCallbacks`; an inline fetcher re-ran `useApiData` forever and the page never left "loading"); a test file vitest found no suite in and with no test call is removed (`emptyTestSuites`; a cut-off file of mocks); a test rendering a `useParams` page bare in a `MemoryRouter` renders it on the app's own parameterized route (`routeParamsInTests`); `getByRole('alert'|'status', { name })` in a test that failed on it becomes `getByText(…, { selector })` (`alertNames`; those roles take no name from their text); and the React notes state all three. On a copy, run 29's web tests went from 8 failures to 2 (both real logic). Run 30 (new planner names; API clean again; web compiled with 12 failing tests and 4 empty test files) found two older faults: the build output the repairs read was only its last 80 lines, which in a vitest run are one Testing Library DOM dump, so no fix or coder saw a failure's name or message (`BuildVerifier.condense` now keeps up to 60 failure lines from before the tail, and create_app builds run with `NO_COLOR`, `COLORS=false` and `DEBUG_PRINT_LIMIT=1500`, `AppGenerator.QUIET_TEST_OUTPUT`); and `singleFile` cut a test at its first `import` after a `vi.mock` call as if a second copy of the file began there (four of seven tests lost; in a test only a repeated import starts a copy now). Also: `getByText('X')` that found several elements becomes `getByRole('button', { name })` on a line that clicks or names a button, else `getAllByText(…)[0]` (`BuildRepairs.ambiguousTextQueries`). On a copy, run 30's web tests went from 12 failures and 4 empty files to 5 failures. Run 31 (API clean; web compiled with 1 of 135 tests failing): a failing test whose mock resolves through `setTimeout(…, 1000)` or longer never shows up in a `waitFor`, which gives up at 1000 ms, so those delays become 50 ms (`BuildRepairs.slowTestTimers`), and the React notes say so. On a copy, that made run 31 build clean: both apps, all tests. Run 32 (the last without coverage gates; web 2 errors, API 1 failed test) added: merge-conflict marker lines are dropped from every Java and script answer and file, keeping the part after `=======` in a `<<<<<<<` block (`BuildRepairs.withoutConflictMarkers`, `conflictMarkers`; a lone `=======` in a hook stopped tsc, and all five rounds' edits tripped over it); and a service whose failing test stubs `repo.save(…)` with a return value keeps that value, `entity = repo.save(entity);` (`MockitoRepairs.discardedSaves`; the test saw the unsaved entity's null id). On a copy, run 32's API then passed and its web was down to one missing `}`. Run 33 (library app, the first with coverage gates; 4 h 17 m; API passed, gate included; web compiled but `vite build` failed) added: a stylesheet a script imports as an object (`import styles from './Header.css'`, which Vite gives no default export) becomes a CSS module: the import names `Header.module.css` and the file is renamed, or copied when another file still imports it plainly (`BuildRepairs.cssModuleImports`; 18 files); the React scaffold's Vitest keeps CSS-module class names as written (`css.modules.classNameStrategy: 'non-scoped'`), since tests assert them; and the React notes say so. On a copy these took the web from a failed `vite build` to 223 of 256 tests passing (33 failures in test and page logic, for the repair rounds). Run 34 (event ticketing; 6 h 37 m; web 12 failing tests, API 7) added: vitest messages are tied to their test file from the summary list (`❯ path (n tests | m failed)`, `×`, `→`) as well as the detailed `FAIL path >` block (`BuildRepairs.vitestMessages`, now used by `ambiguousTextQueries` and `alertNames`; seven VenueDetailPage tests' "Found multiple elements" came only in the summary, and no fix saw them in five rounds); and a test Mockito fails with "Wanted 2 times: But was 1 time" verifies the count the code makes (`MockitoRepairs.invocationCounts`; the last rounds traded "wanted 1, was 2" for "wanted 2, was 1" by rewriting the test and the service in turn). Its Alert tests failed on hashed CSS-module class names, which run 33's scaffold change already covers. Run 35 (warehouse inventory; 6 h 59 m; web 57 failing tests, API 7 syntax errors) added: Java types pasted after a file's own, each from its `package` line, move to files of their own, or are dropped where the type has its file (`BuildRepairs.concatenatedJavaTypes`; a repair rewrote `ProductServiceImpl.java` with four DTO records after the class, and all five rounds were undone); vitest builds are scored by failed tests (`Tests  N failed`), not error lines, and the condensed output always keeps the test summaries (`BuildScore.of`, `BuildVerifier.condense`; vitest prints its summary on stdout, before the failures on stderr, so 57 failures and 10 both scored "11 error lines"); and repairs stop after `create-app.stall-rounds` (2) rounds in a row that didn't improve the build (`BuildScore.progressedFrom`; the web's last four rounds took over two hours and ended where they began). Run 36 (workout log; 4 h 29 m; web stopped at a stylesheet, API 2 failing tests) added: a build that fails before any test runs (bundling, a stylesheet, or no known cause) is its own stage, below one whose tests ran (`BuildScore.BUNDLE`; fixing `FormInput.module.css` let 104 failing tests run, which scored as worse than the bundler's 3 error lines, so the round was undone and the stall stop ended the repairs); a stylesheet rule's opening line written twice in a row, leaving the braces unclosed, loses the repeat (`BuildRepairs.doubledCssOpeners`); fully qualified Mockito matchers (`org.mockito.ArgumentMatchers.any(…)`) count as matchers, and `eq(…)` around a matcher is removed (`MockitoRepairs.argumentMatchers`; our own `eq(…)` fix had wrapped one); and a void method's `doThrow(…).when(mock).m(…)` gets the same request-object and `eq(…)` handling as `when(mock.m(…))`. On copies, run 36's API then passed with its coverage gate, and its web bundled with 104 of 322 tests failing, for the model repair rounds. For speed (run 36 took 4 h 29 m; ultra64's Ollama serves the coder one request at a time, about 29 tokens/s, so time is tokens): test prompts ask for at most `AppGenerator.MAX_TESTS_PER_FILE` (6) tests per file, each running a different branch (run 36's web had 357 tests, ~67k tokens, 104 failing); the React notes keep styles short, one `src/index.css` under 120 lines and a module under 40 lines only where needed (its 15 stylesheets were ~47k tokens, more than the code); an edit-repair answer that is really the whole file (no edit blocks, at least 60% of the file's lines) is used instead of being asked for again (`AppGenerator.wholeFileAnswer`; about an hour of run 36's API repairs); and no repair round starts after `create-app.repair-minutes` (60) from the app's first build. Run 37 (vet clinic; 3 h 15 m; API passed with its gate; web 36 → 14 failing tests over five tests-only rounds of one or two files each) added: a test file vitest names as failing (`FAIL  path >`, `❯ path (n tests | m failed)`) counts as an error file even without the word "error" (`AppGenerator.errorFiles`; on run 37's last output 7 failing test files instead of 1). Run 38 (run 36's fitness spec again; 1 h 51 m against 4 h 29 m; web stopped at 5 parse errors, API passed its tests at 70% coverage of an 80% gate) added: a TypeScript or Java build whose error lines are all parse errors counts as syntax-only however many there are, not only the three shown (`BuildScore.allSyntax`; a round fixed five TS1005/TS1128 errors on five lines and showed six type errors, and both such rounds were undone as worse); and the scaffold's JaCoCo report prints a `COVERAGE <path> missed N of M lines` line per class (top 8), which with Vitest's coverage table lets a coverage round extend the existing tests of the least-covered files once every file has a test (`CoverageGate.underCovered`; every class had a test, so the round found "no file to change"). Run 39 (meal planner; 3 h 23 m; web passed with its coverage gate after two tests-only rounds; API stopped on the 60-minute repair budget with 2 failing tests) added: a failing test that calls a service method checking `repo.existsById(id)` and never `findById` stubs and verifies that check (`Optional.of(…)` → `true`, `Optional.empty()` → `false`), and verifies `deleteById(id)` instead of `delete(x)` where the method deletes by id (`MockitoRepairs.existenceLookups`; two delete tests written for `findById` + `delete` failed through three rounds of ten files each); and `existenceStubs` also takes an app's own `…NotFound…Exception`, not only `ResponseStatusException: 404`. On a copy, run 39's API then passed with its gate. After run 40 (4 h 44 m, both apps failing; since coverage gates no run had both apps clean), create_app writes each entity's CRUD from templates (`create-app.crud-templates`, on): one planner call lists the description's entities as JSON (`AppGenerator.domainModel`, `DomainModel`: typed fields, enums, references, required/unique/positive/notPast; one retry naming the problem; on failure the coder writes everything as before), and git-agent writes the API's entity, enums, DTO, repository, service, controller, error handler, seeder and their tests (`CrudBackend`) and the web app's types, API client and modules, list/form/detail pages, routes, styles and their tests (`CrudWeb`). The coder writes only each entity's `<Entity>Rules.check(before, after)` (called before every save) and extra endpoints, and extra pages listed in `src/customRoutes.tsx`; those two templated files are rewritable (`AppGenerator.rewritable`), and a planned file that duplicates a templated one by name (or with `Impl`) is skipped (`AppGenerator.crudCovers`). The contract prompt gets the fixed CRUD endpoints (`CreateAppTool.contractDescription`). `CrudSampleTest` writes whole sample apps when `CRUD_SAMPLE_DIR` is set; built for real, the task-tracker, meal-planner and every-field-type samples all pass (API 60–79 tests at 97% lines, web 43–91 tests at 99%). Run 41 (task tracker, the first with templates; 1 h 39 m against run 40's 4 h 44 m on the same spec; web passed after one round fixing the coder's `customRoutes.tsx`; API 3 failing tests, all in the coder's progress endpoint, when the 60-minute budget ran out after two rounds) added: Gradle's failed tests (`FAILED path test(): …AssertionError`) count as error files unless the context failed to load (`AppGenerator.errorFiles`; they never say "error" as a word, so the round asked the planner instead of repairing the tests); a repair round leaves git-agent's own templated and scaffold sources alone unless the build names them in an error (`AppGenerator.templated`, `withoutTemplated`; the planner had rewritten the application class, the seeder, a service and two rules for three failing tests); and a `closeTo` jsonPath check reads the value as a `Double` (`value(closeTo(…), Double.class)`, `BuildRepairs.jsonPathNumbers`; a whole `BigDecimal` is JSON `0` or `1`, an Integer). On a copy these left run 41's API one test where the test and the code disagree. A build still failing is committed tagged `[does-not-compile]`, with the
-  output in the report. npm runs with `--ignore-scripts`, since the packages are the model's
-  choice; the build itself still runs generated code (Gradle scripts, Vite config), as every
-  git-agent build check does: in the sandbox VM when `git-agent.sandbox.enabled` (see "Sandbox").
-  Since git-agent#12 a repair adds an npm package only from `create-app.npm-allowlist`, at its
-  pinned version (the `latest` and same-scope fallbacks of runs 12 and 13 are gone).
+  mapping annotations; TypeScript exports with their members, props and returned keys,
+  `AppGenerator.scriptOutline`; a stylesheet's class names, `cssOutline`) and the full text of as
+  many files as fit in 40,000 characters, those named in the task first.
+- **Order.** Files are written in dependency order (`AppGenerator.generationOrder`: types → API
+  clients and utilities → hooks → components → pages → `App` → entry point, tests last; Java by
+  package, `jvmRank`: entities and DTOs → repositories, exceptions, config → services →
+  controllers → seeders → the application class).
+- **Paths per repo.** Planner prompts say paths are relative to the repo root; `AppGenerator.inRepo`
+  drops a leading `<repoName>/` and leaves out paths under `frontend/`, `backend/`, `web/`,
+  `client/`, `ui/`, `server/`, `api/` or `mobile/`.
+- **Fixed package and build files** (backend). The package is `com.example.<name>`
+  (`AppGenerator.javaPackage`; `enhance_app` uses the existing `*Application.java`'s). git-agent
+  writes `build.gradle.kts` and `settings.gradle.kts` (`starterFiles`), the Gradle wrapper, the
+  contract and `.gitignore` (`AppGenerator.PROVIDED`); the coder is told to use no other library.
+- **One file per answer** (`AppGenerator.singleFile`). It drops a leading `=== FILE:` line, cuts
+  at a later marker, a second `package` line or a repeated import (a second copy of the file),
+  drops stray tag lines, written-out tool calls (`LlmText.prose`), trailing prose and closers
+  (`withoutTrailingProse`, `withoutTrailingClosers`), `void name;` lines, merge-conflict markers
+  and redundant exports (`tidyExports`), and joins the code blocks of one answer
+  (`LlmText.codeJoined`, import-only blocks first). An answer that is one line ending in ":"
+  counts as empty and the file keeps its content; an empty answer is asked for once more. A
+  coder-written `.json` must parse (`checkedJson`) or isn't written. A coder answer is capped at
+  `ollama.coder-num-predict` tokens.
+- **Build output.** `BuildVerifier.condense` keeps up to 60 failure lines from before the tail and
+  always the test summaries; create_app builds run with `AppGenerator.QUIET_TEST_OUTPUT`. A Gradle
+  app's failed tests (file, test, message, root `Caused by:`, first app frame) are read from
+  `build/test-results` and added (`BuildRepairs.withTestFailures`); Vitest messages are tied to
+  their test file (`BuildRepairs.vitestMessages`).
+- **Score** (`BuildScore`). setup/dependencies < app code doesn't compile < only tests don't <
+  fails before any test runs (`BUNDLE`) < tests ran < passed; then fewer error lines, or for Vitest
+  fewer failed tests. A round that makes the score worse is undone. Parse errors, and a javac
+  error on an `import` line, count as hiding the rest (`syntaxOnly`, `allSyntax`, `hidesRest`), so
+  fixing one and uncovering more is progress. A build whose tests ran is never scored as setup.
+- **Repair rounds.** The planner reads the build output and lists files to fix, create or
+  `DELETE`; the coder rewrites each. git-agent adds repair lines of its own: every project file
+  the output names (`namedFileLines`), a missing class or method of the app (`missingClassLines`,
+  `missingMethodLines`), a component given children it doesn't take (`childrenPropLines`), a
+  function declared with the wrong return type (`returnTypeLines`). A round rewrites at most 10
+  files, new and named ones first (`AppGenerator.focus`), and leaves git-agent's own templated and
+  scaffold sources alone unless an error names them (`withoutTemplated`). When only test files
+  fail (`errorFiles`, `isTestFile`), the planner is skipped and each test is repaired with the
+  code it refers to (`codeUnderTest`), changing the test, not the code. Repairs use
+  `repairCoderChatModel` (thinking on, `ollama.coder-repair-num-predict`; not retried, falls back
+  to the plain coder, `fixFile`); an edit answer that is really the whole file is used as it is
+  (`wholeFileAnswer`).
+- **When repairs stop.** After `repair-rounds` (5), after `create-app.stall-rounds` (2) rounds in
+  a row without progress (`BuildScore.progressedFrom`), or `create-app.repair-minutes` (60) after
+  the app's first build. The fixes without a model then run once more (`withoutModel`). A build
+  still failing is committed tagged `[does-not-compile]`, with the output in the report.
+- **Tests and coverage.** Test prompts ask for at most `AppGenerator.MAX_TESTS_PER_FILE` tests
+  per file. The scaffold's JaCoCo report prints `COVERAGE <path> missed N of M lines` per class,
+  which with Vitest's table lets a coverage round extend the tests of the least-covered files
+  (`CoverageGate.underCovered`).
+- **npm.** Runs with `--ignore-scripts`, since the packages are the model's choice; the build
+  itself still runs generated code (Gradle scripts, Vite config), in the sandbox VM when
+  `git-agent.sandbox.enabled` (see "Sandbox"). A repair adds an npm package only from
+  `create-app.npm-allowlist`, at its pinned version.
 
 **Templates and repair counts (git-agent#20).** The fixed files `CrudWeb` and `CrudMobile` write
 whole (the API client, format helpers, styles, the mobile form and list components, their tests)
@@ -538,9 +529,11 @@ repair-plan hint, not a repair). Kept: `ImportFixer`, `missingPackages` and `unk
 driven by the classpath and the npm allowlist, not one failure) and the eight that fired:
 `trailingProse`, `cssModuleImports`, `jsxInTs`, `misplacedNamedImports`, `jsonPathNumbers`,
 `routeParamsInTests`, `ambiguousTextQueries`; since git-agent#28 also `missingStarters`, and since
-run 86 `overloadedBodyStubs`; run 95 brought back `missingStylesheets`, which now points an import at the app's one stylesheet of that name before writing an empty one (the coder wrote `src/CoursesSeatsPage.module.css` for `src/pages/CoursesSeatsPage.tsx`; a repair round went on it). Run 95 also had a repair answer with its edit markers spaced out (`< < < < < < SEARCH`), so no block was read; `EditBlocks` now allows spaces between the marker characters. The run-by-run narrative above still names removed
-repairs; any `BuildRepairs`/`MockitoRepairs` method it names that isn't in this list is gone. A
-failure they used to fix now goes to the model's repair rounds.
+run 86 `overloadedBodyStubs`; run 95 brought back `missingStylesheets`, which points an import at
+the app's one stylesheet of that name before writing an empty one. `EditBlocks` allows spaces
+between an edit marker's characters. `docs/HISTORY.md` names many removed repairs: a
+`BuildRepairs`/`MockitoRepairs` method it names that isn't in this list is gone, and a
+failure it used to fix now goes to the model's repair rounds.
 
 **Optional dependencies (git-agent#28, 2026-11-29).** A missing Spring Boot starter isn't a
 compile error: run 83's API compiled and every context test failed on "No qualifying bean of type
@@ -566,66 +559,25 @@ the leading `/api` of a path passed to the core client's `request` removed (`App
 client (`templates/web/client.ts`) throws on a path that repeats its base, so a test with the real
 client fails loudly.
 
-**LLM calls and stalled test repairs (run 86, 2026-11-30).** Run 86's résumé API failed 2 of 38
-tests when the repair budget ran out. Its tests stubbed `RestClient`'s `body(any())`, which binds
-to another overload than the service's `body(map)`, so Mockito's strict stubs threw and the
-service's catch-all reported a 502. Behind that, the service read the résumé's fields from the
-chat-completions envelope instead of `choices[0].message.content`, which the test-only rounds
-could never fix. Now:
-- a backend whose description calls a chat completions API or an LLM (`LlmClient.wanted`) gets
-  `<package>.llm.ChatCompletionsClient` and its `MockRestServiceServer` test from
-  `templates/backend/llm/` (`Spec.llmClient`, set by create_app). The notes tell the coder to
-  make it a `@Bean`, call it for every completion, parse the text it returns, and mock it, never
-  `RestClient`, in tests. enhance_app doesn't add it;
-- after a tests-only round that didn't improve the build, the next one also gets a repair line
-  for each main source file a failed test's first app frame is in (`codeFrameLines`): fix the
-  code if the tests are right about it;
-- a test repair whose output has Mockito's "Strict stubbing argument mismatch" gets a hint
-  (`stubbingHint`), and the model-free `overloadedBodyStubs` rewrites `.body(any())` to
-  `.body(any(Object.class))` on that mismatch.
-
-On a copy of run 86's API, the stub fix and unwrapping the content passed all 38 tests and the
-coverage gate.
-
-**Failing test cases (run 87, 2026-11-30).** Run 87's API passed with the LLM client, but both
-frontends failed. The web app was 19 coverage points short: twice a coverage round's one new
-test file had a few failing cases among passing ones, and the whole file was undone. The mobile
-app's tests looked for text the components don't show ("Résumé exceeds…" against "Résumé text
-exceeds ${MAX_RESUME}…"). Now (`tools/FailingCases`):
-- a coverage round that made the build worse, and that dropping whole failing files didn't save,
-  drops just the failing cases (Vitest `×`/`FAIL … >`, Jest `●`/`✕`, JUnit `Foo.bar()`) from its
-  new test files and tries again; a file left with no test is left out;
-- a repair's build output gets a hint for each "Unable to find an element with (the) text" (up
-  to 5): the closest string, template or JSX text in the app's non-test JS/TS files
-  (`missingTextHint`).
-
-**Unfixed test cases (run 89, 2026-11-30).** Run 89's web app and API passed; the mobile app
-failed on one Jest case that waited on a promise it never resolved (5 s timeout), and two
-tests-only rounds couldn't fix it. Now, once the rounds stop with only test files failing,
-`dropUnfixedCases` drops the failing cases (`FailingCases`) and keeps that only if the build then
-passes, coverage gate included; the report says which ("after round N: dropped …").
-`git-agent.create-app.drop-failing-tests` (default true) turns it off.
-Run 90 (web passed through this, dropping 2 cases): the mobile suite failed to run, naming no
-case, so a failing test file that can't be pruned is deleted, again kept only if the build passes.
-That suite had mocked all of react-native to stub Share (run 87's broken Share mock too): the
-mobile notes (`CrudMobile`) say never `jest.mock('react-native')`, spy on the one API, and a test
-repair whose output has `TurboModuleRegistry.getEnforcing` or "mockResolvedValue is not a
-function" gets `RN_MOCK_HINT` (`stubbingHint`).
-Run 91 (meeting notes, a new spec): the web app's one failing case wasn't dropped, because the
-output also named two passing test files in stderr `act(...)` warnings and the run-90 rule deleted
-them, so coverage fell and the trial failed. A file is now deleted only when no failing case is
-named at all; a file whose cases all pass is left alone. The API never declared the client a bean
-(`NoSuchBeanDefinitionException` in every context test, four tests-only rounds): `LlmClient` now
-also writes `<package>.llm.LlmClientConfig`, a `@Bean` from `@Value("${<prefix>.base-url:…}")`,
-`.model`, `.timeout`, with the prefix and defaults read from the description ("property
-meetings.llm.base-url (default …)", "a request timeout of 3 minutes"; else `app.llm`, localhost,
-`default`, PT2M), and the notes tell the coder to declare no other.
-Run 92 (habit tracker, web + mobile + API): web and mobile passed (mobile via the file drop). The
-API's only error was `import java.time.temporal.IsoWeeks` (no such class); javac stops at an
-unresolvable import, so both rounds that removed it showed the eight errors it had hidden and were
-undone as "worse". `BuildScore.hidesRest` now counts a javac error whose next line is an `import`
-like a parse error (`allSyntax`), so fixing it is progress (`worseThan`, `progressedFrom`). tsc
-keeps checking past a missing module, so only `.java` errors qualify.
+**After the model's repairs (runs 86 to 92; the story is in `docs/HISTORY.md`).**
+- **LLM client.** A backend whose description calls a chat completions API or an LLM
+  (`LlmClient.wanted`) gets `<package>.llm.ChatCompletionsClient`, its `MockRestServiceServer`
+  test (`templates/backend/llm/`, `Spec.llmClient`) and `<package>.llm.LlmClientConfig`, a
+  `@Bean` from `@Value("${<prefix>.base-url:…}")`, `.model`, `.timeout` (prefix and defaults read
+  from the description; else `app.llm`, localhost, `default`, PT2M). The notes tell the coder to
+  call it for every completion, declare no other, and mock it, never `RestClient`, in tests.
+  enhance_app doesn't add it.
+- **Stalled test repairs.** After a tests-only round that didn't improve the build, the next one
+  also gets a repair line for each main source file a failed test's first app frame is in
+  (`codeFrameLines`). A test repair gets hints: Mockito's "Strict stubbing argument mismatch"
+  and a react-native mocked whole (`stubbingHint`, `RN_MOCK_HINT`), and for "Unable to find an
+  element with the text" the closest text in the app (`missingTextHint`).
+- **Failing cases** (`tools/FailingCases`). A coverage round that made the build worse, and that
+  dropping whole failing files didn't save, drops just the failing cases from its new test files
+  and tries again. Once the rounds stop with only test files failing, `dropUnfixedCases` drops
+  the failing cases, or deletes a test file when no failing case is named at all, and keeps that
+  only if the build then passes, coverage gate included; the report says which.
+  `git-agent.create-app.drop-failing-tests` (default true) turns it off.
 
 **Prompts (git-agent#20).** The model prompts that were Java string constants (18: the review
 pipeline's coder and critics, generate_with_plan's sanity and acceptance checks, create_app's
