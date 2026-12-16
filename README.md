@@ -198,6 +198,12 @@ git-agent directly from Claude Code instead, add it to `~/.claude.json`:
 }
 ```
 
+`/mcp` answers the machine git-agent runs on only (`McpGate`, cluster-build#44): the router there,
+and Claude Code on defiant itself. Anything else on the home network gets 403; a machine that is to
+call the tools directly is named by its address in `git-agent.mcp.callers` (commas between). A
+request whose `Host` is not one of `cluster.web.hosts` (cluster.properties), or whose `Origin` is
+another site, gets 421 on every path.
+
 `timeout` is in milliseconds. `deep_code_review`, `create_app`, and `generate_with_plan` with
 multiple rework cycles can run for many minutes — set it generously.
 
