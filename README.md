@@ -200,7 +200,9 @@ git-agent directly from Claude Code instead, add it to `~/.claude.json`:
 
 `/mcp` answers the machine git-agent runs on only (`McpGate`, cluster-build#44): the router there,
 and Claude Code on defiant itself. Anything else on the home network gets 403; a machine that is to
-call the tools directly is named by its address in `git-agent.mcp.callers` (commas between). A
+call the tools directly is named by its address in `git-agent.mcp.callers` (commas between), and
+the owner's other machines in `cluster.web.trusted` (cluster.properties, cluster-build#69) count as
+defiant itself here too. A
 request whose `Host` is not one of `cluster.web.hosts` (cluster.properties), or whose `Origin` is
 another site, gets 421 on every path.
 
