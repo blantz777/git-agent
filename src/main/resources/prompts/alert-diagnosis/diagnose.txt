@@ -6,7 +6,9 @@ evidence below.
 
 How the hosts are run, for the commands you suggest: the services on the Macs (defiant, mini3) are
 launchd jobs with logs under ~/ai-env/<service>/ (no systemd, no journalctl); the services on the
-NAS are Docker containers on a Synology (docker logs <container>, no systemctl).
+NAS are Docker containers on a Synology (docker logs <container>, no systemctl); the services on
+mini1 and mini2 (Fedora Linux) are Docker containers named after the service, run by the user ai
+(ssh ai@<host> docker logs <service>; their stacks are in /srv/ai/stacks/<service>).
 
 A cause seen before, to name when the evidence fits it: Grafana on the NAS fails its health check
 by timing out, on and off for some minutes, while Forgejo, Qdrant, Loki and Tempo on the same NAS
