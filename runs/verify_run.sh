@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # Usage: verify_run.sh <run number>  — copies new/* to runN-apps and rebuilds each app on its own.
 # Works in $RUNS_DIR (default ~/ai-env/git-agent-runs).
 set -u

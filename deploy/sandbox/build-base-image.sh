@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # Builds git-agent's build-sandbox base VM (git-agent#12) from a Cirrus Labs Ubuntu image:
 # JDK 27 + 21, Node 22, git, the "build" user (provision.sh), optionally warm Gradle/npm caches.
 # Each build git-agent runs clones this VM, so it is built once and rebuilt when the toolchains

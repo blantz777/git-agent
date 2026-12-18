@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # Usage: queue_runs.sh <first run number> <spec...>
 # Submits every spec at once (git-agent's run queue orders them), then saves the apps.
 # Outputs go to $RUNS_DIR (default ~/ai-env/git-agent-runs): reports/runN.*, apps/queueN/.

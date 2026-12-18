@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # Proves the build sandbox (git-agent#12) the way git-agent uses it (TartSandbox): clone the base
 # image, run it with Softnet and only DIR shared, run COMMAND in DIR as the "build" user, stop and
 # delete the clone. Then, in the same VM, checks what the build can't reach. Prints the timings.

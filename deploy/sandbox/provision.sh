@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # Provisions git-agent's build sandbox image (git-agent#12). Runs as root INSIDE the Linux guest,
 # started by build-base-image.sh; never on the host. Installs what the generated apps and the ai
 # repos build with, and nothing that is a credential:
