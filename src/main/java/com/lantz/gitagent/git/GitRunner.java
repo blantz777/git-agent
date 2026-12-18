@@ -85,9 +85,18 @@ public class GitRunner {
     return result;
   }
 
+  /**
+   * Config on every git call. A clone a build has written to is untrusted: a hook in its {@code
+   * .git/hooks} or a {@code core.fsmonitor} line in its {@code .git/config} would otherwise run on
+   * this host with its privileges (git-agent#32).
+   */
+  static final List<String> SAFE_CONFIG =
+      List.of("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false");
+
   private ProcessRunner.Result execute(File workDir, String... args) {
     List<String> cmd = new ArrayList<>();
     cmd.add("git");
+    cmd.addAll(SAFE_CONFIG);
     cmd.addAll(List.of(args));
     log.debug("GitRunner: dir={} cmd={}", workDir, cmd);
     try {

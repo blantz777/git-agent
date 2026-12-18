@@ -94,6 +94,33 @@ class GitRunnerTest {
   }
 
   @Test
+  void aHookOrFsmonitorWrittenIntoTheCloneDoesNotRunOnTheHost() throws Exception {
+    GitRunner git = new GitRunner(props(null));
+    File repo = tmp.resolve("hooked").toFile();
+    git.run(tmp.toFile(), "init", "--quiet", repo.getAbsolutePath());
+    Path marker = tmp.resolve("ran");
+    Path hook = repo.toPath().resolve(".git/hooks/pre-commit");
+    Files.writeString(hook, "#!/bin/sh\ntouch " + marker + "-hook\n");
+    assertThat(hook.toFile().setExecutable(true)).isTrue();
+    Path monitor = tmp.resolve("monitor.sh");
+    Files.writeString(monitor, "#!/bin/sh\ntouch " + marker + "-monitor\n");
+    assertThat(monitor.toFile().setExecutable(true)).isTrue();
+    Files.writeString(
+        repo.toPath().resolve(".git/config"),
+        "[core]\n\tfsmonitor = " + monitor + "\n",
+        java.nio.file.StandardOpenOption.APPEND);
+    Files.writeString(repo.toPath().resolve("a.txt"), "x");
+
+    git.run(repo, "add", "a.txt");
+    git.run(repo, "status", "--porcelain");
+    git.run(repo, "commit", "--quiet", "-m", "first");
+
+    assertThat(git.run(repo, "log", "-1", "--format=%s")).isEqualTo("first\n");
+    assertThat(tmp.resolve("ran-hook")).doesNotExist();
+    assertThat(tmp.resolve("ran-monitor")).doesNotExist();
+  }
+
+  @Test
   void run_nonZeroExit_throwsGitExceptionWithStderr() {
     GitRunner git = new GitRunner(props(null));
     assertThatThrownBy(() -> git.run(tmp.toFile(), "rev-parse", "--verify", "HEAD"))
