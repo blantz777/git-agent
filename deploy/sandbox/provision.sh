@@ -6,6 +6,8 @@
 #     both registered as Gradle toolchains; Gradle runs on 27
 #   - Node 22 (create_app's web and mobile apps; Expo 58 needs 22.13+), npm
 #   - git (build-logic's appInfo reads the commit), curl, unzip
+#   - libatomic1: the ai repos' frontends download their own pinned Node (26), which needs it;
+#     without it npm ended with 127 (cluster-build#43)
 #   - the user "build" with the host user's uid, so the shared folder is writable, and its own
 #     ~/.gradle and ~/.npm (caches only; warmed by build-base-image.sh --warm, if asked)
 #   - an fstab entry mounting Tart's shared folders at /mnt/shared
@@ -19,7 +21,8 @@ NODE_URL="https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-arm
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q --no-install-recommends ca-certificates curl git unzip xz-utils sudo iptables
+apt-get install -y -q --no-install-recommends ca-certificates curl git unzip xz-utils sudo iptables \
+  libatomic1
 apt-get clean
 
 install_tarball() { # url dest
