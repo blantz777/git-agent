@@ -136,6 +136,15 @@ class GitRunnerTest {
   }
 
   @Test
+  void housekeepingAfterAFetchRunsInTheForegroundSoALaterCloneDoesNotRaceIt() {
+    GitRunner git = new GitRunner(props(null));
+    File repo = tmp.resolve("hk").toFile();
+    git.run(tmp.toFile(), "init", "--quiet", repo.getAbsolutePath());
+    assertThat(git.run(repo, "config", "--get", "gc.autoDetach")).isEqualTo("false\n");
+    assertThat(git.run(repo, "config", "--get", "maintenance.autoDetach")).isEqualTo("false\n");
+  }
+
+  @Test
   void run_nonZeroExit_throwsGitExceptionWithStderr() {
     GitRunner git = new GitRunner(props(null));
     assertThatThrownBy(() -> git.run(tmp.toFile(), "rev-parse", "--verify", "HEAD"))

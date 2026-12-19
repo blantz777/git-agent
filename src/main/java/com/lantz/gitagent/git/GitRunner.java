@@ -103,10 +103,23 @@ public class GitRunner {
   /**
    * Config on every git call. A clone a build has written to is untrusted: a hook in its {@code
    * .git/hooks} or a {@code core.fsmonitor} line in its {@code .git/config} would otherwise run on
-   * this host with its privileges (git-agent#32).
+   * this host with its privileges (git-agent#32). Housekeeping stays in the foreground.
    */
   static final List<String> SAFE_CONFIG =
-      List.of("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false");
+      List.of(
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.fsmonitor=false",
+          // A fetch into the cache that starts housekeeping in the background (git 2.29 and later:
+          // maintenance, which repacks and removes loose objects) while the next clone hard-links
+          // them fails that clone, "failed to create link ... No such file" (the PR-flow canary's
+          // first run, git-agent#36). In the foreground it ends inside the fetch, before the lock
+          // lets a clone start.
+          "-c",
+          "gc.autoDetach=false",
+          "-c",
+          "maintenance.autoDetach=false");
 
   private ProcessRunner.Result execute(File workDir, String... args) {
     List<String> cmd = new ArrayList<>();

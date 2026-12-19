@@ -215,17 +215,19 @@ public class OllamaConfig {
 
   /**
    * Creates the first critic model bean. Runs in parallel with {@link #critic2ChatModel()} to
-   * review proposed diffs for correctness, bugs, and edge cases.
+   * review proposed diffs for correctness, bugs, and edge cases. It runs on the escalation model
+   * ({@code ollama.escalation-*}, gpt-oss:120b on defiant): the nightly evals' planted bug was
+   * found in 49 of 51 tries on it and 27 of 51 on the shared critic model (git-agent#35).
    *
-   * @return a configured {@link OllamaChatModel} pointed at the effective critic base URL
+   * @return a configured {@link OllamaChatModel} pointed at {@code ollama.escalation-base-url}
    */
   @Bean
   public OllamaChatModel critic1ChatModel() {
     return OllamaChatModel.builder()
         .customHeaders(PRIORITY)
-        .baseUrl(effectiveCriticBaseUrl())
-        .modelName(criticModel)
-        .numCtx(criticNumCtx)
+        .baseUrl(escalationBaseUrl)
+        .modelName(escalationModel)
+        .numCtx(escalationNumCtx)
         .timeout(timeout)
         .truncate(false)
         .listeners(
