@@ -226,6 +226,7 @@ class GenerateWithPlanToolTest {
               coderPrompts.add(p);
               return coder.apply(coderPrompts.size());
             });
+    fx.props.setCriticsGate(true); // these tests are about the rework loop
     return new GenerateWithPlanTool(
         fx.workspace, fx.git, planner, coderModel, critic1, critic2, verifier, fx.props);
   }
@@ -326,6 +327,42 @@ class GenerateWithPlanToolTest {
     assertThat(report)
         .contains("### Blockers\n\n- - null deref: BLOCKER")
         .contains("**Build check:** passed");
+  }
+
+  @Test
+  void pipeline_criticsAreAdviceWhenTheyDoNotGate_theBuildAndTestsAreTheGate() {
+    when(verifier.verify(any(File.class))).thenReturn(new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t =
+        tool(
+            "APPROVED",
+            n -> "2. CRITIC FINDINGS:\n   - null deref: BLOCKER\n3. VERDICT: REWORK",
+            GenerateWithPlanToolTest::newThing);
+    fx.props.setCriticsGate(false); // the shipped default
+
+    String report = t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+
+    String branch = GitFixture.proposalBranch(report);
+    assertThat(coderPrompts).hasSize(1);
+    assertThat(fx.serverSubject(branch)).isEqualTo("Implement: Add NewThing [git-agent]");
+    assertThat(report)
+        .contains("**Verdict:** ACCEPT (build and tests pass; the critics asked for rework")
+        .contains("### Blockers the critics raised (advice, not a gate)")
+        .contains("null deref: BLOCKER")
+        .doesNotContain("max coder retries");
+  }
+
+  @Test
+  void pipeline_aFailingBuildStillSendsTheCoderBackWhenTheCriticsDoNotGate() {
+    when(verifier.verify(any(File.class)))
+        .thenReturn(new Result(Status.FAILED, "compile error"))
+        .thenReturn(new Result(Status.PASSED, ""));
+    GenerateWithPlanTool t =
+        tool("APPROVED", n -> "3. VERDICT: ACCEPT", GenerateWithPlanToolTest::newThing);
+    fx.props.setCriticsGate(false);
+
+    t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+
+    assertThat(coderPrompts).hasSize(2);
   }
 
   @Test

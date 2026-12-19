@@ -336,6 +336,28 @@ public class AppGenerator {
     }
 
     /**
+     * Whether the build passed only after repair rounds dropped test cases or whole test files that
+     * kept failing (git-agent#34): a pass, but not the pass the tests were written for. Every round
+     * note that names a drop says "dropped ".
+     *
+     * @return true when the build passed and a round dropped tests
+     */
+    boolean passedWithTestsDropped() {
+      return result.status() == BuildVerifier.Status.PASSED
+          && notes.stream().anyMatch(n -> n.contains(DROPPED));
+    }
+
+    /**
+     * The outcome label for the metrics and the report: the build's status, or {@code
+     * PASSED_WITH_TESTS_DROPPED} so the pass rate counts only builds that kept their tests.
+     *
+     * @return the label
+     */
+    String outcomeLabel() {
+      return passedWithTestsDropped() ? "PASSED_WITH_TESTS_DROPPED" : result.status().name();
+    }
+
+    /**
      * Returns the report lines: the build summary, the repairs, and the build output on failure.
      *
      * @return markdown
@@ -354,6 +376,10 @@ public class AppGenerator {
         }
       }
       sb.append("  \n");
+      if (passedWithTestsDropped()) {
+        sb.append("\n**Passed with tests dropped:** the build is green because failing tests were")
+            .append(" removed, so the app is less tested than its spec asked for.\n");
+      }
       if (rounds > 0 && !notes.isEmpty()) {
         sb.append("\nRepair rounds:\n");
         notes.forEach(n -> sb.append("- ").append(n).append('\n'));
@@ -364,6 +390,9 @@ public class AppGenerator {
       return sb.toString();
     }
   }
+
+  /** What every repair note that drops a failing test says; {@link BuildOutcome} looks for it. */
+  static final String DROPPED = "dropped ";
 
   // ── Fields ────────────────────────────────────────────────────────────────
 
@@ -2416,7 +2445,8 @@ public class AppGenerator {
     BuildOutcome out = buildAndRepairUnmetered(spec, plan, repoDir, files);
     // Ai-router#1 phase E: gitagent.app.build.rounds / .duration{type, outcome}.
     AgentMeters.appBuild(
-        spec.type().name(), out.result().status().name(), out.rounds(), System.nanoTime() - begun);
+        spec.type().name(), out.outcomeLabel(), out.rounds(), System.nanoTime() - begun);
+    com.lantz.gitagent.status.RunRecords.buildOutcome(out.outcomeLabel());
     return out;
   }
 

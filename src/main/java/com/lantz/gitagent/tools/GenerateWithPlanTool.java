@@ -324,7 +324,11 @@ public class GenerateWithPlanTool {
                 + criticResults[0]
                 + "\n\n---\nCritic 2 (Design Quality):\n"
                 + criticResults[1];
-        acceptance = parseAcceptanceResponse(ToolSupport.chatProse(plannerModel, acceptanceInput));
+        final AcceptanceResult verdict =
+            parseAcceptanceResponse(ToolSupport.chatProse(plannerModel, acceptanceInput));
+        // The critics are advice until they score above the bar (git-agent#35): a build that passes
+        // is the gate, and what they found goes in the report.
+        acceptance = props.isCriticsGate() ? verdict : verdict.asAdvice();
         feedback = acceptance.feedback();
       } else {
         log.info("GenerateWithPlanTool: build failed on attempt {} — skipping Critics", attempt);
@@ -563,9 +567,30 @@ public class GenerateWithPlanTool {
    * @param blockers critic findings classified as BLOCKER
    * @param suggestions critic findings classified as SUGGESTION
    * @param feedback actionable numbered list for the Coder on a REWORK verdict; empty if accepted
+   * @param advisory {@code true} when the critics asked for rework but the build and tests are the
+   *     gate, so the attempt was accepted anyway
    */
   record AcceptanceResult(
-      boolean accepted, List<String> blockers, List<String> suggestions, String feedback) {}
+      boolean accepted,
+      List<String> blockers,
+      List<String> suggestions,
+      String feedback,
+      boolean advisory) {
+
+    AcceptanceResult(
+        boolean accepted, List<String> blockers, List<String> suggestions, String feedback) {
+      this(accepted, blockers, suggestions, feedback, false);
+    }
+
+    /**
+     * This verdict as advice: accepted whatever the critics said, with their findings kept.
+     *
+     * @return the same findings, accepted, marked advisory when the critics wanted rework
+     */
+    AcceptanceResult asAdvice() {
+      return accepted ? this : new AcceptanceResult(true, blockers, suggestions, "", true);
+    }
+  }
 
   // ── Output formatting ────────────────────────────────────────────────────────
 
@@ -588,7 +613,12 @@ public class GenerateWithPlanTool {
     sb.append("## Implementation: ").append(description).append("\n\n");
     sb.append("**Proposal branch:** `").append(proposalBranch).append("`\n");
     sb.append("**Commit:** `").append(sha).append("`\n");
-    sb.append("**Verdict:** ").append(accepted ? "ACCEPT" : "REWORK").append("\n");
+    sb.append("**Verdict:** ")
+        .append(
+            acceptance.advisory()
+                ? "ACCEPT (build and tests pass; the critics asked for rework, as advice only)"
+                : accepted ? "ACCEPT" : "REWORK")
+        .append("\n");
     sb.append("**Coder attempts:** ").append(attempts).append(" / ").append(MAX_CODER_ATTEMPTS);
     if (committed != attempts) {
       sb.append(" (committed attempt ").append(committed).append(", the best of them)");
@@ -612,7 +642,10 @@ public class GenerateWithPlanTool {
         .append("\n```");
 
     if (!acceptance.blockers().isEmpty()) {
-      sb.append("\n\n---\n\n### Blockers\n");
+      sb.append(
+          acceptance.advisory()
+              ? "\n\n---\n\n### Blockers the critics raised (advice, not a gate)\n"
+              : "\n\n---\n\n### Blockers\n");
       for (String b : acceptance.blockers()) {
         sb.append("\n- ").append(b);
       }

@@ -1059,6 +1059,29 @@ class AppGeneratorRepairTest {
   // ── Pure helpers ──────────────────────────────────────────────────────────
 
   @Test
+  @DisplayName("a pass that got there by dropping failing tests is its own result, not a pass")
+  void aPassWithDroppedTestsIsReportedAsSuch() {
+    List<String> notes =
+        List.of("round 2 (coverage, new tests: 1 file): ok — dropped 2 failing new test case(s)");
+    BuildOutcome dropped = new BuildOutcome(new Result(Status.PASSED, ""), 2, List.of(), notes);
+
+    assertThat(dropped.passedWithTestsDropped()).isTrue();
+    assertThat(dropped.outcomeLabel()).isEqualTo("PASSED_WITH_TESTS_DROPPED");
+    assertThat(dropped.report()).contains("**Passed with tests dropped:**");
+
+    BuildOutcome kept =
+        new BuildOutcome(
+            new Result(Status.PASSED, ""), 2, List.of(), List.of("round 1: fixed an import"));
+    assertThat(kept.passedWithTestsDropped()).isFalse();
+    assertThat(kept.outcomeLabel()).isEqualTo("PASSED");
+    assertThat(kept.report()).doesNotContain("dropped");
+
+    BuildOutcome failed = new BuildOutcome(new Result(Status.FAILED, "x"), 2, List.of(), notes);
+    assertThat(failed.passedWithTestsDropped()).isFalse();
+    assertThat(failed.outcomeLabel()).isEqualTo("FAILED");
+  }
+
+  @Test
   @DisplayName("report: a round with no notes has no repair section")
   void reportWithoutNotes() {
     BuildOutcome out = new BuildOutcome(new Result(Status.PASSED, ""), 1, List.of(), List.of());

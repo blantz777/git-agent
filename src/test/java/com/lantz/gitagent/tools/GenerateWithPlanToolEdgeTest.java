@@ -69,6 +69,7 @@ class GenerateWithPlanToolEdgeTest {
               coderPrompts.add(p);
               return coder.apply(coderPrompts.size());
             });
+    fx.props.setCriticsGate(true); // these tests are about the rework loop
     return new GenerateWithPlanTool(
         fx.workspace,
         fx.git,

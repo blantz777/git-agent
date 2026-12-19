@@ -26,6 +26,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.ollama.OllamaChatModel;
+import dev.langchain4j.model.output.FinishReason;
 import java.io.File;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -46,6 +47,52 @@ class ToolSupportTest {
     when(ai.text()).thenReturn(null);
     when(model.chat(any(UserMessage.class))).thenReturn(resp);
     assertThat(ToolSupport.chat(model, "p")).isEmpty();
+  }
+
+  @Test
+  void aCutOffAnswerIsContinuedAndTheHalvesJoined() {
+    OllamaChatModel model = mock(OllamaChatModel.class);
+    when(model.chat(any(UserMessage.class)))
+        .thenReturn(
+            ChatResponse.builder()
+                .aiMessage(AiMessage.from("The plan: step one, "))
+                .finishReason(FinishReason.LENGTH)
+                .build());
+    when(model.chat(any(UserMessage.class), any(AiMessage.class), any(UserMessage.class)))
+        .thenReturn(
+            ChatResponse.builder()
+                .aiMessage(AiMessage.from("step two."))
+                .finishReason(FinishReason.STOP)
+                .build());
+
+    assertThat(ToolSupport.chat(model, "make a plan")).isEqualTo("The plan: step one, step two.");
+
+    org.mockito.ArgumentCaptor<dev.langchain4j.data.message.ChatMessage> sent =
+        org.mockito.ArgumentCaptor.forClass(dev.langchain4j.data.message.ChatMessage.class);
+    org.mockito.Mockito.verify(model).chat(sent.capture(), sent.capture(), sent.capture());
+    assertThat(sent.getAllValues().get(0)).isEqualTo(UserMessage.from("make a plan"));
+    assertThat(sent.getAllValues().get(1)).isEqualTo(AiMessage.from("The plan: step one, "));
+    assertThat(((UserMessage) sent.getAllValues().get(2)).singleText()).contains("cut off");
+  }
+
+  @Test
+  void anAnswerStillCutOffAfterTheContinuationsIsNotUsed() {
+    OllamaChatModel model = mock(OllamaChatModel.class);
+    ChatResponse cut =
+        ChatResponse.builder()
+            .aiMessage(AiMessage.from("more "))
+            .finishReason(FinishReason.LENGTH)
+            .build();
+    when(model.chat(any(UserMessage.class))).thenReturn(cut);
+    when(model.chat(any(UserMessage.class), any(AiMessage.class), any(UserMessage.class)))
+        .thenReturn(cut);
+
+    assertThatThrownBy(() -> ToolSupport.chatProse(model, "p"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("still cut off")
+        .hasMessageContaining(ToolSupport.MAX_CONTINUATIONS + " continuations");
+    org.mockito.Mockito.verify(model, org.mockito.Mockito.times(ToolSupport.MAX_CONTINUATIONS))
+        .chat(any(UserMessage.class), any(AiMessage.class), any(UserMessage.class));
   }
 
   @Test

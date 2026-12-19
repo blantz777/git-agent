@@ -272,4 +272,53 @@ class RunRecordsTest {
     assertThat(M.readTree(only().resolve("run.json").toFile()).has("pull")).isFalse();
     assertThat(records.pullEnded("git-agent/fix/1", "closed")).isTrue();
   }
+
+  @Test
+  void aRunsBuildOutcomeAndItsPullRequestsRevisionsAreKept() throws Exception {
+    records.record(
+        1,
+        "create_app",
+        Map.of(),
+        () -> {
+          RunRecords.buildOutcome("PASSED_WITH_TESTS_DROPPED");
+          return "Proposal branch: `git-agent/fix/9`";
+        });
+    records.record(2, "revise_pr", Map.of(), () -> "Proposal branch: `git-agent/fix/9`");
+    records.record(3, "revise_pr", Map.of(), () -> "Proposal branch: `git-agent/fix/9`");
+    assertThat(records.pullEnded("git-agent/fix/9", "merged")).isTrue();
+
+    Path first;
+    try (var dirs = Files.list(root)) {
+      first =
+          dirs.filter(d -> d.getFileName().toString().endsWith("-create_app-1"))
+              .findFirst()
+              .orElseThrow();
+    }
+    var json = M.readTree(first.resolve("run.json").toFile());
+    assertThat(json.path("build_outcome").asText()).isEqualTo("PASSED_WITH_TESTS_DROPPED");
+    assertThat(json.path("pull").path("outcome").asText()).isEqualTo("merged");
+    assertThat(json.path("pull").path("revisions").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void aPrunedRunLeavesOneLineInTheHistory() throws Exception {
+    Path old = Files.createDirectories(root.resolve("20261001-000000-create_app-1"));
+    Files.writeString(
+        old.resolve("run.json"),
+        "{\"started\":\"2026-10-01T00:00:00Z\",\"tool\":\"create_app\",\"outcome\":\"ok\","
+            + "\"build_outcome\":\"PASSED\",\"millis\":5,"
+            + "\"pull\":{\"outcome\":\"merged\",\"revisions\":1}}");
+    Files.setLastModifiedTime(old, FileTime.from(Instant.parse("2026-10-01T00:00:00Z")));
+
+    records.prune();
+
+    assertThat(old).doesNotExist();
+    var line = M.readTree(Files.readAllLines(root.resolve("history.jsonl")).get(0));
+    assertThat(line.path("tool").asText()).isEqualTo("create_app");
+    assertThat(line.path("started").asText()).isEqualTo("2026-10-01T00:00:00Z");
+    assertThat(line.path("build_outcome").asText()).isEqualTo("PASSED");
+    assertThat(line.path("pull").asText()).isEqualTo("merged");
+    assertThat(line.path("revisions").asInt()).isEqualTo(1);
+    assertThat(line.path("millis").asLong()).isEqualTo(5);
+  }
 }

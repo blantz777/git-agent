@@ -48,6 +48,7 @@ public class GitAgentProperties {
   private Duration gitTimeout = Duration.ofMinutes(10);
   private int deepReviewMaxFiles = 25;
   private int reportMaxDiffLines = 300;
+  private boolean criticsGate;
   private int editMinLines = 300;
   private String newRepoUrlTemplate = "ssh://git@synology.blantz.net:2222/brian/{name}.git";
   private Verify verify = new Verify();
@@ -248,6 +249,27 @@ public class GitAgentProperties {
    */
   public void setReportMaxDiffLines(int reportMaxDiffLines) {
     this.reportMaxDiffLines = reportMaxDiffLines;
+  }
+
+  /**
+   * Whether the critics gate {@code generate_with_plan} (git-agent#35): when true, a REWORK verdict
+   * sends the coder round again; when false (the default) it is advice in the report and the build
+   * and tests are the gate. The critics find the planted bug in 13 to 53% of the nightly evals, so
+   * they gate again only once they score above the bar.
+   *
+   * @return whether the critics' verdict gates
+   */
+  public boolean isCriticsGate() {
+    return criticsGate;
+  }
+
+  /**
+   * Sets whether the critics gate {@code generate_with_plan}.
+   *
+   * @param criticsGate true to let a REWORK verdict send the coder round again
+   */
+  public void setCriticsGate(boolean criticsGate) {
+    this.criticsGate = criticsGate;
   }
 
   /**

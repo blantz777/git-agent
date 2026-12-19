@@ -255,6 +255,20 @@ public final class RunRecords {
   }
 
   /**
+   * Records how the run's builds ended (git-agent#34): {@code build_outcome} in its {@code
+   * run.json} ({@code PASSED}, {@code FAILED}, {@code SKIPPED} or {@code
+   * PASSED_WITH_TESTS_DROPPED}), so a pass that kept its tests and one that dropped failing ones
+   * count apart.
+   *
+   * @param outcome the label
+   */
+  public static void buildOutcome(final String outcome) {
+    final OpenRun run = CURRENT.get();
+    if (run == null) return;
+    run.json.put("build_outcome", outcome);
+  }
+
+  /**
    * Records how the pull request of the run that made {@code branch} ended (git-agent#18): {@code
    * pull} in its {@code run.json}, and {@code gitagent_pulls_total{tool,outcome}}.
    *
@@ -264,35 +278,71 @@ public final class RunRecords {
    */
   public boolean pullEnded(final String branch, final String outcome) {
     try (Stream<Path> dirs = runDirs()) {
+      // The run that made the branch is the oldest with it; later runs on it are revisions.
+      Path made = null;
+      int others = 0;
       for (final Path dir : (Iterable<Path>) dirs::iterator) {
-        final Path file = dir.resolve("run.json");
-        final JsonNode json = MAPPER.readTree(file.toFile());
-        if (branch.equals(json.path("branch").asText()) && !json.has("pull")) {
-          ((ObjectNode) json)
-              .putObject("pull")
-              .put("outcome", outcome)
-              .put("at", clock.instant().toString());
-          Files.writeString(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(json));
-          Metrics.counter("gitagent.pulls", "tool", json.path("tool").asText(), "outcome", outcome)
-              .increment();
-          return true;
-        }
+        final JsonNode json = MAPPER.readTree(dir.resolve("run.json").toFile());
+        if (!branch.equals(json.path("branch").asText())) continue;
+        if (json.has("pull")) return false;
+        if (made != null) others++;
+        made = dir; // runDirs lists newest first, so the last one seen is the oldest
       }
+      if (made == null) return false;
+      final Path file = made.resolve("run.json");
+      final JsonNode json = MAPPER.readTree(file.toFile());
+      ((ObjectNode) json)
+          .putObject("pull")
+          .put("outcome", outcome)
+          .put("revisions", others)
+          .put("at", clock.instant().toString());
+      Files.writeString(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(json));
+      Metrics.counter("gitagent.pulls", "tool", json.path("tool").asText(), "outcome", outcome)
+          .increment();
+      return true;
     } catch (IOException e) {
       log.warn("RunRecords: can't record the end of {}'s pull request -- {}", branch, e.toString());
     }
     return false;
   }
 
-  /** Removes run folders older than {@code keep}. */
+  /**
+   * Removes run folders older than {@code keep}. Before a run goes, one line about it is appended
+   * to {@code history.jsonl} in the records folder (git-agent#36), so a month's runs can still be
+   * counted: when it started, the tool, the outcome, the build outcome, how its pull request ended.
+   */
   void prune() {
     final Instant cutoff = clock.instant().minus(keep);
     try (Stream<Path> dirs = runDirs()) {
       for (final Path dir : (Iterable<Path>) dirs::iterator) {
-        if (Files.getLastModifiedTime(dir).toInstant().isBefore(cutoff)) delete(dir);
+        if (Files.getLastModifiedTime(dir).toInstant().isBefore(cutoff)) {
+          remember(dir);
+          delete(dir);
+        }
       }
     } catch (IOException e) {
       log.warn("RunRecords: can't prune {} -- {}", root, e.toString());
+    }
+  }
+
+  private void remember(final Path dir) {
+    try {
+      final JsonNode json = MAPPER.readTree(dir.resolve("run.json").toFile());
+      final ObjectNode line = MAPPER.createObjectNode();
+      line.put("started", json.path("started").asText());
+      line.put("tool", json.path("tool").asText());
+      line.put("outcome", json.path("outcome").asText());
+      line.put("build_outcome", json.path("build_outcome").asText());
+      line.put("pull", json.path("pull").path("outcome").asText());
+      line.put("revisions", json.path("pull").path("revisions").asInt());
+      line.put("millis", json.path("millis").asLong());
+      Files.writeString(
+          root.resolve("history.jsonl"),
+          MAPPER.writeValueAsString(line) + "\n",
+          StandardOpenOption.CREATE,
+          StandardOpenOption.APPEND);
+    } catch (IOException e) {
+      log.warn("RunRecords: can't keep a line about {} -- {}", dir, e.toString());
     }
   }
 

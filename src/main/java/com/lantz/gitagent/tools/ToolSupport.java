@@ -16,6 +16,7 @@
 package com.lantz.gitagent.tools;
 
 import com.lantz.gitagent.util.LlmText;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.ollama.OllamaChatModel;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,9 +40,47 @@ public final class ToolSupport {
 
   private ToolSupport() {}
 
-  /** Sends a single user message and returns the raw response text. */
+  /** How many times an answer cut off at the output limit is asked to carry on (git-agent#33). */
+  static final int MAX_CONTINUATIONS = 2;
+
+  private static final String CONTINUE =
+      "Your answer was cut off at the output limit. Carry on exactly where it stopped: no"
+          + " repetition of what you already wrote, no preamble, no apology.";
+
+  /**
+   * Sends a single user message and returns the raw response text. An answer the model stopped at
+   * its output limit (Ollama's {@code done_reason} "length") is not taken as the whole answer: the
+   * model is asked to carry on, up to {@link #MAX_CONTINUATIONS} times, and the pieces are joined.
+   * Every tool's model call goes through here, so none of them acts on half an answer.
+   *
+   * @throws IllegalStateException when the answer is still cut off after the continuations
+   */
   static String chat(OllamaChatModel model, String prompt) {
-    String text = model.chat(UserMessage.from(prompt)).aiMessage().text();
+    ChatResponse response = model.chat(UserMessage.from(prompt));
+    StringBuilder text = new StringBuilder(orEmpty(response.aiMessage().text()));
+    int asked = 0;
+    while (response.finishReason() == FinishReason.LENGTH) {
+      if (asked == MAX_CONTINUATIONS) {
+        throw new IllegalStateException(
+            "The model's answer was still cut off at its output limit after "
+                + MAX_CONTINUATIONS
+                + " continuations ("
+                + text.length()
+                + " characters), so it was not used.");
+      }
+      asked++;
+      log.warn("ToolSupport: answer cut off at {} characters; asking for the rest", text.length());
+      response =
+          model.chat(
+              UserMessage.from(prompt),
+              AiMessage.from(text.toString()),
+              UserMessage.from(CONTINUE));
+      text.append(orEmpty(response.aiMessage().text()));
+    }
+    return text.toString();
+  }
+
+  private static String orEmpty(@Nullable String text) {
     return text == null ? "" : text;
   }
 
