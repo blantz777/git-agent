@@ -126,8 +126,8 @@ record BuildScore(int stage, int errors, List<String> firstErrors, boolean allSy
     String output = result.output() == null ? "" : result.output();
     List<String> compile = distinct(output, COMPILE_ERROR);
     if (!compile.isEmpty()) {
-      Set<String> failing = AppGenerator.errorFiles(output, files);
-      boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(AppGenerator::isTestFile);
+      Set<String> failing = RepairHints.errorFiles(output, files);
+      boolean testsOnly = !failing.isEmpty() && failing.stream().allMatch(RepairHints::isTestFile);
       // Run 38: five parse errors on five lines; only three are shown, so check them all here.
       boolean allSyntax = hidesRest(output);
       return new BuildScore(testsOnly ? TESTS : CODE, compile.size(), first(compile), allSyntax);

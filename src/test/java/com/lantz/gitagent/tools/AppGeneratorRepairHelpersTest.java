@@ -291,38 +291,6 @@ class AppGeneratorRepairHelpersTest {
         .isEqualTo("team-tracker");
   }
 
-  // ── Plans ─────────────────────────────────────────────────────────────────
-
-  @Test
-  @DisplayName("parsePlanPaths: files only, once each; known bare names count")
-  void parsePlanPaths() {
-    String plan =
-        "1. src/a.ts — x\n"
-            + "2. Dockerfile — image\n"
-            + "3. src/ — a folder\n"
-            + "4. README — no extension\n"
-            + "5. src/a.ts — again\n"
-            + "6. Makefile — make\n"
-            + "7. build.gradle.kts — build\n"
-            + "not a plan line\n";
-    assertThat(AppGenerator.parsePlanPaths(plan))
-        .containsExactly("src/a.ts", "Dockerfile", "Makefile", "build.gradle.kts");
-    assertThat(
-            AppGenerator.parsePlanPaths(
-                "1. shop-api/src/a.ts — x\n2. frontend/src/b.ts — y", "shop-api"))
-        .containsExactly("src/a.ts");
-  }
-
-  @Test
-  @DisplayName("outline: only mapping and stereotype annotations are declarations")
-  void outlineAnnotations() {
-    String java =
-        "@Service\npublic class A {\n  @Override\n  @GetMapping(\"/a\")\n  public String a() {\n"
-            + "  }\n}\n";
-    assertThat(AppGenerator.outline("src/A.java", java))
-        .isEqualTo("@Service\npublic class A\n@GetMapping(\"/a\")\npublic String a()");
-  }
-
   // ── checkLayer guards ─────────────────────────────────────────────────────
 
   @Test
@@ -417,17 +385,5 @@ class AppGeneratorRepairHelpersTest {
     assertThat(out.result().status()).isEqualTo(Status.PASSED);
     assertThat(files).containsKey(test);
     assertThat(out.touched()).containsExactly("src/a.ts");
-  }
-
-  @Test
-  @DisplayName("outline: every kind of Java declaration line is kept, other lines aren't")
-  void outlineJavaKinds() {
-    String java =
-        "package a;\nimport b.C;\nenum E {\nrecord R(int x) {\ninterface I {\nclass K {\n"
-            + "protected int p;\nprivate int q;\nint plain;\nrequestMapping(x);\n";
-    assertThat(AppGenerator.outline("src/A.java", java))
-        .isEqualTo(
-            "package a;\nenum E\nrecord R(int x)\ninterface I\nclass K\nprotected int p;\n"
-                + "private int q;");
   }
 }

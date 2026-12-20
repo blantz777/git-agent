@@ -346,9 +346,9 @@ public class EnhanceAppTool {
                     + (core == null || core.isEmpty() ? "" : "\n\n" + Workspace.notes(core, type)),
                 contractBlock,
                 change.strip(),
-                AppGenerator.filesContext(files, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
+                FileOutlines.filesContext(files, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
     List<AppGenerator.Action> actions =
-        AppGenerator.parseActions(plan, repoName(repo)).stream()
+        PlanText.parseActions(plan, repoName(repo)).stream()
             .map(
                 a -> {
                   String path = Workspace.inApp(type, a.path());
@@ -381,7 +381,7 @@ public class EnhanceAppTool {
           String.format(
               CHANGE_TASK,
               change.strip(),
-              AppGenerator.planLine(plan, path),
+              PlanText.planLine(plan, path),
               current == null ? "content of the new file" : "new content of",
               path);
       String content = generator.writeFile(spec, plan, files, path, task, current);
@@ -456,9 +456,9 @@ public class EnhanceAppTool {
                 description,
                 contractBlock,
                 change.strip(),
-                AppGenerator.filesContext(core, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
+                FileOutlines.filesContext(core, "", AppGenerator.CONTEXT_BUDGET_CHARS, change)));
     List<String> paths =
-        AppGenerator.parseActions(plan).stream()
+        PlanText.parseActions(plan).stream()
             .filter(a -> !a.delete())
             .map(a -> a.path().replaceFirst("^" + Workspace.CORE_DIR + "/", ""))
             .filter(Workspace::inCore)
@@ -480,7 +480,7 @@ public class EnhanceAppTool {
           String.format(
               CHANGE_TASK,
               change.strip(),
-              AppGenerator.planLine(plan, path),
+              PlanText.planLine(plan, path),
               current == null ? "content of the new file" : "new content of",
               path);
       String content = generator.writeCoreFile(spec, plan, core, path, task, current);

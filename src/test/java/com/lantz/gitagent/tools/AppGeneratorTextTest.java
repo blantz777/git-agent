@@ -65,340 +65,21 @@ class AppGeneratorTextTest {
   }
 
   @Nested
-  @DisplayName("tidyExports and checkedJson")
-  class Exports {
-
-    @Test
-    @DisplayName("only script files are tidied")
-    void scriptOnly() {
-      String twice = "export default A;\nexport default B;";
-      assertThat(AppGenerator.tidyExports("a.java", twice)).isEqualTo(twice);
-      assertThat(AppGenerator.tidyExports("ts", twice)).isEqualTo(twice);
-      assertThat(AppGenerator.tidyExports("a.ts", twice)).isEqualTo("export default A;\n");
-      assertThat(AppGenerator.tidyExports("a.ts", "  \n ")).isEqualTo("  \n ");
-    }
-
-    @Test
-    @DisplayName("a default in an export list goes when a default declaration exists")
-    void defaultInList() {
-      assertThat(
-              AppGenerator.tidyExports(
-                  "a.tsx", "export default function P() {}\nexport { P as default };\n"))
-          .isEqualTo("export default function P() {}\n");
-    }
-
-    @Test
-    @DisplayName("a default in an export list stays when nothing else is the default")
-    void onlyDefaultInList() {
-      String content = "function P() {}\nexport { P as default };";
-      assertThat(AppGenerator.tidyExports("a.tsx", content)).isSameAs(content);
-      assertThat(AppGenerator.tidyExports("a.ts", "const a = 1;\nexport {  };"))
-          .isEqualTo("const a = 1;\n");
-      assertThat(AppGenerator.checkedJson("a.json", "  ")).isEqualTo("  ");
-    }
-
-    @Test
-    @DisplayName("an export list that stays as it is leaves the file untouched")
-    void unchangedList() {
-      String content = "const A = 1;\n  export { A };";
-      assertThat(AppGenerator.tidyExports("a.ts", content)).isSameAs(content);
-    }
-
-    @Test
-    @DisplayName("checkedJson leaves other files and valid JSON alone")
-    void json() {
-      assertThat(AppGenerator.checkedJson("a.txt", "{,")).isEqualTo("{,");
-      String tricky = "{\"a\": \",}\"}";
-      assertThat(AppGenerator.checkedJson("package.json", tricky)).isEqualTo(tricky);
-      assertThat(AppGenerator.checkedJson("package.json", "{\"a\": 1,}")).isEqualTo("{\"a\": 1}");
-    }
-  }
-
-  @Nested
-  @DisplayName("singleFile and its line filters")
-  class SingleFile {
-
-    @Test
-    @DisplayName("leading prose before an import is dropped only in scripts")
-    void leadingScriptProse() {
-      assertThat(AppGenerator.singleFile("notes.txt", "Some prose here.\nimport x"))
-          .isEqualTo("Some prose here.\nimport x");
-    }
-
-    @Test
-    @DisplayName("a second package line cuts only a Java file")
-    void secondPackage() {
-      String kt = "package a\nval x = 1\npackage b\nval y = 2";
-      assertThat(AppGenerator.singleFile("a.kt", kt)).isEqualTo(kt);
-    }
-
-    @Test
-    @DisplayName("comments, blank lines, imports and stray tags are not code")
-    void notCode() {
-      String commented = "// header\nimport a from 'a';\nconst x = a;";
-      assertThat(AppGenerator.singleFile("a.ts", commented)).isEqualTo(commented);
-      String tag = "import a from 'a';\n>\nimport b from 'b';\nconst x = a + b;";
-      assertThat(AppGenerator.singleFile("a.ts", tag)).isEqualTo(tag);
-      String blank = "import a from 'a';\n\nimport b from 'b';\nconst x = a + b;";
-      assertThat(AppGenerator.singleFile("a.ts", blank)).isEqualTo(blank);
-      String two = "import a from 'a';\nimport b from 'b';\nconst x = 1;";
-      assertThat(AppGenerator.singleFile("a.ts", two)).isEqualTo(two);
-      String closer = "import a from 'a';\n});\nimport b from 'b';\nconst x = 1;";
-      assertThat(AppGenerator.singleFile("a.ts", closer)).isEqualTo(closer);
-      String multi = "import {\n  a,\n  b\n} from 'x';\nimport c from 'c';\nconst y = 1;";
-      assertThat(AppGenerator.singleFile("a.ts", multi)).isEqualTo(multi);
-    }
-
-    @Test
-    @DisplayName("a side-effect import is not code either")
-    void sideEffectImport() {
-      String css = "import a from 'a';\nimport './x.css';\nimport b from 'b';\nconst y = 1;";
-      assertThat(AppGenerator.singleFile("a.ts", css)).isEqualTo(css);
-    }
-
-    @Test
-    @DisplayName("Java-only filters leave a script alone")
-    void javaOnly() {
-      String ts = "Here it is\npackage stuff;\nconst a = 1;";
-      assertThat(AppGenerator.singleFile("a.ts", ts)).isEqualTo(ts);
-    }
-
-    @Test
-    @DisplayName("trailing notes go from source files only")
-    void trailingNotes() {
-      assertThat(AppGenerator.singleFile("a.txt", "}\n- note")).isEqualTo("}\n- note");
-      assertThat(AppGenerator.singleFile("A.java", "class A {\n}\n- note"))
-          .isEqualTo("class A {\n}");
-      assertThat(AppGenerator.singleFile("a.ts", "const a = {\n};\n- note"))
-          .isEqualTo("const a = {\n};");
-    }
-
-    @Test
-    @DisplayName("withoutTrailingClosers cuts after the first top-level closer of the run")
-    void trailingClosers() {
-      List<String> code = List.of("function a() {", "}", "const b = 1;");
-      assertThat(AppGenerator.withoutTrailingClosers(code)).isEqualTo(code);
-      assertThat(
-              AppGenerator.withoutTrailingClosers(
-                  List.of("const a = {", "  b: 1", "};", ")", "};")))
-          .containsExactly("const a = {", "  b: 1", "};");
-      assertThat(AppGenerator.withoutTrailingClosers(List.of("function a() {", "}", "</div>", "}")))
-          .containsExactly("function a() {", "}");
-      assertThat(
-              AppGenerator.withoutTrailingClosers(
-                  List.of("function a() {", "}", "</div>", "", ")")))
-          .containsExactly("function a() {", "}");
-    }
-
-    @Test
-    @DisplayName("withoutRepeatedMembers needs a closing brace")
-    void repeatedMembers() {
-      List<String> lines = List.of("public void check(A a) {");
-      assertThat(AppGenerator.withoutRepeatedMembers(lines)).isEqualTo(lines);
-    }
-
-    @Test
-    @DisplayName("withoutLeadingScriptProse starts at the first import or export")
-    void leadingScript() {
-      assertThat(
-              AppGenerator.withoutLeadingScriptProse(
-                  List.of("Here is the code.", "export const a = 1;")))
-          .containsExactly("export const a = 1;");
-      assertThat(AppGenerator.withoutLeadingScriptProse(List.of("Here.", "import a from 'a';")))
-          .containsExactly("import a from 'a';");
-    }
-
-    @Test
-    @DisplayName("withoutLeadingProse keeps blank lines before the package")
-    void leadingJava() {
-      List<String> lines = List.of("", "package a;", "class A {}");
-      assertThat(AppGenerator.withoutLeadingProse(lines)).isEqualTo(lines);
-      assertThat(AppGenerator.withoutLeadingProse(List.of("Fixed it.", "package a;")))
-          .containsExactly("package a;");
-    }
-
-    @Test
-    @DisplayName("withoutTrailingProse finds a closer on the first line")
-    void trailingProse() {
-      assertThat(AppGenerator.withoutTrailingProse(List.of("}", "- note"), false))
-          .containsExactly("}");
-      assertThat(AppGenerator.withoutTrailingProse(List.of("}", "just words"), true))
-          .containsExactly("}");
-      assertThat(AppGenerator.withoutTrailingProse(List.of("}", "just words"), false))
-          .containsExactly("}", "just words");
-    }
-  }
-
-  @Nested
   @DisplayName("outlines and file context")
   class Outlines {
-
-    @Test
-    @DisplayName("quoted braces of every kind don't open a block")
-    void quotedBraces() {
-      for (String q : List.of("'", "\"", "`")) {
-        assertThat(
-                AppGenerator.scriptOutline(
-                    "export const a = " + q + "{" + q + ";\nexport const b = 1;"))
-            .containsExactly("export const a = " + q + "{" + q + ";", "export const b = 1;");
-      }
-    }
-
-    @Test
-    @DisplayName("braceDelta: quotes close on their own quote, escapes skip one character")
-    void braceCounting() {
-      for (String first :
-          List.of(
-              "export const s = 'ab'; f({",
-              "export const s = 'a\\'b'; f({",
-              "export const p = a/b; f({",
-              "export const u = \"a{\"; g({")) {
-        assertThat(AppGenerator.scriptOutline(first + "\nexport const hidden = 1;\n});"))
-            .as(first)
-            .hasSize(1);
-      }
-      assertThat(AppGenerator.scriptOutline("export const a = 'a{';\nexport const b = 1;"))
-          .containsExactly("export const a = 'a{';", "export const b = 1;");
-      assertThat(AppGenerator.scriptOutline("export const q = 2 /"))
-          .containsExactly("export const q = 2 /");
-    }
-
-    @Test
-    @DisplayName("which top-level lines start a function whose returned keys are listed")
-    void functionStarts() {
-      String tail = "\nconst v = {\n  return { k };\n};";
-      assertThat(AppGenerator.scriptOutline("export const f = x => }y = {" + tail))
-          .containsExactly("export const f = x => }y", "  returns { k }");
-      assertThat(AppGenerator.scriptOutline("type T = string" + tail))
-          .containsExactly("type T = string");
-      assertThat(AppGenerator.scriptOutline("export const f = () => 1;" + tail))
-          .containsExactly("export const f = () => 1;");
-      assertThat(AppGenerator.scriptOutline("export function f() { a;\n  return { k };\n}"))
-          .containsExactly("export function f() { a;", "  returns { k }");
-      assertThat(
-              AppGenerator.scriptOutline(
-                  "export const f = x => y = {\n  return { k };\n  name: 1,\n};"))
-          .containsExactly("export const f = x => y", "  name: 1,", "}");
-    }
-
-    @Test
-    @DisplayName("only a hook's own top-level return is listed")
-    void onlyOwnReturn() {
-      assertThat(
-              AppGenerator.scriptOutline(
-                  "export function useH() {\n  return { a };\n  foo, bar;\n}"))
-          .containsExactly("export function useH()", "  returns { a }");
-      assertThat(
-              AppGenerator.scriptOutline(
-                  "export function useI() {\n  return { a };\n  if (x) {\n    zed,\n  }\n}"))
-          .containsExactly("export function useI()", "  returns { a }");
-      assertThat(
-              AppGenerator.scriptOutline(
-                  "export function useJ() {\n  return {\n    a,\n    b: {\n      c: 1,\n"
-                      + "    },\n  };\n}"))
-          .containsExactly("export function useJ()", "  returns { a, b }");
-      assertThat(
-              AppGenerator.scriptOutline(
-                  "export function useK() {\n  return { a };\n}\nexport function useL() {\n"
-                      + "  if (x) {\n  }\n}"))
-          .containsExactly("export function useK()", "  returns { a }", "export function useL()");
-    }
-
-    @Test
-    @DisplayName("comment lines are skipped, even ones holding braces")
-    void comments() {
-      String hook = "export function useX() {\n  return { a, b };\n/* } */\n}";
-      assertThat(AppGenerator.scriptOutline(hook)).containsExactly("export function useX()");
-      String star = "export function useX() {\n  return { a, b };\n* }\n}";
-      assertThat(AppGenerator.scriptOutline(star)).containsExactly("export function useX()");
-      for (String note : List.of("// note;", "* note;", "/* note;")) {
-        String afterOneLiner =
-            "export function f() { return 1; }\n" + note + "\nconst v = {\n  return { k };\n};";
-        assertThat(AppGenerator.scriptOutline(afterOneLiner))
-            .as(note)
-            .containsExactly("export function f() { return 1; }", "  returns { k }");
-      }
-      assertThat(
-              AppGenerator.scriptOutline(
-                  "// export const hidden = 1;\n/* export const h */\n * export x\n\nexport const"
-                      + " v = 1;"))
-          .containsExactly("export const v = 1;");
-    }
-
-    @Test
-    @DisplayName("a hook's returned keys, on one line or many")
-    void returnedKeys() {
-      String one =
-          "export function useA() {\n  const [x, setX] = useState(0);\n"
-              + "  return { x, setX, reload: load };\n}\nexport const after = 1;";
-      assertThat(AppGenerator.scriptOutline(one))
-          .containsExactly(
-              "export function useA()", "  returns { x, setX, reload }", "export const after = 1;");
-      String many =
-          "export const useB = () => {\n  return {\n    loading,\n    ...state,\n"
-              + "    remove(id) {\n      go(id);\n    },\n  };\n};";
-      assertThat(AppGenerator.scriptOutline(many))
-          .containsExactly("export const useB = () =>", "  returns { loading, ...state, remove }");
-      String open = "export function useC() {\n  return { a, b\n  };\n}";
-      assertThat(AppGenerator.scriptOutline(open))
-          .containsExactly("export function useC()", "  returns { a }");
-      String arrow = "export const f = () => 1;\n  return { a };\nexport const g = 2;";
-      assertThat(AppGenerator.scriptOutline(arrow))
-          .containsExactly("export const f = () => 1;", "export const g = 2;");
-      String nested = "export function useE() {\n  if (x) {\n    return { a, b };\n  }\n}";
-      assertThat(AppGenerator.scriptOutline(nested)).containsExactly("export function useE()");
-      String keys = "k".repeat(150) + ", " + "m".repeat(149) + ", n";
-      List<String> longKeys =
-          AppGenerator.scriptOutline("export function useF() {\n  return { " + keys + " };\n}");
-      assertThat(longKeys.get(1))
-          .isEqualTo("  returns { " + keys.substring(0, 300) + "… }")
-          .hasSize("  returns { ".length() + 300 + 1 + 2);
-      String exact = "k".repeat(150) + ", " + "m".repeat(148);
-      assertThat(
-              AppGenerator.scriptOutline("export function useG() {\n  return { " + exact + " };\n}")
-                  .get(1))
-          .isEqualTo("  returns { " + exact + " }");
-    }
-
-    @Test
-    @DisplayName("members of exported blocks, cut at 160 characters")
-    void members() {
-      String api =
-          "export const api = {\n  list: () => get('/x'),\n  remove(id: number) {\n"
-              + "    return del(id);\n  },\n};\nexport const z = 1;";
-      assertThat(AppGenerator.scriptOutline(api))
-          .containsExactly(
-              "export const api",
-              "  list: () => get('/x'),",
-              "  remove(id: number)",
-              "}",
-              "export const z = 1;");
-      String member = "a".repeat(155) + ": string;";
-      assertThat(AppGenerator.scriptOutline("export interface P {\n  " + member + "\n}").get(1))
-          .isEqualTo("  " + member.substring(0, 160) + "…");
-      String fits = "a".repeat(151) + ": string;";
-      assertThat(AppGenerator.scriptOutline("export interface P {\n  " + fits + "\n}").get(1))
-          .isEqualTo("  " + fits);
-      assertThat(AppGenerator.scriptOutline("interface Props {\n  name: string;\n}\nconst x = 1;"))
-          .containsExactly("interface Props", "  name: string;", "}");
-      assertThat(AppGenerator.scriptOutline("export function f() {\n  name: string;\n}"))
-          .containsExactly("export function f()");
-      assertThat(AppGenerator.scriptOutline("export type T = { a: 1 };\n  b: 2;"))
-          .containsExactly("export type T = { a: 1 };");
-    }
 
     @Test
     @DisplayName("filesContext puts files the hint names first, stems of three or more letters")
     void hintOrder() {
       Map<String, String> files = map("src/ab.ts", "export const ab = 1;", "src/zzz.ts", "x");
-      String ctx = AppGenerator.filesContext(files, "none", 10_000, "fix ab here");
+      String ctx = FileOutlines.filesContext(files, "none", 10_000, "fix ab here");
       assertThat(ctx.indexOf("=== FILE: src/zzz.ts"))
           .isLessThan(ctx.indexOf("=== FILE: src/ab.ts"));
-      String nul = AppGenerator.filesContext(files, "none", 10_000, null);
+      String nul = FileOutlines.filesContext(files, "none", 10_000, null);
       assertThat(nul.indexOf("=== FILE: src/zzz.ts"))
           .isLessThan(nul.indexOf("=== FILE: src/ab.ts"));
       Map<String, String> three = map("src/abc.ts", "1", "src/zzz.ts", "2");
-      String named = AppGenerator.filesContext(three, "none", 10_000, "abc");
+      String named = FileOutlines.filesContext(three, "none", 10_000, "abc");
       assertThat(named.indexOf("=== FILE: src/abc.ts"))
           .isLessThan(named.indexOf("=== FILE: src/zzz.ts"));
     }
@@ -416,26 +97,11 @@ class AppGeneratorTextTest {
               "all:",
               "src/Ab.ts",
               "ab");
-      String ctx = AppGenerator.codeUnderTest("src/test/java/p/T.java", files);
+      String ctx = RepairHints.codeUnderTest("src/test/java/p/T.java", files);
       assertThat(ctx)
           .contains("=== FILE: .env ===")
           .contains("=== FILE: Makefile ===")
           .doesNotContain("src/Ab.ts");
-    }
-
-    @Test
-    @DisplayName("generationOrder handles odd paths")
-    void order() {
-      assertThat(AppGenerator.generationOrder(List.of("src//foo.ts", "src/types/a.ts")))
-          .containsExactly("src/types/a.ts", "src//foo.ts");
-      assertThat(
-              AppGenerator.generationOrder(
-                  List.of("src/main/java/p/x./FooApplication", "src/main/java/p/seed/S.java")))
-          .containsExactly("src/main/java/p/seed/S.java", "src/main/java/p/x./FooApplication");
-      assertThat(
-              AppGenerator.generationOrder(
-                  List.of("src/main/java/p/web/Foo", "src/main/java/p/service/Bar")))
-          .containsExactly("src/main/java/p/service/Bar", "src/main/java/p/web/Foo");
     }
   }
 
@@ -457,31 +123,31 @@ class AppGeneratorTextTest {
               + "symbol:   class OtherService\n  location: class org.other.Ext\n"
               + "symbol:   class GoneException\n  location: package com.example.shop.error\n"
               + "symbol:   class Outside\n  location: package org.other\n";
-      assertThat(AppGenerator.missingClassLines(out, "com.example.shop", files))
+      assertThat(RepairHints.missingClassLines(out, "com.example.shop", files))
           .isEqualTo(
               "\n900. src/main/java/com/example/shop/web/FooService.java — create class FooService"
                   + " in package com.example.shop.web: the build uses it but no file defines it"
                   + "\n901. src/main/java/com/example/shop/error/GoneException.java — create class"
                   + " GoneException in package com.example.shop.error: the build uses it but no"
                   + " file defines it");
-      assertThat(AppGenerator.missingClassLines(null, "com.example.shop", files)).isEmpty();
-      assertThat(AppGenerator.missingClassLines(out, null, files)).isEmpty();
+      assertThat(RepairHints.missingClassLines(null, "com.example.shop", files)).isEmpty();
+      assertThat(RepairHints.missingClassLines(out, null, files)).isEmpty();
       String nullPkg = "symbol:   class Foo\n  location: package null.x\n";
-      assertThat(AppGenerator.missingClassLines(nullPkg, null, files)).isEmpty();
+      assertThat(RepairHints.missingClassLines(nullPkg, null, files)).isEmpty();
       Map<String, String> base =
           map("src/main/java/com/example/shop/Bar.java", "package com.example.shop;\nclass Bar {}");
       String exact =
           "symbol:   class FooService\n  location: class com.example.shop.Bar\n"
               + "symbol:   class GoneException\n  location: package com.example.shop\n";
-      assertThat(AppGenerator.missingClassLines(exact, "com.example.shop", base))
+      assertThat(RepairHints.missingClassLines(exact, "com.example.shop", base))
           .isEqualTo(
               "\n900. src/main/java/com/example/shop/FooService.java — create class FooService"
                   + " in package com.example.shop: the build uses it but no file defines it"
                   + "\n901. src/main/java/com/example/shop/GoneException.java — create class"
                   + " GoneException in package com.example.shop: the build uses it but no file"
                   + " defines it");
-      assertThat(AppGenerator.packageOf("x.Nope", files)).isNull();
-      assertThat(AppGenerator.packageOf("x.Nope", Map.of())).isNull();
+      assertThat(RepairHints.packageOf("x.Nope", files)).isNull();
+      assertThat(RepairHints.packageOf("x.Nope", Map.of())).isNull();
     }
 
     @Test
@@ -496,7 +162,7 @@ class AppGeneratorTextTest {
       String out =
           "symbol:   method getErrors()\n  location: variable ex of type p.Foo\n"
               + "symbol:   method run(int)\n  location: class p.Baz\n";
-      assertThat(AppGenerator.missingMethodLines(out, files))
+      assertThat(RepairHints.missingMethodLines(out, files))
           .isEqualTo(
               "\n980. src/main/java/p/Foo.java — add the method(s) the build calls on this class"
                   + " but it lacks: getErrors() (or, if one doesn't belong here, the caller must"
@@ -511,7 +177,7 @@ class AppGeneratorTextTest {
       String out =
           "src/App.tsx(2,1): error TS2559: Type '{ children: Element; }' has no properties in"
               + " common with type 'IntrinsicAttributes'.";
-      assertThat(AppGenerator.childrenPropLines(out, map("src/App.tsx", "<Main>x</Main>")))
+      assertThat(RepairHints.childrenPropLines(out, map("src/App.tsx", "<Main>x</Main>")))
           .isEmpty();
     }
 
@@ -519,15 +185,14 @@ class AppGeneratorTextTest {
     @DisplayName("importedFile resolves relative and alias imports only")
     void imported() {
       assertThat(
-              AppGenerator.importedFile(
+              RepairHints.importedFile(
                   "src/App.tsx", "import X from 'react';", "X", map("src/react.tsx", "")))
           .isNull();
-      assertThat(
-              AppGenerator.importedFile("App.tsx", "import X from './X';", "X", map("X.tsx", "")))
+      assertThat(RepairHints.importedFile("App.tsx", "import X from './X';", "X", map("X.tsx", "")))
           .isEqualTo("X.tsx");
-      assertThat(AppGenerator.importedFile("src/App.tsx", "const X = 1;", "X", map())).isNull();
+      assertThat(RepairHints.importedFile("src/App.tsx", "const X = 1;", "X", map())).isNull();
       assertThat(
-              AppGenerator.importedFile(
+              RepairHints.importedFile(
                   "src/App.tsx", "import X from './X';", "X", map("src/Y.tsx", "")))
           .isNull();
     }
@@ -541,10 +206,10 @@ class AppGeneratorTextTest {
       Map<String, String> files = map("src/P.tsx", page, "src/useThing.ts", "");
       String out =
           "src/P.tsx(3,7): error TS2322: Type 'string' is not assignable to type 'number'.";
-      assertThat(AppGenerator.returnTypeLines(out, files)).isEmpty();
+      assertThat(RepairHints.returnTypeLines(out, files)).isEmpty();
       String unimported = "const x = await load();\n";
       assertThat(
-              AppGenerator.returnTypeLines(
+              RepairHints.returnTypeLines(
                   "src/Q.tsx(1,7): error TS2322: Type 'A' is not assignable to type 'B'.",
                   Map.of("src/Q.tsx", unimported)))
           .isEmpty();
@@ -567,24 +232,24 @@ class AppGeneratorTextTest {
       String out =
           "src/P.tsx(3,7): error TS2322: Type 'A' is not assignable to type 'X'.\n"
               + "src/P.tsx(4,7): error TS2322: Type 'B' is not assignable to type 'Y'.";
-      assertThat(AppGenerator.returnTypeLines(out, files))
+      assertThat(RepairHints.returnTypeLines(out, files))
           .startsWith("\n980. src/a.ts — getA is declared to return A")
           .contains("\n981. src/b.ts — getB is declared to return B");
       String other = "src/P.tsx(3,7): error TS2322: Type 'C' is not assignable to type 'X'.";
-      assertThat(AppGenerator.returnTypeLines(other, files)).isEmpty();
+      assertThat(RepairHints.returnTypeLines(other, files)).isEmpty();
     }
 
     @Test
     @DisplayName("numbered lines count up")
     void numbering() {
       assertThat(
-              AppGenerator.namedFileLines(
+              RepairHints.namedFileLines(
                   "src/a.ts(1,1): error\nsrc/b.ts(2,2): error",
                   map("src/a.ts", "", "src/b.ts", "")))
           .isEqualTo(
               "\n950. src/a.ts — fix the errors the build output reports in this file"
                   + "\n951. src/b.ts — fix the errors the build output reports in this file");
-      assertThat(AppGenerator.testRepairLines(new LinkedHashSet<>(List.of("A", "B"))))
+      assertThat(RepairHints.testRepairLines(new LinkedHashSet<>(List.of("A", "B"))))
           .isEqualTo(
               "\n1. A — fix this test to call the code as it is declared"
                   + "\n2. B — fix this test to call the code as it is declared");
@@ -593,14 +258,14 @@ class AppGeneratorTextTest {
       String frames =
           "(at p.Foo.a(Foo.java:3))\n(at p.Gone.b(Gone.java:4))\n(at p.Bar.c(Other.java:5))\n"
               + "(at p.Bar.d(Bar.java:6))";
-      assertThat(AppGenerator.codeFrameLines(frames, files, 2))
+      assertThat(RepairHints.codeFrameLines(frames, files, 2))
           .isEqualTo(
               "\n3. src/main/java/p/Foo.java — the failing tests stop in this code (Foo.java:3);"
                   + " if what they expect is what the app should do, fix this code, else leave it"
                   + " as it is\n4. src/main/java/p/Bar.java — the failing tests stop in this code"
                   + " (Bar.java:6); if what they expect is what the app should do, fix this code,"
                   + " else leave it as it is");
-      assertThat(AppGenerator.names("see /x.ts here", "/x.ts")).isFalse();
+      assertThat(RepairHints.names("see /x.ts here", "/x.ts")).isFalse();
     }
   }
 
@@ -748,6 +413,7 @@ class AppGeneratorTextTest {
       File repo = tmp.resolve("repo").toFile();
       repo.mkdirs();
       return generator(List.of(""), v)
+          .builds()
           .pruneOptional(spec, repo, "build", files, out)
           .dependencies();
     }
@@ -758,8 +424,8 @@ class AppGeneratorTextTest {
       FakeVerifier v = new FakeVerifier(props, b -> true);
       File repo = tmp.toFile();
       AppGenerator g = generator(List.of(""), v);
-      assertThat(g.pruneOptional(spec, repo, "build", map(), out)).isSameAs(out);
-      assertThat(g.pruneOptional(spec, repo, "build", map("build.gradle.kts", "x"), out))
+      assertThat(g.builds().pruneOptional(spec, repo, "build", map(), out)).isSameAs(out);
+      assertThat(g.builds().pruneOptional(spec, repo, "build", map("build.gradle.kts", "x"), out))
           .isSameAs(out);
       assertThat(v.builds).isEmpty();
     }

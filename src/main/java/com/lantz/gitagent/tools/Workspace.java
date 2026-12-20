@@ -234,7 +234,7 @@ final class Workspace {
             String module =
                 CORE_PACKAGE + "/" + path.substring("src/".length()).replaceFirst("\\.ts$", "");
             note.append("- ").append(module).append(": ");
-            note.append(String.join("; ", AppGenerator.scriptOutline(text)));
+            note.append(String.join("; ", FileOutlines.scriptOutline(text)));
             note.append('\n');
           }
         });

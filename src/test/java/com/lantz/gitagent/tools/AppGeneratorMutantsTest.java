@@ -149,59 +149,6 @@ class AppGeneratorMutantsTest {
         .endsWith(CrudBackend.PROPERTIES);
   }
 
-  // ── Text helpers ──────────────────────────────────────────────────────────
-
-  @Test
-  @DisplayName("a second package line is cut only from a Java file")
-  void packageOnlyInJava() {
-    String kotlin = "package a\n\nclass A\npackage b\nx";
-    assertThat(AppGenerator.singleFile("A.kt", kotlin)).isEqualTo(kotlin);
-    assertThat(AppGenerator.singleFile("A.java", kotlin)).isEqualTo("package a\n\nclass A");
-  }
-
-  @Test
-  @DisplayName("blank, comment and tag lines between imports are not code")
-  void importsSeparatedByNonCode() {
-    String between =
-        "import a from 'a';\n\n// c\n/* c */\n* c\n}\nimport b from 'b';\nexport const x = 1;";
-    assertThat(AppGenerator.singleFile("src/a.ts", between)).isEqualTo(between);
-    String tag = "import a from 'a';\n</thinking>\nimport b from 'b';\nexport const x = 1;";
-    assertThat(AppGenerator.singleFile("src/a.ts", tag)).isEqualTo(tag);
-    String directive = "import a from 'a';\n'use strict';\nimport b from 'b';";
-    assertThat(AppGenerator.singleFile("src/a.ts", directive)).isEqualTo(directive);
-    String code = "import a from 'a';\nconst x = a;\nimport b from 'b';";
-    assertThat(AppGenerator.singleFile("src/a.ts", code))
-        .isEqualTo("import a from 'a';\nconst x = a;");
-  }
-
-  @Test
-  @DisplayName("an import after code only starts another copy in a script, not in Java")
-  void javaImportAfterCode() {
-    String java = "package a;\n\nimport b.B;\nclass A {}\nimport c.C;";
-    assertThat(AppGenerator.singleFile("A.java", java)).isEqualTo(java);
-  }
-
-  @Test
-  @DisplayName("a plan line names a file only with a dot or folder in it, or a known bare name")
-  void planPathsLookLikeFiles() {
-    assertThat(
-            AppGenerator.parsePlanPaths(
-                "1. notes — x\n2. Makefile — y\n3. a.txt\n4. d/e — z\n5. dir/ — f"))
-        .containsExactly("Makefile", "a.txt", "d/e");
-  }
-
-  @Test
-  @DisplayName("a blank hint names no file, even a file whose name is blank")
-  void blankHintMentionsNothing() {
-    Map<String, String> all = new LinkedHashMap<>();
-    all.put("   .txt", "spaces");
-    all.put("b.txt", "bee");
-    String out = AppGenerator.filesContext(all, "none", 10_000, "    ");
-    assertThat(out.indexOf(AppGenerator.FILE_MARKER + "b.txt"))
-        .isPositive()
-        .isLessThan(out.indexOf(AppGenerator.FILE_MARKER + "   .txt"));
-  }
-
   @Test
   @DisplayName("readBackJava reads back only Java files, and leaves one missing on disk as it is")
   void readBackOnlyJava() {
@@ -210,7 +157,7 @@ class AppGeneratorMutantsTest {
     held.put("src/a.ts", "held");
     held.put("src/A.java", "held java");
     held.put("src/Gone.java", "gone");
-    AppGenerator.readBackJava(repo, held);
+    AppBuild.readBackJava(repo, held);
     assertThat(held.get("src/a.ts")).isEqualTo("held");
     assertThat(held.get("src/A.java")).startsWith("disk java");
     assertThat(held.get("src/Gone.java")).isEqualTo("gone");
@@ -234,56 +181,6 @@ class AppGeneratorMutantsTest {
         "src/a.ts");
     assertThat(Files.exists(r.resolve("src/a.ts"))).isTrue();
     assertThat(generator().readFiles(repo)).containsOnlyKeys("src/a.ts");
-  }
-
-  // ── scriptOutline ─────────────────────────────────────────────────────────
-
-  @Test
-  @DisplayName("scriptOutline skips comment lines whole, even a doc line that closes a brace")
-  void outlineCommentsSkipped() {
-    for (String comment : List.of("  * }", "  /* } */")) {
-      assertThat(
-              AppGenerator.scriptOutline(
-                  "export interface A {\n  x: number;\n" + comment + "\n}\nexport const b = 1;"))
-          .containsExactly("export interface A", "  x: number;", "export const b = 1;");
-    }
-  }
-
-  @Test
-  @DisplayName("scriptOutline lists the keys of the returned object, not of a nested return")
-  void outlineNestedReturn() {
-    String hook =
-        "export function useX() {\n  return {\n    a,\n    load: () => {\n      return { x };\n"
-            + "    },\n  };\n}";
-    assertThat(AppGenerator.scriptOutline(hook))
-        .containsExactly("export function useX()", "  returns { a, load }");
-  }
-
-  @Test
-  @DisplayName("scriptOutline keeps the returned keys through the statements after the return")
-  void outlineReturnThenStatement() {
-    assertThat(
-            AppGenerator.scriptOutline(
-                "export function f() {\n  return { a, b };\n  const z = 1;\n}"))
-        .containsExactly("export function f()", "  returns { a, b }");
-  }
-
-  @Test
-  @DisplayName("scriptOutline: a function whose opening line ends in a comment's ';' is still open")
-  void outlineCommentSemicolon() {
-    String hook = "export function f() { // ok;\n  return {\n    a,\n    b,\n  };\n}";
-    assertThat(AppGenerator.scriptOutline(hook))
-        .containsExactly("export function f() { // ok;", "  returns { a, b }");
-  }
-
-  @Test
-  @DisplayName("scriptOutline: a function closed on its line stays the one whose return is read")
-  void outlineOneLineFunction() {
-    // Pinned as it is: the next block's return is listed under the one-line function.
-    assertThat(
-            AppGenerator.scriptOutline(
-                "export function f() {}\nhelper(() => {\n  return { a, b };\n});"))
-        .containsExactly("export function f() {}", "  returns { a, b }");
   }
 
   // ── Fixing a file ─────────────────────────────────────────────────────────

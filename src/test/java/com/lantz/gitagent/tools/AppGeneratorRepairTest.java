@@ -23,7 +23,6 @@ import com.lantz.gitagent.GitFixture;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.git.GitRunner;
 import com.lantz.gitagent.status.RepairCounts;
-import com.lantz.gitagent.tools.AppGenerator.Action;
 import com.lantz.gitagent.tools.AppGenerator.BuildOutcome;
 import com.lantz.gitagent.tools.AppGenerator.Spec;
 import com.lantz.gitagent.tools.BuildVerifier.Result;
@@ -39,8 +38,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -287,11 +284,11 @@ class AppGeneratorRepairTest {
   void buildEnvironment() {
     AppGenerator g = generator(p -> "", p -> "");
     g.buildWithoutModel(web(), repo, files);
-    assertThat(verifier.envs.get(0)).isEqualTo(AppGenerator.QUIET_TEST_OUTPUT);
+    assertThat(verifier.envs.get(0)).isEqualTo(AppBuild.QUIET_TEST_OUTPUT);
     props.getCreateApp().setExtraPath("  /opt/tools/bin ");
     g.buildWithoutModel(web(), repo, files);
     assertThat(verifier.envs.get(1).get("PATH")).startsWith("/opt/tools/bin" + File.pathSeparator);
-    assertThat(verifier.envs.get(1)).containsAllEntriesOf(AppGenerator.QUIET_TEST_OUTPUT);
+    assertThat(verifier.envs.get(1)).containsAllEntriesOf(AppBuild.QUIET_TEST_OUTPUT);
   }
 
   // ── testClasspath ─────────────────────────────────────────────────────────
@@ -300,18 +297,19 @@ class AppGeneratorRepairTest {
   @DisplayName("testClasspath: no wrapper → no build; on the host a temp init script, no copies")
   void testClasspathOnHost() throws IOException {
     AppGenerator g = generator(p -> "", p -> "");
-    assertThat(g.testClasspath(repo)).isEmpty();
+    assertThat(g.builds().testClasspath(repo)).isEmpty();
     assertThat(verifier.commands).isEmpty();
 
     Files.writeString(repo.toPath().resolve("gradlew"), "#!/bin/sh\n");
     verifier.script = d -> new Result(Status.PASSED, "CP /lib/a.jar\nnoise\nCP  /lib/b \n");
-    assertThat(g.testClasspath(repo)).containsExactly(new File("/lib/a.jar"), new File("/lib/b"));
+    assertThat(g.builds().testClasspath(repo))
+        .containsExactly(new File("/lib/a.jar"), new File("/lib/b"));
     assertThat(verifier.commands).hasSize(1);
     String command = verifier.commands.get(0);
     assertThat(command)
         .startsWith("./gradlew -q --console=plain --init-script '")
         .endsWith(".gradle' gitAgentClasspath")
-        .doesNotContain(AppGenerator.SANDBOX_CLASSPATH_DIR)
+        .doesNotContain(AppBuild.SANDBOX_CLASSPATH_DIR)
         .doesNotContain("-PgitAgentCopyTo");
   }
 
@@ -323,10 +321,10 @@ class AppGeneratorRepairTest {
     AtomicReference<String> script = new AtomicReference<>();
     verifier.script =
         d -> {
-          script.set(read(d, AppGenerator.SANDBOX_CLASSPATH_DIR + "/classpath.gradle"));
+          script.set(read(d, AppBuild.SANDBOX_CLASSPATH_DIR + "/classpath.gradle"));
           return new Result(Status.PASSED, "CP build/git-agent-classpath/jars/0-a.jar");
         };
-    List<File> cp = generator(p -> "", p -> "").testClasspath(repo);
+    List<File> cp = generator(p -> "", p -> "").builds().testClasspath(repo);
     assertThat(cp).containsExactly(new File("build/git-agent-classpath/jars/0-a.jar"));
     assertThat(verifier.commands)
         .containsExactly(
@@ -334,7 +332,7 @@ class AppGeneratorRepairTest {
                 + " 'build/git-agent-classpath/classpath.gradle' gitAgentClasspath"
                 + " -PgitAgentCopyTo=build/git-agent-classpath/jars");
     assertThat(script.get()).contains("gitAgentClasspath").contains("gitAgentCopyTo");
-    assertThat(repo.toPath().resolve(AppGenerator.SANDBOX_CLASSPATH_DIR + "/classpath.gradle"))
+    assertThat(repo.toPath().resolve(AppBuild.SANDBOX_CLASSPATH_DIR + "/classpath.gradle"))
         .doesNotExist();
   }
 
@@ -353,7 +351,7 @@ class AppGeneratorRepairTest {
         generator(p -> "1. src/a.ts — fix", p -> "const y = " + n.incrementAndGet() + ";");
     AtomicInteger looks = new AtomicInteger();
     // The start, then exactly one minute later at every look: not over the budget.
-    g.setClock(() -> looks.getAndIncrement() == 0 ? 0L : 60_000L);
+    g.builds().setClock(() -> looks.getAndIncrement() == 0 ? 0L : 60_000L);
     BuildOutcome out = g.buildAndRepair(web(), "plan", repo, files);
     assertThat(out.rounds()).isEqualTo(2);
     assertThat(out.notes()).noneMatch(note -> note.contains("budget"));
@@ -696,7 +694,7 @@ class AppGeneratorRepairTest {
     jsonPathBuild(test);
     AppGenerator g = generator(p -> "planner must not run", p -> JSON_PATH_TEST);
     AtomicInteger looks = new AtomicInteger();
-    g.setClock(() -> looks.getAndIncrement() == 0 ? 0L : 120_000L);
+    g.builds().setClock(() -> looks.getAndIncrement() == 0 ? 0L : 120_000L);
     BuildOutcome out = g.buildAndRepair(backend("p"), "plan", repo, files);
     assertThat(out.result().status()).isEqualTo(Status.FAILED);
     assertThat(out.rounds()).isEqualTo(1);
@@ -891,8 +889,8 @@ class AppGeneratorRepairTest {
           return failed("boom");
         };
     BuildOutcome out = generator(p -> "", p -> "").buildWithoutModel(backend(null), repo, files);
-    assertThat(verifier.commands).hasSize(1 + AppGenerator.MAX_MODEL_FREE_PASSES);
-    assertThat(out.notes()).hasSize(1 + AppGenerator.MAX_MODEL_FREE_PASSES);
+    assertThat(verifier.commands).hasSize(1 + AppBuild.MAX_MODEL_FREE_PASSES);
+    assertThat(out.notes()).hasSize(1 + AppBuild.MAX_MODEL_FREE_PASSES);
     assertThat(out.notes().get(1)).startsWith("build, fixed without a model (" + path);
   }
 
@@ -1089,75 +1087,6 @@ class AppGeneratorRepairTest {
   }
 
   @Test
-  @DisplayName("runaway: more than RUNAWAY_LINES lines")
-  void runaway() {
-    String exact = String.join("\n", Collections.nCopies(AppGenerator.RUNAWAY_LINES, "x"));
-    assertThat(AppGenerator.runaway(exact)).isFalse();
-    assertThat(AppGenerator.runaway(exact + "\nx")).isTrue();
-  }
-
-  @Test
-  @DisplayName("focus: exactly MAX_REPAIR_FILES actions are kept in plan order")
-  void focusAtTheLimit() {
-    List<Action> actions = new ArrayList<>();
-    Map<String, String> present = new LinkedHashMap<>();
-    for (int i = 0; i < AppGenerator.MAX_REPAIR_FILES; i++) {
-      actions.add(new Action("src/f" + i + ".ts", false));
-      present.put("src/f" + i + ".ts", "x");
-    }
-    String output = "src/f9.ts(1,1): error TS1: x";
-    assertThat(AppGenerator.focus(actions, output, present)).isEqualTo(actions);
-    actions.add(new Action("src/f10.ts", false));
-    present.put("src/f10.ts", "x");
-    assertThat(AppGenerator.focus(actions, output, present).get(0).path()).isEqualTo("src/f9.ts");
-  }
-
-  @Test
-  @DisplayName("codeUnderTest: a file that fits exactly is included")
-  void codeUnderTestBoundary() {
-    String path = "src/main/java/p/Foo.java";
-    String overhead =
-        AppGenerator.FILE_MARKER + path + " ===\n" + "\n" + AppGenerator.END_MARKER + "\n\n";
-    String body = "x".repeat(AppGenerator.CODE_UNDER_TEST_CHARS - overhead.length());
-    Map<String, String> fs = new LinkedHashMap<>();
-    fs.put("src/test/java/p/FooTest.java", "class FooTest { Foo foo; }");
-    fs.put(path, body);
-    assertThat(AppGenerator.codeUnderTest("src/test/java/p/FooTest.java", fs))
-        .hasSize(AppGenerator.CODE_UNDER_TEST_CHARS)
-        .startsWith(AppGenerator.FILE_MARKER + path);
-    fs.put(path, body + "x");
-    assertThat(AppGenerator.codeUnderTest("src/test/java/p/FooTest.java", fs))
-        .startsWith("(no app file found by name");
-    // Test files aren't code under test.
-    fs.put(path, "class Foo {}");
-    fs.put("src/test/java/p/FooHelperTest.java", "class FooHelperTest {}");
-    assertThat(
-            AppGenerator.codeUnderTest(
-                "src/test/java/p/FooTest.java",
-                Map.of(
-                    "src/test/java/p/FooTest.java",
-                    "FooHelperTest",
-                    "src/test/java/p/FooHelperTest.java",
-                    "x")))
-        .startsWith("(no app file found by name");
-  }
-
-  @Test
-  @DisplayName("testTask: the subject's own code seeds it; tests and empty files don't")
-  void testTaskSeed() {
-    Map<String, String> fs = new LinkedHashMap<>();
-    fs.put("src/main/java/p/FooHelper.java", null);
-    fs.put("src/main/java/p/null.java", "class Nothing {}");
-    fs.put("src/test/java/p/FooOtherTest.java", "Bar");
-    fs.put("src/main/java/p/Bar.java", "class Bar {}");
-    String task = AppGenerator.testTask("src/test/java/p/FooTest.java", fs);
-    assertThat(task)
-        .doesNotContain("class Nothing {}")
-        .doesNotContain("class Bar {}")
-        .contains("src/test/java/p/FooTest.java");
-  }
-
-  @Test
   @DisplayName("crudCovers: a test of a templated page, an Impl of a templated service; not others")
   void crudCovers() {
     assertThat(AppGenerator.crudCovers(Set.of("src/pages/A.tsx"), "src/__tests__/pages/A.test.tsx"))
@@ -1225,18 +1154,6 @@ class AppGeneratorRepairTest {
     git.run(repo, "init", "--quiet", "-b", "main");
     git.run(repo, "add", "exact.txt");
     assertThat(generator(p -> "", p -> "").readFiles(repo)).containsOnlyKeys("exact.txt");
-  }
-
-  @Test
-  @DisplayName("outline: at most OUTLINE_LINES declarations of a Java file")
-  void javaOutlineCap() {
-    StringBuilder java = new StringBuilder("public class A {\n");
-    for (int i = 0; i < AppGenerator.OUTLINE_LINES + 5; i++) {
-      java.append("  public int f").append(i).append(";\n");
-    }
-    java.append("}\n");
-    assertThat(AppGenerator.outline("src/A.java", java.toString()).lines())
-        .hasSize(AppGenerator.OUTLINE_LINES);
   }
 
   // ── More repair-round paths ───────────────────────────────────────────────

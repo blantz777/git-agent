@@ -159,7 +159,7 @@ class CrudGoldenTest {
         Scaffolds.files(AppType.REACT_NATIVE, appValues)
             .forEach((p, t) -> all.put("mobile/" + p, t));
         CrudMobile.files(model, title).forEach((p, t) -> all.put("mobile/" + p, t));
-        all.forEach((p, t) -> out.put(p, AppGenerator.outline(p, t)));
+        all.forEach((p, t) -> out.put(p, FileOutlines.outline(p, t)));
       }
       default -> {
         out.put("CrudBackend.notes", CrudBackend.notes(model, pkg));

@@ -116,7 +116,7 @@ final class CoverageGate {
   static List<String> untested(Map<String, String> files) {
     List<String> tests =
         files.entrySet().stream()
-            .filter(e -> AppGenerator.isTestFile(e.getKey()) && e.getValue() != null)
+            .filter(e -> RepairHints.isTestFile(e.getKey()) && e.getValue() != null)
             .map(Map.Entry::getValue)
             .toList();
     return files.entrySet().stream()
@@ -266,7 +266,7 @@ final class CoverageGate {
     }
     String stem = stem(source);
     return files.keySet().stream()
-        .filter(AppGenerator::isTestFile)
+        .filter(RepairHints::isTestFile)
         .filter(t -> stem(t).equals(stem) || stem(t).equals(stem + "Test"))
         .sorted()
         .findFirst()
@@ -345,7 +345,7 @@ final class CoverageGate {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   private static boolean testable(String path, String content) {
-    if (AppGenerator.isTestFile(path)) {
+    if (RepairHints.isTestFile(path)) {
       return false;
     }
     if (path.startsWith("src/main/java/") && path.endsWith(".java")) {

@@ -205,7 +205,7 @@ final class LayerCheck {
   // Whether an error is about a pending file: its message (not its location) names the file's
   // stem as a word. App code never refers to a test, so a pending test never counts.
   private static boolean names(String error, String pendingPath) {
-    if (AppGenerator.isTestFile(pendingPath)) {
+    if (RepairHints.isTestFile(pendingPath)) {
       return false;
     }
     // Every error starts with its location then ": error" (ERROR_START).

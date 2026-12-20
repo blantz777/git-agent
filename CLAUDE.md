@@ -29,7 +29,7 @@ master; credentials `forgejoMavenUser` / `forgejoMavenToken` in `~/.gradle/gradl
 Mutation testing (PIT, STRONGER mutators, from the build-logic convention plugin): 96.1%
 (7,494 of 7,795 mutants detected, 2026-12-03; 92.2% on 2026-12-02, 81.0% before). Run it only in a scratch copy of this
 repo, never in `~/git/ai` (it takes about an hour). The model-free generators (`CrudBackend`,
-`CrudWeb`, `CrudMobile`, `Scaffolds`, `Workspace`, `AppDocs`, `AppGenerator.outline`) are pinned by
+`CrudWeb`, `CrudMobile`, `Scaffolds`, `Workspace`, `AppDocs`, `FileOutlines.outline`) are pinned by
 golden files in `src/test/resources/golden/` (`CrudGoldenTest`); after an intended template change,
 regenerate them with `GOLDEN_UPDATE=1 ./gradlew :git-agent:test --tests '*CrudGoldenTest'` and
 review the diff.
@@ -192,10 +192,20 @@ src/main/java/com/lantz/gitagent/
 │   │                              coderChatModel, critic1ChatModel, critic2ChatModel
 │   ├── SkillLibrary.java          Agent Skills for git-agent's own prompts: classpath
 │   │                              skills/<name>/SKILL.md, attached per tool (git-agent.tool-skills)
-│   └── AppGenerator.java          Shared by both: per-file coder prompt (contract, declarations of
-│                                  every other file, full text of related ones), single-file clean-
-│                                  up, contract + name prompts, Gradle wrapper / contract /
-│                                  .gitignore, build with planner-diagnosed repair rounds
+│   ├── AppGenerator.java          Shared by both: the stack notes, the per-file coder prompt, writing
+│   │                              and fixing one file, contract + name prompts, Gradle wrapper /
+│   │                              contract / .gitignore. The stages split from it (git-agent#38):
+│   ├── AppBuild.java              The build stage: build with planner-diagnosed repair rounds, layer
+│   │                              checks, dropped test cases, optional-dependency pruning
+│   │                              (AppGenerator.buildAndRepair / buildWithoutModel / checkLayer
+│   │                              delegate to it; the rest through AppGenerator.builds())
+│   ├── AnswerText.java            A coder answer cut down to one file (singleFile, tidyExports,
+│   │                              checkedJson, the withoutX cleanups)
+│   ├── FileOutlines.java          What a prompt says of the other files (filesContext, outline,
+│   │                              scriptOutline, cssOutline)
+│   ├── PlanText.java              Reading a plan: parsePlanPaths, parseActions, generationOrder
+│   └── RepairHints.java           What is read from a failed build: errorFiles, the repair lines
+│                                  (missingClassLines, …), isTestFile, testTask, focus
 └── util/
     ├── LlmText.java               prose(): strips <think>…</think>; code(): also unwraps markdown
     │                              fences (largest block); truncateLines() for reports
@@ -332,7 +342,7 @@ tested on its own:
    most `layer-check-attempts` times, undone if they make it worse. Errors about planned files not
    written yet don't count. Later files are written against code that compiles, so one wrong
    signature isn't copied into every page. The report lists each layer that had errors.
-3. **Tests from the code** (`AppGenerator.testTask`). A test is written last, with the full text of
+3. **Tests from the code** (`RepairHints.testTask`). A test is written last, with the full text of
    the class it's named for and what that class uses, rather than from the plan.
 4. **Build and repair rounds** (`buildAndRepair`).
    - **How files are fixed:** the repair coder (thinking on) fixes a long file with search/replace
@@ -459,20 +469,20 @@ happened, is in `docs/HISTORY.md` (not loaded here: read it when changing one of
   is set.
 - **Context.** Each coder prompt has the declarations of every other file (Java members and
   mapping annotations; TypeScript exports with their members, props and returned keys,
-  `AppGenerator.scriptOutline`; a stylesheet's class names, `cssOutline`) and the full text of as
+  `FileOutlines.scriptOutline`; a stylesheet's class names, `cssOutline`) and the full text of as
   many files as fit in 40,000 characters, those named in the task first.
-- **Order.** Files are written in dependency order (`AppGenerator.generationOrder`: types → API
+- **Order.** Files are written in dependency order (`PlanText.generationOrder`: types → API
   clients and utilities → hooks → components → pages → `App` → entry point, tests last; Java by
   package, `jvmRank`: entities and DTOs → repositories, exceptions, config → services →
   controllers → seeders → the application class).
-- **Paths per repo.** Planner prompts say paths are relative to the repo root; `AppGenerator.inRepo`
+- **Paths per repo.** Planner prompts say paths are relative to the repo root; `PlanText.inRepo`
   drops a leading `<repoName>/` and leaves out paths under `frontend/`, `backend/`, `web/`,
   `client/`, `ui/`, `server/`, `api/` or `mobile/`.
 - **Fixed package and build files** (backend). The package is `com.example.<name>`
   (`AppGenerator.javaPackage`; `enhance_app` uses the existing `*Application.java`'s). git-agent
   writes `build.gradle.kts` and `settings.gradle.kts` (`starterFiles`), the Gradle wrapper, the
   contract and `.gitignore` (`AppGenerator.PROVIDED`); the coder is told to use no other library.
-- **One file per answer** (`AppGenerator.singleFile`). It drops a leading `=== FILE:` line, cuts
+- **One file per answer** (`AnswerText.singleFile`). It drops a leading `=== FILE:` line, cuts
   at a later marker, a second `package` line or a repeated import (a second copy of the file),
   drops stray tag lines, written-out tool calls (`LlmText.prose`), trailing prose and closers
   (`withoutTrailingProse`, `withoutTrailingClosers`), `void name;` lines, merge-conflict markers
@@ -482,7 +492,7 @@ happened, is in `docs/HISTORY.md` (not loaded here: read it when changing one of
   coder-written `.json` must parse (`checkedJson`) or isn't written. A coder answer is capped at
   `ollama.coder-num-predict` tokens.
 - **Build output.** `BuildVerifier.condense` keeps up to 60 failure lines from before the tail and
-  always the test summaries; create_app builds run with `AppGenerator.QUIET_TEST_OUTPUT`. A Gradle
+  always the test summaries; create_app builds run with `AppBuild.QUIET_TEST_OUTPUT`. A Gradle
   app's failed tests (file, test, message, root `Caused by:`, first app frame) are read from
   `build/test-results` and added (`BuildRepairs.withTestFailures`); Vitest messages are tied to
   their test file (`BuildRepairs.vitestMessages`).
@@ -496,7 +506,7 @@ happened, is in `docs/HISTORY.md` (not loaded here: read it when changing one of
   the output names (`namedFileLines`), a missing class or method of the app (`missingClassLines`,
   `missingMethodLines`), a component given children it doesn't take (`childrenPropLines`), a
   function declared with the wrong return type (`returnTypeLines`). A round rewrites at most 10
-  files, new and named ones first (`AppGenerator.focus`), and leaves git-agent's own templated and
+  files, new and named ones first (`RepairHints.focus`), and leaves git-agent's own templated and
   scaffold sources alone unless an error names them (`withoutTemplated`). When only test files
   fail (`errorFiles`, `isTestFile`), the planner is skipped and each test is repaired with the
   code it refers to (`codeUnderTest`), changing the test, not the code. Repairs use
@@ -521,7 +531,7 @@ whole (the API client, format helpers, styles, the mobile form and list componen
 are resources under `src/main/resources/templates/web/` and `templates/mobile/`, read by
 `tools/Templates`, so they read and diff as TypeScript and CSS (moved byte for byte, checked
 before the text blocks went). The model-free repairs run before each repair round
-(`AppGenerator.modelFreeFixes`) are a named list; each that changes a file is counted in
+(`AppBuild.modelFreeFixes`) are a named list; each that changes a file is counted in
 `<records.dir>/repair-counts.json` (`status/RepairCounts`: `fired`, `last`, every repair listed
 from 0). Runs 71-78 (eight apps, web, API and mobile) fired 8 of the 55; the other 44 were removed
 with their helpers and tests, and so was all of `MockitoRepairs` but `unstubbedLookupLines` (a
@@ -542,7 +552,7 @@ tests. So the backend scaffold's `build.gradle.kts` has a block between `// git-
 and `// git-agent:optional end` with starters that stay inert until code uses them (`restclient`,
 `cache`, `aspectj`, `mail`) and `commons-lang3`; the stack notes say they're there. Not security,
 data-redis/mongo, kafka, batch or quartz: they change behaviour (or connect) just by being present.
-Once a backend's build passes (`AppGenerator.pruneOptional`, so create_app and enhance_app), the ones
+Once a backend's build passes (`AppBuild.pruneOptional`, so create_app and enhance_app), the ones
 its main Java sources don't name (`OptionalDependencies.used`: `RestClient`, `@Cacheable`, `@Aspect`,
 `JavaMailSender`, `org.apache.commons.lang3.`) are tried out together, and when the build (tests
 included: the scaffold's `ApplicationTests` loads the context) fails, one at a time; one is left out

@@ -67,7 +67,7 @@ final class BuildRepairs {
    * Drops the notes a coder left after the code in each Java and script file ({@link
    * AppGenerator#withoutTrailingProse}), before a Java file's package line ({@link
    * AppGenerator#withoutLeadingProse}), and a method a Java file repeats after its class closed
-   * ({@link AppGenerator#withoutRepeatedMembers}).
+   * ({@link AnswerText#withoutRepeatedMembers}).
    *
    * @param files the project's files; changed files are updated here
    * @return the changed files and a note each
@@ -83,9 +83,9 @@ final class BuildRepairs {
       }
       List<String> lines = e.getValue().lines().toList();
       List<String> kept =
-          AppGenerator.withoutTrailingProse(
+          AnswerText.withoutTrailingProse(
               java
-                  ? AppGenerator.withoutRepeatedMembers(AppGenerator.withoutLeadingProse(lines))
+                  ? AnswerText.withoutRepeatedMembers(AnswerText.withoutLeadingProse(lines))
                   : lines,
               java);
       if (kept.size() < lines.size()) {
@@ -360,7 +360,7 @@ final class BuildRepairs {
     for (Map.Entry<String, String> e : files.entrySet()) {
       String path = e.getKey();
       String content = e.getValue();
-      if (!AppGenerator.isTestFile(path) || content.contains("<Route ")) {
+      if (!RepairHints.isTestFile(path) || content.contains("<Route ")) {
         continue;
       }
       StringBuilder out = new StringBuilder();
@@ -486,7 +486,7 @@ final class BuildRepairs {
   private static Map<String, String> paramRoutes(Map<String, String> files) {
     Map<String, String> declared = new LinkedHashMap<>();
     for (Map.Entry<String, String> e : files.entrySet()) {
-      if (AppGenerator.isTestFile(e.getKey())) {
+      if (RepairHints.isTestFile(e.getKey())) {
         continue;
       }
       for (Pattern p : List.of(ROUTE_JSX, ROUTE_OBJECT)) {
@@ -504,7 +504,7 @@ final class BuildRepairs {
               files.entrySet().stream()
                   .anyMatch(
                       f ->
-                          !AppGenerator.isTestFile(f.getKey())
+                          !RepairHints.isTestFile(f.getKey())
                               && defines.matcher(f.getValue()).find()
                               && f.getValue().contains("useParams"));
           if (readsParams) {
@@ -868,7 +868,7 @@ final class BuildRepairs {
         (path, content) -> {
           if (content == null
               || path.equals(importer)
-              || AppGenerator.isTestFile(path)
+              || RepairHints.isTestFile(path)
               || !path.matches(".*\\.[jt]sx?")) {
             return;
           }

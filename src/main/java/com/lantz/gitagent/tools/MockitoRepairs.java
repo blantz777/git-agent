@@ -127,7 +127,7 @@ final class MockitoRepairs {
   private static @Nullable String mainFile(String name, Map<String, String> files) {
     for (Map.Entry<String, String> f : files.entrySet()) {
       if (f.getKey().endsWith("/" + name)
-          && !AppGenerator.isTestFile(f.getKey())
+          && !RepairHints.isTestFile(f.getKey())
           && f.getValue() != null) {
         return f.getKey();
       }

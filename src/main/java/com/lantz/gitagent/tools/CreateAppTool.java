@@ -348,13 +348,13 @@ public class CreateAppTool {
   }
 
   /**
-   * Extracts the file paths from a numbered plan; see {@link AppGenerator#parsePlanPaths}.
+   * Extracts the file paths from a numbered plan; see {@link PlanText#parsePlanPaths}.
    *
    * @param plan the Planner's numbered file list
    * @return distinct paths in plan order
    */
   static List<String> parsePlanPaths(String plan) {
-    return AppGenerator.parsePlanPaths(plan);
+    return PlanText.parsePlanPaths(plan);
   }
 
   static boolean isBinary(String path) {
@@ -502,8 +502,8 @@ public class CreateAppTool {
     List<String> skipped = new ArrayList<>();
     List<String> layerNotes = new ArrayList<>();
     List<String> paths =
-        AppGenerator.generationOrder(
-            AppGenerator.parsePlanPaths(plan, repoName).stream()
+        PlanText.generationOrder(
+            PlanText.parsePlanPaths(plan, repoName).stream()
                 .map(path -> Workspace.inApp(spec.type(), path))
                 .filter(java.util.Objects::nonNull)
                 .map(path -> generator.placed(spec, path))
@@ -548,7 +548,7 @@ public class CreateAppTool {
         }
         boolean layerEnds =
             i == todo.size() - 1
-                || !AppGenerator.layerName(todo.get(i + 1)).equals(AppGenerator.layerName(path));
+                || !RepairHints.layerName(todo.get(i + 1)).equals(RepairHints.layerName(path));
         if (layerEnds) {
           Set<String> pending = new HashSet<>(todo.subList(i + 1, todo.size()));
           layerNotes.addAll(
@@ -601,15 +601,15 @@ public class CreateAppTool {
                 + " names and signatures, which other files use. Now write the complete content"
                 + " of: "
                 + path
-            : AppGenerator.isTestFile(path)
-                ? AppGenerator.testTask(path, files)
+            : RepairHints.isTestFile(path)
+                ? RepairHints.testTask(path, files)
                 : "Now write the complete content of: " + path;
     String content = generator.writeFile(spec, plan, files, path, task, current);
     if (content.isBlank()) {
       log.warn("CreateAppTool: empty answer for {}/{}; asking again", spec.repoName(), path);
       content = generator.writeFile(spec, plan, files, path, task, current);
     }
-    if (AppGenerator.runaway(content)) {
+    if (AnswerText.runaway(content)) {
       // Run 52: a 10-line API module came back as 1,400 lines of aliases and helpers, cut off
       // at the coder's token limit; the repair rounds never recovered from it.
       log.warn(

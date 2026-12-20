@@ -589,7 +589,7 @@ final class AppDocs {
     Map<String, TreeSet<String>> dirs = new TreeMap<>();
     for (String path : f.files().keySet()) {
       if (!path.startsWith(root)
-          || AppGenerator.isTestFile(path)
+          || RepairHints.isTestFile(path)
           || path.endsWith(".d.ts")
           || path.endsWith(".md")
           || path.endsWith(".css")
