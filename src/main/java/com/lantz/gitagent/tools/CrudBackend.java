@@ -822,7 +822,7 @@ final class CrudBackend {
         case EMAIL -> "\"" + var.toLowerCase(java.util.Locale.ROOT) + n + "@example.com\"";
         case INT -> String.valueOf(n);
         case DECIMAL -> imports.use("java.math.BigDecimal") + ".valueOf(" + n + "5, 1)";
-        case BOOLEAN -> n % 2 == 1 ? "true" : "false";
+        case BOOLEAN -> "true";
         case DATE -> imports.use("java.time.LocalDate") + ".now().plusDays(" + n + ")";
         case DATETIME ->
             imports.use("java.time.LocalDateTime") + ".now().plusDays(" + n + ").withNano(0)";

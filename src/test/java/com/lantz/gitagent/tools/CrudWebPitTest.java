@@ -114,5 +114,7 @@ class CrudWebPitTest {
             "Matches");
     assertThat(matches.get("src/labels.ts")).doesNotContain("function cut(");
     assertThat(matches.get("src/pages/MatchListPage.tsx")).doesNotContain("<th>#</th>");
+    // The date is a column of its own, so it is not added a second time as the row's name.
+    assertThat(count(matches.get("src/pages/MatchListPage.tsx"), "<th>Played</th>")).isEqualTo(1);
   }
 }

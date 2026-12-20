@@ -416,7 +416,7 @@ final class CrudWeb {
       StringBuilder cells = new StringBuilder();
       String label = e.label();
       String fallback = e.fallbackLabel();
-      if (label == null && (fallback == null || !columns.contains(e.field(fallback)))) {
+      if (label == null && !columns.contains(e.field(fallback))) {
         // A long text isn't a column of its own, so its cut form names the row here.
         head.append("              <th>")
             .append(fallback == null ? "#" : DomainModel.words(fallback))

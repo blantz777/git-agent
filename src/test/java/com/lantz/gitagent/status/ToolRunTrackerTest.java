@@ -473,7 +473,12 @@ class ToolRunTrackerTest {
           registry.find("gitagent.lane.wait").tags("lane", ordered, "tool", "enhance_app").timer();
       assertThat(waited.count()).isEqualTo(1);
       assertThat(waited.totalTime(TimeUnit.SECONDS)).isEqualTo(60);
-      assertThat(registry.find("gitagent.lane.wait").tag("tool", "create_app").timer().count())
+      assertThat(
+              registry
+                  .find("gitagent.lane.wait")
+                  .tags("lane", ordered, "tool", "create_app")
+                  .timer()
+                  .count())
           .isEqualTo(1);
       // A tool in no lane waits for nothing and is not timed.
       assertThat(registry.find("gitagent.lane.wait").tag("tool", "review_file").timer()).isNull();
