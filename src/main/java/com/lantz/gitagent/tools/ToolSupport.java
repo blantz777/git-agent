@@ -115,7 +115,7 @@ public final class ToolSupport {
               + " written: the file is probably too long to rewrite whole.");
     }
     String text = response.aiMessage().text();
-    return LlmText.code(text == null ? "" : text);
+    return LlmText.code(text);
   }
 
   /**
@@ -154,7 +154,7 @@ public final class ToolSupport {
           "The coder's edits for " + relPath + " were cut off at its output limit.");
     }
     String text = response.aiMessage().text();
-    List<EditBlocks.Edit> edits = EditBlocks.parse(LlmText.prose(text == null ? "" : text));
+    List<EditBlocks.Edit> edits = EditBlocks.parse(LlmText.prose(text));
     if (edits.isEmpty()) {
       throw new IllegalStateException(
           "The coder answered with no edit blocks for " + relPath + " (" + lines + " lines).");

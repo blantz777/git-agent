@@ -94,9 +94,7 @@ final class Scaffolds {
     String stack = stack(type);
     String packagePath = values.javaPackage().replace('.', '/');
     for (String path : read(stack + "/files.txt").lines().map(String::strip).toList()) {
-      if (!path.isEmpty()) {
-        files.put(path.replace("__package__", packagePath), fill(read(stack + "/" + path), values));
-      }
+      files.put(path.replace("__package__", packagePath), fill(read(stack + "/" + path), values));
     }
     return files;
   }

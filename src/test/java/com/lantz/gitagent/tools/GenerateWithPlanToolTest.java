@@ -178,6 +178,20 @@ class GenerateWithPlanToolTest {
   }
 
   @Test
+  void asAdvice_keepsAnAcceptanceAsIs_andAcceptsARework() {
+    AcceptanceResult accepted = new AcceptanceResult(true, List.of("b"), List.of("s"), "");
+    assertThat(accepted.asAdvice()).isSameAs(accepted);
+    assertThat(accepted.asAdvice().advisory()).isFalse();
+    AcceptanceResult rework = new AcceptanceResult(false, List.of("b"), List.of("s"), "fix it");
+    AcceptanceResult advice = rework.asAdvice();
+    assertThat(advice.accepted()).isTrue();
+    assertThat(advice.advisory()).isTrue();
+    assertThat(advice.feedback()).isEmpty();
+    assertThat(advice.blockers()).containsExactly("b");
+    assertThat(advice.suggestions()).containsExactly("s");
+  }
+
+  @Test
   void parseAcceptanceResponse_blank_returnsNotAccepted() {
     assertThat(GenerateWithPlanTool.parseAcceptanceResponse("  ").accepted()).isFalse();
   }

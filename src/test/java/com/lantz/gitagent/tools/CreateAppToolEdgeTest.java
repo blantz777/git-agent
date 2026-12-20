@@ -16,6 +16,12 @@
 package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.spy;
 
 import com.lantz.gitagent.GitFixture;
 import com.lantz.gitagent.config.GitAgentProperties;
@@ -26,11 +32,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @DisplayName("CreateAppTool: edges")
 class CreateAppToolEdgeTest {
@@ -207,5 +217,109 @@ class CreateAppToolEdgeTest {
         .createApp("Notes", "notes", "react");
     assertThat(newDir("notes").toPath().resolve("packages/core/src/types.ts")).exists();
     assertThat(newDir("notes").toPath().resolve("packages/core/src/index.ts")).doesNotExist();
+  }
+
+  @Test
+  @DisplayName("a planned file the scaffold wrote, which nothing stands in for, is left as written")
+  void aScaffoldFileIsNotWrittenAgain() throws Exception {
+    tool(p -> "1. lombok.config — x\n2. NOTES.md — notes", p -> "# notes")
+        .createApp("A thing", "thing", "backend");
+    assertThat(coderPrompts)
+        .anyMatch(p -> p.contains("of: NOTES.md"))
+        .noneMatch(p -> p.contains("of: lombok.config"));
+    assertThat(Files.readString(newDir("thing").toPath().resolve("lombok.config")))
+        .isEqualTo(Scaffolds.read("backend/lombok.config"));
+  }
+
+  @Test
+  @DisplayName("the provided files are written before the files are generated, and again after")
+  void providedFilesBeforeAndAfterTheFiles() {
+    OllamaChatModel model =
+        GitFixture.model(p -> p.contains("Repo name") ? "1. NOTES.md — n" : "x");
+    AppGenerator generator =
+        spy(new AppGenerator(git, props, new BuildVerifier(props), model, model));
+    new CreateAppTool(git, props, generator, model, model).createApp("A thing", "thing", "backend");
+    InOrder order = inOrder(generator);
+    order
+        .verify(generator)
+        .addProvidedFiles(any(File.class), eq(CreateAppTool.AppType.BACKEND), anyString());
+    order.verify(generator).checkLayer(any(), anyString(), any(File.class), any(), any(), any());
+    order
+        .verify(generator)
+        .addProvidedFiles(any(File.class), eq(CreateAppTool.AppType.BACKEND), anyString());
+    order.verify(generator).buildAndRepair(any(), anyString(), any(File.class), any());
+  }
+
+  @Test
+  @DisplayName("a frontend added to an existing workspace leaves the workspace's root as it is")
+  void anExistingWorkspaceRootIsKept() throws Exception {
+    Path root = newDir("shop-app").toPath();
+    Files.createDirectories(root.resolve("packages/core/src"));
+    Files.writeString(root.resolve("package.json"), "{\"mine\": true}\n");
+    Files.writeString(root.resolve("packages/core/src/index.ts"), "export const mine = 1;\n");
+    AppGenerator.Spec spec =
+        new AppGenerator.Spec("Shop", "shop-app", CreateAppTool.AppType.REACT_NATIVE, 0, "", null);
+
+    ReflectionTestUtils.invokeMethod(
+        tool(p -> "1. NOTES.md — notes", p -> "# notes"), "scaffold", spec, null);
+
+    assertThat(Files.readString(root.resolve("package.json"))).isEqualTo("{\"mine\": true}\n");
+    assertThat(Files.readString(root.resolve("packages/core/src/index.ts")))
+        .isEqualTo("export const mine = 1;\n");
+    assertThat(root.resolve("apps/mobile/app.json")).exists();
+  }
+
+  @Test
+  @DisplayName("an interrupt while waiting for the parallel scaffolds fails the call and is kept")
+  void interruptedWhileScaffolding() {
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    CreateAppTool t =
+        tool(
+            p -> {
+              started.countDown();
+              try {
+                release.await(20, TimeUnit.SECONDS);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return "1. NOTES.md — notes";
+            },
+            p -> "# notes");
+    List<AppGenerator.Spec> specs =
+        List.of(
+            new AppGenerator.Spec(
+                "Q", "q-api", CreateAppTool.AppType.BACKEND, 8080, "", "com.example.q"),
+            new AppGenerator.Spec("Q", "q-app", CreateAppTool.AppType.REACT, 0, "", null));
+    Thread caller = Thread.currentThread();
+    Thread releaser =
+        Thread.ofPlatform()
+            .daemon()
+            .start(
+                () -> {
+                  // The scaffolds go on once the caller has given up waiting and waits for them.
+                  try {
+                    started.await(20, TimeUnit.SECONDS);
+                    int parked = 0;
+                    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                    while (parked < 3 && System.nanoTime() < until) {
+                      Thread.sleep(20);
+                      parked = caller.getState() == Thread.State.WAITING ? parked + 1 : 0;
+                    }
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                  release.countDown();
+                });
+    Thread.currentThread().interrupt();
+    try {
+      assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(t, "scaffoldAll", specs))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Interrupted while scaffolding");
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    } finally {
+      Thread.interrupted();
+      releaser.interrupt();
+    }
   }
 }

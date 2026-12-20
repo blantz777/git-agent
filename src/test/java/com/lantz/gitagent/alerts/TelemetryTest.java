@@ -87,6 +87,30 @@ class TelemetryTest {
   }
 
   @Test
+  void aLineOfExactlyTheMaximumIsKeptWhole() {
+    final String whole = "y".repeat(Telemetry.MAX_LINE);
+    assertThat(Telemetry.clean(whole)).isEqualTo(whole);
+    assertThat(Telemetry.clean(whole + "z")).isEqualTo(whole + " …");
+  }
+
+  @Test
+  void aValueOfAQuadrillionIsNoLongerWrittenInFull() {
+    assertThat(Telemetry.number("999999999999999")).isEqualTo("999999999999999");
+    assertThat(Telemetry.number("1000000000000000")).isEqualTo("1.00e+15");
+  }
+
+  @Test
+  void distinctLinesCarryNoRepeatCount() throws IOException {
+    answer.set(
+        """
+        {"data":{"result":[{"values":[["1000000000","a"],["2000000000","b"],["3000000000","c"]]}]}}
+        """);
+    assertThat(telemetry.logs("{x=\"y\"}", Instant.EPOCH, Instant.ofEpochSecond(9), 5))
+        .hasSize(3)
+        .allSatisfy(line -> assertThat(line).doesNotContain("×"));
+  }
+
+  @Test
   void seriesAsText() throws IOException {
     answer.set(
         """
@@ -120,6 +144,7 @@ class TelemetryTest {
       assertThatThrownBy(
               () -> telemetry.series("up", Instant.EPOCH, Instant.EPOCH, Duration.ofMinutes(1)))
           .isInstanceOf(IOException.class);
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
     } finally {
       Thread.interrupted();
     }

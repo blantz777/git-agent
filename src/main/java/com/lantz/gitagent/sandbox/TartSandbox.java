@@ -373,7 +373,8 @@ public class TartSandbox {
   private static boolean npmWorkspaceRoot(File dir) {
     File pkg = new File(dir, "package.json");
     try {
-      return pkg.isFile() && Files.readString(pkg.toPath()).contains("\"workspaces\"");
+      // No file, or a folder of that name: unreadable, so not a workspace root.
+      return Files.readString(pkg.toPath()).contains("\"workspaces\"");
     } catch (IOException e) {
       return false;
     }

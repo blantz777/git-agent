@@ -325,4 +325,26 @@ class OpenApiAnnotationsTest {
     Files.writeString(repo.resolve("pom.xml"), "<artifactId>springdoc-openapi</artifactId>");
     assertThat(OpenApiAnnotations.usesSpringdoc(repo.toFile())).isTrue();
   }
+
+  @Test
+  void aMappingOnTheFirstLinesStillGetsItsOperation() {
+    String source =
+        "    @GetMapping(\"/a\")\n    void a() {}\n    @GetMapping(\"/b\")\n    void b() {}\n"
+            + "// @RestController\n";
+    String out = OpenApiAnnotations.annotate(source);
+    assertThat(out.split("@Operation\\(", -1)).hasSize(3);
+    assertThat(out)
+        .containsPattern(
+            "    @Operation\\(summary = \"[^\"]+\"\\)\n    @GetMapping\\(\"/a\"\\)\n    void a")
+        .containsPattern(
+            "    @Operation\\(summary = \"[^\"]+\"\\)\n    @GetMapping\\(\"/b\"\\)\n    void b");
+  }
+
+  @Test
+  void anOperationOnTheVeryFirstLineCounts() {
+    String source =
+        "    @Operation(summary = \"Own\")\n    @GetMapping(\"/a\")\n    void a() {}\n"
+            + "// @RestController\n";
+    assertThat(OpenApiAnnotations.annotate(source)).isEqualTo(source);
+  }
 }

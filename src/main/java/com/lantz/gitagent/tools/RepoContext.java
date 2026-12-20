@@ -312,7 +312,7 @@ public class RepoContext {
       Set<String> shownPaths,
       UnaryOperator<String> ask) {
     GitAgentProperties.Context cfg = props.getContext();
-    if (!cfg.isEnabled() || cfg.getLookupRounds() <= 0) {
+    if (!cfg.isEnabled()) {
       return "";
     }
     Set<String> seen = new LinkedHashSet<>(shownPaths);

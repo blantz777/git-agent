@@ -18,6 +18,10 @@ package com.lantz.gitagent.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lantz.gitagent.GitFixture;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.git.GitRunner;
@@ -34,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 @DisplayName("EnhanceAppTool: edges")
 class EnhanceAppToolEdgeTest {
@@ -196,14 +201,17 @@ class EnhanceAppToolEdgeTest {
             "apps/mobile/app/m.tsx", "export const m = 1;\n",
             "apps/web/package.json", "{}",
             "apps/web/src/w.ts", "export const w = 1;\n",
+            "apps/aa-api/package.json", "{}",
+            "apps/aa-api/src/q.ts", "export const q = 1;\n",
             "apps/zz-api/package.json", "{}",
             "apps/zz-api/src/z.ts", "export const z = 1;\n"));
     tool(p -> "none", p -> "").enhanceApp("shop", "c");
     List<String> plans = appPlans();
-    assertThat(plans).hasSize(3);
-    assertThat(plans.get(0)).contains("--- src/z.ts");
-    assertThat(plans.get(1)).contains("--- app/m.tsx");
-    assertThat(plans.get(2)).contains("--- src/w.ts");
+    assertThat(plans).hasSize(4);
+    assertThat(plans.get(0)).contains("--- src/q.ts");
+    assertThat(plans.get(1)).contains("--- src/z.ts");
+    assertThat(plans.get(2)).contains("--- app/m.tsx");
+    assertThat(plans.get(3)).contains("--- src/w.ts");
     // A core with no core files adds no notes (nor an empty block) to the plans.
     assertThat(plans).allSatisfy(p -> assertThat(p).doesNotContain("\n\n\n\nChange requested"));
     assertThat(corePlans()).isEmpty();
@@ -221,6 +229,15 @@ class EnhanceAppToolEdgeTest {
     int m = report.indexOf("## x-mobile");
     assertThat(a).isPositive().isLessThan(w);
     assertThat(w).isLessThan(m);
+  }
+
+  @Test
+  @DisplayName("enhanceRepos: two APIs keep the order given")
+  void enhanceReposTwoApis() throws Exception {
+    File zed = app("z-api", Map.of("A.java", "class A {}\n"));
+    File aye = app("a-api", Map.of("A.java", "class A {}\n"));
+    String report = tool(p -> "none", p -> "").enhanceRepos("x", List.of(zed, aye), "c");
+    assertThat(report.indexOf("## z-api")).isPositive().isLessThan(report.indexOf("## a-api"));
   }
 
   @Test
@@ -313,5 +330,21 @@ class EnhanceAppToolEdgeTest {
     tool(p -> "NONE", p -> "").enhanceApp("shop-app", "c");
     assertThat(corePlans()).hasSize(1);
     assertThat(corePlans().get(0)).doesNotContain("API contract (");
+  }
+
+  @Test
+  @DisplayName("a repo without a contract file is not read for one")
+  void noContractFileIsNotAReadFailure() throws Exception {
+    app("plain-api", Map.of("A.java", "class A {}\n"));
+    Logger logger = (Logger) LoggerFactory.getLogger(EnhanceAppTool.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      tool(p -> "none", p -> "").enhanceApp("plain-api", "c");
+    } finally {
+      logger.detachAppender(appender);
+    }
+    assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.WARN);
   }
 }

@@ -158,7 +158,7 @@ public class GitRunner {
   static String sshCommand(@Nullable String sshKey) {
     StringBuilder sb =
         new StringBuilder("ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new");
-    if (sshKey != null && !sshKey.isBlank() && new File(sshKey).isFile()) {
+    if (sshKey != null && new File(sshKey).isFile()) {
       sb.append(" -o IdentitiesOnly=yes -i '").append(sshKey.replace("'", "'\\''")).append('\'');
     }
     return sb.toString();

@@ -17,6 +17,10 @@ package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import com.lantz.gitagent.GitFixture;
 import com.lantz.gitagent.config.GitAgentProperties;
@@ -301,6 +305,100 @@ class EnhanceAppToolTest {
         .contains("**Spring Boot:** moved from 3.5.16 to 4.2.0 in `")
         .contains("` (2 files; ");
     assertThat(plannerPrompts.get(0)).contains("Spring Boot 4.2.0").contains("not 3");
+  }
+
+  @Test
+  @DisplayName("the build that checks the Boot 4 move is given the migrated files")
+  void bootMigrationBuildSeesTheMigratedFiles() throws Exception {
+    props.getCreateApp().setBuildEnabled(true);
+    props.getCreateApp().setRepairRounds(0);
+    props.getCreateApp().setBackendBuildCommand("true");
+    boot3App();
+    OllamaChatModel model = GitFixture.model(p -> "none");
+    AppGenerator generator =
+        spy(new AppGenerator(git, props, new BuildVerifier(props), model, model));
+
+    new EnhanceAppTool(git, props, generator, model).enhanceApp("farm-api", "b");
+
+    verify(generator)
+        .buildWithoutModel(
+            any(),
+            any(File.class),
+            argThat(files -> files.get("build.gradle.kts").contains("version \"4.2.0\"")));
+  }
+
+  /** A contract followed by this many blank lines: the same contract once stripped. */
+  private static final int PADDING = 35_000;
+
+  private static String filler(String name) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < 1000; i++) {
+      sb.append("// ").append(name).append(" line ").append(i).append('\n');
+    }
+    return sb.toString();
+  }
+
+  @Test
+  @DisplayName("a contract the model rewrites only in its blank lines is still the one in the repo")
+  void aContractChangedOnlyInWhitespaceIsTheOneInTheRepo() throws Exception {
+    File repo =
+        app(
+            "pad-api",
+            Map.of(
+                "openapi.yaml", CONTRACT + "\n".repeat(PADDING),
+                "src/main/java/p/A.java", "class A {}\n",
+                "src/main/java/p/Other.java", filler("other") + "class Other {}\n"),
+            scaffold("A pad"));
+
+    String report =
+        tool(
+                p ->
+                    p.startsWith("You maintain the OpenAPI contract")
+                        ? CONTRACT
+                        : "1. src/main/java/p/A.java — change",
+                p -> "class A { int v; }")
+            .enhanceApp("pad-api", "add v");
+
+    assertThat(report).contains("**API contract:** unchanged");
+    // The contract in the repo still takes up its room in the prompt, so the other file is left
+    // out of it.
+    assertThat(coderPrompts)
+        .isNotEmpty()
+        .noneMatch(p -> p.contains("// other line 500"))
+        .allMatch(p -> p.contains("src/main/java/p/Other.java"));
+    assertThat(Files.readString(repo.toPath().resolve("openapi.yaml")))
+        .isEqualTo(CONTRACT + "\n".repeat(PADDING));
+  }
+
+  @Test
+  @DisplayName("a workspace's core is changed with the contract of the repo, not the model's copy")
+  void theCoreIsChangedWithTheContractInTheRepo() throws Exception {
+    app(
+        "padw-app",
+        Map.of(
+            "apps/web/package.json", "{}",
+            "apps/web/openapi.yaml", CONTRACT + "\n".repeat(PADDING),
+            "apps/web/src/a.ts", "export const a = 1;\n",
+            "packages/core/src/types.ts", "export interface Item { id: number }\n",
+            "packages/core/src/labels.ts", filler("other") + "export const o = 1;\n"),
+        scaffold("A pad"));
+
+    tool(
+            p -> {
+              if (p.startsWith("You maintain the OpenAPI contract")) {
+                return CONTRACT;
+              }
+              return p.contains("share one TypeScript package")
+                  ? "1. packages/core/src/types.ts — add rating"
+                  : "none";
+            },
+            p -> "export interface Item { id: number; rating?: number }")
+        .enhanceApp("padw", "add a rating");
+
+    assertThat(coderPrompts)
+        .isNotEmpty()
+        .noneMatch(p -> p.contains("// other line 500"))
+        .allMatch(p -> p.contains("src/labels.ts"));
   }
 
   @Test

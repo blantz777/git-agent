@@ -169,14 +169,14 @@ record BuildScore(int stage, int errors, List<String> firstErrors, boolean allSy
   }
 
   /**
-   * Whether this build is better than {@code other}: {@code other} is worse than it, and it isn't
-   * worse than {@code other}.
+   * Whether this build is better than {@code other}: {@code other} is worse than it (the two can't
+   * be worse than each other).
    *
    * @param other the build to compare with
    * @return {@code true} if this one is better
    */
   boolean betterThan(BuildScore other) {
-    return other.worseThan(this) && !worseThan(other);
+    return other.worseThan(this);
   }
 
   /**

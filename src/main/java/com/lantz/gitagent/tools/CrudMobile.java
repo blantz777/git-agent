@@ -461,7 +461,7 @@ final class CrudMobile {
         String refPlural = DomainModel.plural(f.refEntity());
         String cap = Character.toUpperCase(refPlural.charAt(0)) + refPlural.substring(1);
         String importLine = "import { list" + cap + " } from '@app/core/api/" + refPlural + "';\n";
-        if (imports.indexOf(importLine) < 0) {
+        if (!imports.toString().contains(importLine)) {
           imports.append(importLine);
           imports.append("import { ").append(refVar).append("Label } from '@app/core/labels';\n");
         }

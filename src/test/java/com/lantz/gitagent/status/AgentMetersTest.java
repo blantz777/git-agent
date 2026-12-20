@@ -17,9 +17,12 @@ package com.lantz.gitagent.status;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,8 +33,25 @@ class AgentMetersTest {
   private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
   @BeforeEach
-  void add() {
+  void add() throws ReflectiveOperationException {
+    forgetGauges();
     Metrics.addRegistry(registry);
+  }
+
+  /**
+   * The gauges are made once per JVM and then reused, so a value an earlier test left (or the same
+   * test, run again) could stand in for one never set: start each test with none.
+   */
+  private static void forgetGauges() throws ReflectiveOperationException {
+    final Field gauges = AgentMeters.class.getDeclaredField("GAUGES");
+    gauges.setAccessible(true);
+    ((Map<?, ?>) gauges.get(null)).clear();
+    for (final Meter m : List.copyOf(Metrics.globalRegistry.getMeters())) {
+      final String name = m.getId().getName();
+      if (name.equals("gitagent.issues.queued") || name.equals("gitagent.pulls.open")) {
+        Metrics.globalRegistry.remove(m);
+      }
+    }
   }
 
   @AfterEach
@@ -55,9 +75,13 @@ class AgentMetersTest {
         .isEqualTo(1500);
 
     AgentMeters.queued("ai", 3);
+    assertThat(gauge("gitagent.issues.queued", "queue", "ai")).isEqualTo(3);
     AgentMeters.queued("ai", 2);
     assertThat(gauge("gitagent.issues.queued", "queue", "ai")).isEqualTo(2);
 
+    AgentMeters.openPulls(List.of("open", "open", "open", "ci-failing"));
+    assertThat(gauge("gitagent.pulls.open", "state", "open")).isEqualTo(3);
+    assertThat(gauge("gitagent.pulls.open", "state", "ci-failing")).isEqualTo(1);
     AgentMeters.openPulls(List.of("needs-you", "open", "needs-you"));
     assertThat(gauge("gitagent.pulls.open", "state", "needs-you")).isEqualTo(2);
     assertThat(gauge("gitagent.pulls.open", "state", "open")).isEqualTo(1);

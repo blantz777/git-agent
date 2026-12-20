@@ -210,9 +210,8 @@ final class CoverageGate {
     String output = buildOutput == null ? "" : buildOutput;
     Matcher j = JACOCO_CLASS.matcher(output);
     while (j.find()) {
-      if (files.containsKey(j.group(1))) {
-        missed.merge(j.group(1), Double.parseDouble(j.group(2)), Double::sum);
-      }
+      // A class that isn't one of the files is left out below, where it has no content to test.
+      missed.merge(j.group(1), Double.parseDouble(j.group(2)), Double::sum);
     }
     Matcher v = VITEST_ROW.matcher(output);
     while (v.find()) {

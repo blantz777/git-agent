@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
@@ -521,5 +522,40 @@ class GitWorkspaceTest {
     fx.git.run(clone, "checkout", "--quiet", "main");
     fx.git.run(clone, "merge", "--quiet", "--ff-only", "origin/" + branch);
     fx.git.run(clone, "push", "--quiet", "origin", "main");
+  }
+
+  @Test
+  void listFiles_skipsBlankLinesOfTheListing() {
+    GitFixture fx = GitFixture.create(tmp);
+    fx.workspace.listFiles(GitRef.parse("demo:main"));
+    GitRunner spied = spy(fx.git);
+    doReturn("b.txt\n\n  \na.txt\n")
+        .when(spied)
+        .run(any(File.class), eq("ls-tree"), eq("-r"), eq("--name-only"), anyString());
+    GitWorkspace ws = new GitWorkspace(fx.props, spied);
+    GitWorkspace.Listing listing = ws.listFiles(GitRef.parse("demo:main"));
+    assertThat(listing.paths()).containsExactly("a.txt", "b.txt");
+  }
+
+  @Test
+  void remove_aMissingFolderIsLeftAloneWithoutALogLine() {
+    ch.qos.logback.classic.Logger logger =
+        (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(GitWorkspace.class);
+    ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+        new ch.qos.logback.core.read.ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      GitFixture fx = GitFixture.create(tmp);
+      fx.workspace.remove(tmp.resolve("missing").toFile());
+      assertThat(appender.list).isEmpty();
+      File present = tmp.resolve("present").toFile();
+      assertThat(present.mkdirs()).isTrue();
+      fx.workspace.remove(present);
+      assertThat(present).doesNotExist();
+      assertThat(appender.list).hasSize(1);
+    } finally {
+      logger.detachAppender(appender);
+    }
   }
 }

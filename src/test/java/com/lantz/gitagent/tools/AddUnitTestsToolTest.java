@@ -148,9 +148,29 @@ class AddUnitTestsToolTest {
     when(verifier.verify(any(File.class)))
         .thenReturn(
             new Result(Status.FAILED, "error in " + FOO_TEST_PATH), new Result(Status.PASSED, ""));
-    String report = tool(AddUnitTestsToolTest::testFor).addUnitTests("demo:main:" + FOO_PATH);
-    assertThat(fx.serverSubject(GitFixture.proposalBranch(report)))
+    String report =
+        tool(p ->
+                p.contains("Previous version of")
+                    ? "package com.example;\n\nclass FooTest { int fixed; }\n"
+                    : testFor(p))
+            .addUnitTests("demo:main:" + FOO_PATH);
+    String branch = GitFixture.proposalBranch(report);
+    assertThat(fx.serverSubject(branch))
         .isEqualTo("Add unit tests for " + FOO_TEST_PATH + " [git-agent]");
+    assertThat(fx.serverFile(branch, FOO_TEST_PATH))
+        .isEqualTo("package com.example;\n\nclass FooTest { int fixed; }\n");
+    assertThat(report).doesNotContain("Skipped");
+  }
+
+  @Test
+  void passedBuildThatMentionsTheTestFile_isNotRegenerated() {
+    fx = GitFixture.create(tmp);
+    when(verifier.verify(any(File.class)))
+        .thenReturn(new Result(Status.PASSED, "warning in " + FOO_TEST_PATH));
+    tool(AddUnitTestsToolTest::testFor).addUnitTests("demo:main:" + FOO_PATH);
+    assertThat(prompts).hasSize(1);
+    assertThat(prompts.get(0)).doesNotContain("null");
+    verify(verifier, times(1)).verify(any(File.class));
   }
 
   @Test

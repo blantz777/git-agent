@@ -22,6 +22,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lantz.gitagent.GitFixture;
 import com.lantz.gitagent.tools.BuildVerifier.Result;
 import com.lantz.gitagent.tools.BuildVerifier.Status;
@@ -33,6 +36,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 class GenerateWithPlanToolEdgeTest {
 
@@ -183,5 +187,46 @@ class GenerateWithPlanToolEdgeTest {
     assertThat(prompt)
         .doesNotContain("Your rejected attempt")
         .contains("Previous attempt was rejected. Required changes:\n1. more");
+  }
+
+  @Test
+  void rework_aFileTheBuildRemovedIsShownAsTheCoderWroteIt() {
+    GenerateWithPlanTool t =
+        tool(
+            n -> n == 1 ? "VERDICT: REWORK\nREQUIRED CHANGES:\n1. more" : "VERDICT: ACCEPT",
+            n -> "```java\npackage com.example;\n\npublic class Foo { int marker" + n + "; }\n```");
+    when(verifier.verify(any(File.class)))
+        .thenAnswer(
+            inv -> {
+              java.nio.file.Files.delete(new File(inv.<File>getArgument(0), FOO_PATH).toPath());
+              return new Result(Status.PASSED, "");
+            });
+    t.generateWithPlan("demo:main:" + FOO_PATH, "Change Foo");
+    assertThat(coderPrompts).hasSize(2);
+    assertThat(coderPrompts.get(1))
+        .contains("Your rejected attempt")
+        .contains("public class Foo { int marker1; }");
+  }
+
+  @Test
+  void theLastAttemptCommittedIsNotAnnouncedAsTheBestOfSeveral() {
+    Logger logger = (Logger) LoggerFactory.getLogger(GenerateWithPlanTool.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      GenerateWithPlanTool t =
+          tool(
+              n -> n == 1 ? "VERDICT: REWORK\nREQUIRED CHANGES:\n1. more" : "VERDICT: ACCEPT",
+              n ->
+                  "```java\npackage com.example;\n\npublic class NewThing { int v"
+                      + n
+                      + "; }\n```");
+      t.generateWithPlan("demo:main:" + NEW_PATH, "Add NewThing");
+    } finally {
+      logger.detachAppender(appender);
+    }
+    assertThat(appender.list)
+        .noneMatch(e -> e.getFormattedMessage().startsWith("GenerateWithPlanTool: committing"));
   }
 }

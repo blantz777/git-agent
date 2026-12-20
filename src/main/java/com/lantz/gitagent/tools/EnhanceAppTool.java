@@ -161,7 +161,7 @@ public class EnhanceAppTool {
     String description = appDescription(repos.get(0));
     String updated =
         contract.isBlank() ? "" : generator.updateContract(description, change, contract);
-    boolean contractChanged = !contract.isBlank() && !updated.strip().equals(contract.strip());
+    boolean contractChanged = !updated.strip().equals(contract.strip());
 
     StringBuilder report = new StringBuilder("# App enhanced: ").append(base).append("\n\n");
     report.append("**Change:** ").append(change.strip()).append("  \n");
@@ -179,9 +179,7 @@ public class EnhanceAppTool {
         updateCore(root, description, change, contractChanged ? updated : contract, report);
       }
       Map<String, AppType> others = new LinkedHashMap<>();
-      repos.stream()
-          .filter(other -> !other.equals(repo))
-          .forEach(other -> others.put(other.getName(), type(other, Map.of())));
+      repos.forEach(other -> others.put(other.getName(), type(other, Map.of())));
       enhanceRepo(
           repo,
           description,

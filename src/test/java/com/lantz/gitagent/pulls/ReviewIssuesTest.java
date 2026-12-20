@@ -297,6 +297,33 @@ class ReviewIssuesTest {
   }
 
   @Test
+  void aStateWithNoChangeLeavesTheTextOfTheIssueAsItIs() {
+    // Rewriting the line would drop its trailing spaces; no change means no rewrite.
+    String body = ReviewIssue.withState(reviewBody(), 1, 31, "queued: #31");
+    assertThat(body).contains("job=31 -->");
+    openReviews(review(body.replace("job=31 -->", "job=31 -->   ")));
+    when(forgejo.issueState("spock", 31)).thenReturn(new IssueState(true, List.of("git-agent")));
+
+    reviews.sync();
+
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
+  }
+
+  @Test
+  void anAnswerOnlyMentionsWhatItHasToSay() {
+    openReviews(review(reviewBody()));
+    when(forgejo.comments("spock", 9))
+        .thenReturn(List.of(new Comment(100, "brian", "/git-agent fix 1")));
+
+    reviews.sync();
+
+    ArgumentCaptor<String> reply = ArgumentCaptor.forClass(String.class);
+    verify(forgejo).comment(eq("spock"), eq(9), reply.capture());
+    assertThat(reply.getValue())
+        .isEqualTo("- Queued as #20: 1 (`src/A.java`)\n\n<!-- git-agent answered=comment:100 -->");
+  }
+
+  @Test
   void issuesItDidNotWriteAndUnreadableReposAreSkipped() {
     openReviews(review("Someone's own review notes, with the label."));
 
@@ -326,6 +353,7 @@ class ReviewIssuesTest {
 
     reviews.sync();
 
+    verify(forgejo, times(1)).createIssue(anyString(), anyString(), anyString(), any());
     ArgumentCaptor<String> jobBody = ArgumentCaptor.forClass(String.class);
     verify(forgejo, times(1))
         .createIssue(

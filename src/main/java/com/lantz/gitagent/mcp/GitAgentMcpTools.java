@@ -198,7 +198,7 @@ public class GitAgentMcpTools implements McpToolProvider {
       JsonNode files =
           new com.fasterxml.jackson.databind.ObjectMapper().readTree(args.path("files").asText(""));
       ArrayNode paths = out.putArray("files");
-      if (files != null && files.isArray()) files.forEach(f -> paths.add(f.path("path").asText()));
+      if (files.isArray()) files.forEach(f -> paths.add(f.path("path").asText()));
     } catch (java.io.IOException e) {
       out.put("files", "(not JSON)");
     }
@@ -498,7 +498,7 @@ public class GitAgentMcpTools implements McpToolProvider {
     if (text.matches("\\d{1,9}")) {
       return Integer.valueOf(text);
     }
-    if (!text.isEmpty() && !node.isMissingNode() && !node.isNull()) {
+    if (!text.isEmpty()) {
       throw new IllegalArgumentException("Not a whole number: " + text);
     }
     return null;

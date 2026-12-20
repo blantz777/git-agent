@@ -114,9 +114,6 @@ final class LayerCheck {
         details.addAll(fixes.notes());
         output = steps.compile();
         errors = count(output, layer, pending);
-        if (errors == 0) {
-          break;
-        }
       }
       Map<String, String> saved = new LinkedHashMap<>();
       for (String path : withErrors(output, layer, pending)) {

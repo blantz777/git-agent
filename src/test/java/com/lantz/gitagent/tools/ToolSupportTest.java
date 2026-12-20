@@ -293,4 +293,33 @@ class ToolSupportTest {
     String exact = "x".repeat(ToolSupport.SUBJECT_MAX);
     assertThat(ToolSupport.commitArgs("", exact, "")).containsExactly("commit", "-m", exact);
   }
+
+  private static final String RETARGET =
+      "<<<<<<< SEARCH\n  int target = 1;\n=======\n  int target = 2;\n>>>>>>> REPLACE\n";
+
+  @Test
+  void changeFile_aFileOfExactlyTheMinimumLinesIsEditedNotRewritten() {
+    // LONG has 13 lines: at the minimum it takes edit blocks, one line under it a whole rewrite.
+    String edited = ToolSupport.changeFile(GitFixture.model(RETARGET), "p", "A.java", LONG, 13);
+    assertThat(edited).isEqualTo(LONG.replace("target = 1", "target = 2"));
+    assertThat(ToolSupport.changeFile(GitFixture.model("class B {}\n"), "p", "A.java", LONG, 14))
+        .isEqualTo("class B {}\n");
+  }
+
+  @Test
+  void changeFile_editsThatChangeNothingAreAppliedNotRefused() {
+    String same =
+        "<<<<<<< SEARCH\n  int target = 1;\n=======\n  int target = 1;\n>>>>>>> REPLACE\n";
+    assertThat(ToolSupport.changeFile(GitFixture.model(same), "p", "A.java", LONG, 5))
+        .isEqualTo(LONG);
+  }
+
+  @Test
+  void chatFile_noTextIsAnEmptyFile() {
+    OllamaChatModel model = mock(OllamaChatModel.class);
+    ChatResponse resp = mock(ChatResponse.class);
+    when(resp.aiMessage()).thenReturn(mock(AiMessage.class));
+    when(model.chat(any(UserMessage.class))).thenReturn(resp);
+    assertThat(ToolSupport.chatFile(model, "p", "A.java")).isEmpty();
+  }
 }

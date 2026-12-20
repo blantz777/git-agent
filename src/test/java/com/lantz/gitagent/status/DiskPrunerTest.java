@@ -19,6 +19,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lantz.gitagent.config.GitAgentProperties;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -35,6 +39,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 class DiskPrunerTest {
 
@@ -252,5 +257,47 @@ class DiskPrunerTest {
   void theSpringConstructorUsesTheSystemClock() {
     assertThat(new DiskPruner(props, tracker).modified(tmp.resolve("gone")))
         .isAfter(Instant.parse("2026-01-01T00:00:00Z"));
+  }
+
+  @Test
+  void aRunThatCantBeRemovedIsNotCountedAndStays() throws IOException {
+    props.getPrune().setKeepRuns(1);
+    Path stuck = app("run1", "a").resolve("node_modules/x");
+    app("run2", "a");
+    Files.setPosixFilePermissions(stuck, PosixFilePermissions.fromString("r-xr-xr-x"));
+    try {
+      assertThat(pruner.pruneRuns()).isZero();
+      assertThat(stuck.resolve("index.js")).exists();
+    } finally {
+      Files.setPosixFilePermissions(stuck, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+    assertThat(pruner.pruneRuns()).isEqualTo(1);
+  }
+
+  @Test
+  void aRunNewerThanTheCutoffDoesNotMoveTheCutoff() throws IOException {
+    Path middle = clone("spock/fix-issue/20261118-1", Duration.ofDays(3));
+    Path old = clone("spock/fix-issue/20261101-1", Duration.ofDays(10));
+    when(tracker.inFlight()).thenReturn(List.of(running(NOW.minus(Duration.ofDays(1)))));
+
+    assertThat(pruner.pruneWork()).isEqualTo(1);
+
+    assertThat(middle).exists();
+    assertThat(old).doesNotExist();
+  }
+
+  @Test
+  void aFolderThatIsNotThereIsNoWarning() {
+    Logger logger = (Logger) LoggerFactory.getLogger(DiskPruner.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      assertThat(pruner.pruneRuns()).isZero();
+      assertThat(pruner.pruneWork()).isZero();
+    } finally {
+      logger.detachAppender(appender);
+    }
+    assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.WARN);
   }
 }

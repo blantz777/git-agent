@@ -339,4 +339,16 @@ class ImportFixerTest {
     assertThat(fixes.changed())
         .containsExactly(Map.entry(TEST, "import org.mockito.junit.jupiter.MockitoExtension;\n"));
   }
+
+  @Test
+  void withoutAnAppPackageAnImportFromAPackageNamedNullStillMoves() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/model/Widget.java", "package p.model;");
+    files.put(TEST, "import null.sub.Widget;\n");
+    ImportFixer fixer = new ImportFixer(dir -> List.of());
+    ImportFixer.Fixes fixes =
+        fixer.fix(javac(TEST, "import null.sub.Widget;"), files, new File("."), null);
+    assertThat(fixes.changed()).containsOnlyKeys(TEST);
+    assertThat(files.get(TEST)).isEqualTo("import p.model.Widget;\n");
+  }
 }

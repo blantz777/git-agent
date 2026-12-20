@@ -412,15 +412,7 @@ public final class RunRecords {
   }
 
   private static void writeJson(final OpenRun run) {
-    try {
-      write(
-          run,
-          "run.json",
-          MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(run.json),
-          false);
-    } catch (IOException e) {
-      fail(run, e);
-    }
+    write(run, "run.json", run.json.toPrettyString(), false);
   }
 
   private static void write(

@@ -71,4 +71,27 @@ class ProcessRunnerTest {
             () -> ProcessRunner.run(List.of("true"), missing, Map.of(), Duration.ofSeconds(5)))
         .isInstanceOf(IOException.class);
   }
+
+  @Test
+  void succeeded_needsNoTimeoutAndExitZero() {
+    byte[] none = new byte[0];
+    assertThat(new ProcessRunner.Result(0, none, "", false).succeeded()).isTrue();
+    assertThat(new ProcessRunner.Result(0, none, "", true).succeeded()).isFalse();
+    assertThat(new ProcessRunner.Result(1, none, "", false).succeeded()).isFalse();
+    assertThat(new ProcessRunner.Result(-1, none, "", true).succeeded()).isFalse();
+  }
+
+  @Test
+  void run_timeout_theProcessIsDeadWhenRunReturns() throws Exception {
+    File pidFile = tmp.resolve("pid").toFile();
+    ProcessRunner.Result r =
+        ProcessRunner.run(
+            List.of("sh", "-c", "echo $$ > '" + pidFile + "'; exec sleep 30"),
+            tmp.toFile(),
+            Map.of(),
+            Duration.ofSeconds(1));
+    assertThat(r.timedOut()).isTrue();
+    long pid = Long.parseLong(java.nio.file.Files.readString(pidFile.toPath()).strip());
+    assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+  }
 }

@@ -126,4 +126,12 @@ class BootMigrationTest {
     files.put("build.gradle.kts", "plugins { java }\n");
     assertThat(BootMigration.migrate(files, "4.2.0")).isEmpty();
   }
+
+  @Test
+  void aGroovyBuildFileIsNotMigrated() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("build.gradle", "plugins { id 'org.springframework.boot' version '3.5.16' }\n");
+    files.put("src/main/java/p/A.java", "import com.fasterxml.jackson.databind.ObjectMapper;\n");
+    assertThat(BootMigration.migrate(files, "4.2.0")).isEmpty();
+  }
 }

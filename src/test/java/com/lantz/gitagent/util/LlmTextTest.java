@@ -199,4 +199,10 @@ class LlmTextTest {
             LlmText.codeJoined("```ts\nconst a = 1;\nconst c = 3;\n```\n```TS\nconst b = 2;\n```"))
         .isEqualTo("const a = 1;\nconst c = 3;\n\nconst b = 2;\n");
   }
+
+  @Test
+  void codeJoined_onlyImportBlocks_joinedWithOneBlankLine() {
+    assertThat(LlmText.codeJoined("```java\nimport a;\n```\n```java\nimport b;\n```"))
+        .isEqualTo("import a;\n\nimport b;\n");
+  }
 }

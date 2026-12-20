@@ -83,7 +83,6 @@ public class AlertController {
   }
 
   private String token() {
-    if (settings.getTokenFile().isBlank()) return "";
     try {
       return Files.readString(Path.of(settings.getTokenFile())).strip();
     } catch (IOException e) {

@@ -66,4 +66,47 @@ class ReviewPipelineTest {
       fx.workspace.remove(tree);
     }
   }
+
+  @Test
+  void aProposedChangeIsDiffedAndTheFileIsLeftAsItWas() throws Exception {
+    GitFixture fx = GitFixture.create(tmp);
+    OllamaChatModel coder = GitFixture.model(FOO.replace("return 1;", "return 2;"));
+    OllamaChatModel critic1 = GitFixture.model("first critic says so");
+    OllamaChatModel critic2 = GitFixture.model("second critic says so");
+    ReviewPipeline pipeline = new ReviewPipeline(fx.git, coder, critic1, critic2);
+    File tree = fx.workspace.checkout("demo", "main", "pipeline/changed");
+    try {
+      File file = new File(tree, FOO_PATH);
+
+      ReviewPipeline.FileReview review = pipeline.review(tree, file, FOO_PATH);
+
+      assertThat(review.changed()).isTrue();
+      assertThat(review.diff()).contains("-    return 1;").contains("+    return 2;");
+      assertThat(review.critic1()).isEqualTo("first critic says so");
+      assertThat(review.critic2()).isEqualTo("second critic says so");
+      assertThat(Files.readString(file.toPath())).isEqualTo(FOO);
+    } finally {
+      fx.workspace.remove(tree);
+    }
+  }
+
+  @Test
+  void aCoderThatChangesNothingIsNoChange_andCriticsAreNotCalled() throws Exception {
+    GitFixture fx = GitFixture.create(tmp);
+    OllamaChatModel critic1 = mock(OllamaChatModel.class);
+    OllamaChatModel critic2 = mock(OllamaChatModel.class);
+    OllamaChatModel coder = GitFixture.model(FOO);
+    ReviewPipeline pipeline = new ReviewPipeline(fx.git, coder, critic1, critic2);
+    File tree = fx.workspace.checkout("demo", "main", "pipeline/same");
+    try {
+      File file = new File(tree, FOO_PATH);
+
+      ReviewPipeline.FileReview review = pipeline.review(tree, file, FOO_PATH);
+
+      assertThat(review).isEqualTo(new ReviewPipeline.FileReview("", "", ""));
+      verifyNoInteractions(critic1, critic2);
+    } finally {
+      fx.workspace.remove(tree);
+    }
+  }
 }

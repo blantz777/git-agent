@@ -70,4 +70,76 @@ class MockitoRepairsTest {
         .doesNotContain("961.");
     assertThat(MockitoRepairs.unstubbedLookupLines(null, files)).isEmpty();
   }
+
+  private static final String FAIL =
+      "FAILED %s FooServiceTest.%s(): org.springframework.web.server.ResponseStatusException:"
+          + " 404 NOT_FOUND \"x\" (at p.FooServiceImpl.lambda$get$0(%s:%d))\n";
+
+  private static final String LOOKUP_SERVICE =
+      "class FooServiceImpl {\n  Foo get(Long id) {\n"
+          + "    return repo.findById(id).orElseThrow(() -> nf());";
+
+  @Test
+  void aLookupOnTheLastLineOfTheServiceIsFound() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/FooServiceImpl.java", LOOKUP_SERVICE);
+    files.put(SERVICE_TEST, "class FooServiceTest {\n  @Mock Repo repo;\n}");
+    String out = String.format(FAIL, SERVICE_TEST, "gets", "FooServiceImpl.java", 3);
+    assertThat(MockitoRepairs.unstubbedLookupLines(out, files))
+        .contains("gets (repo.findById(id), FooServiceImpl.java:3)");
+  }
+
+  @Test
+  void nothingIsSaidWithoutALookupInTheLinesOrAMockOfItsReceiver() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put(
+        "src/main/java/p/FooServiceImpl.java",
+        "class FooServiceImpl {\n  Foo g() { return other.orElseThrow(() -> nf()); }\n}\n");
+    files.put(SERVICE_TEST, "class FooServiceTest {\n  @Mock Repo repo;\n}");
+    assertThat(
+            MockitoRepairs.unstubbedLookupLines(
+                String.format(FAIL, SERVICE_TEST, "none", "FooServiceImpl.java", 2), files))
+        .isEmpty();
+
+    files.put("src/main/java/p/FooServiceImpl.java", LOOKUP_SERVICE);
+    files.put(SERVICE_TEST, "class FooServiceTest {\n  @Mock Roles roles;\n}");
+    assertThat(
+            MockitoRepairs.unstubbedLookupLines(
+                String.format(FAIL, SERVICE_TEST, "other", "FooServiceImpl.java", 3), files))
+        .isEmpty();
+  }
+
+  @Test
+  void eachTestFileGetsTheNextNumber() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/main/java/p/FooServiceImpl.java", LOOKUP_SERVICE);
+    String second = "src/test/java/p/BarServiceTest.java";
+    files.put(SERVICE_TEST, "class FooServiceTest {\n  @Mock Repo repo;\n}");
+    files.put(second, "class BarServiceTest {\n  @Mock Repo repo;\n}");
+    String out =
+        String.format(FAIL, SERVICE_TEST, "gets", "FooServiceImpl.java", 3)
+            + String.format(FAIL, second, "gets", "FooServiceImpl.java", 3);
+    assertThat(MockitoRepairs.unstubbedLookupLines(out, files))
+        .contains("\n960. " + SERVICE_TEST + " ")
+        .contains("\n961. " + second + " ");
+  }
+
+  @Test
+  void theServiceIsTheMainFileWithContentNotATestOrAnEmptyEntry() {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("src/test/java/p/FooServiceImpl.java", "class FooServiceImpl {}\n");
+    files.put("src/main/java/q/FooServiceImpl.java", null);
+    files.put("src/main/java/p/FooServiceImpl.java", LOOKUP_SERVICE);
+    files.put(SERVICE_TEST, "class FooServiceTest {\n  @Mock Repo repo;\n}");
+    String out = String.format(FAIL, SERVICE_TEST, "gets", "FooServiceImpl.java", 3);
+    assertThat(MockitoRepairs.unstubbedLookupLines(out, files))
+        .contains("gets (repo.findById(id), FooServiceImpl.java:3)");
+
+    // No file of that name: not an entry with an empty name either.
+    files.put("", LOOKUP_SERVICE);
+    assertThat(
+            MockitoRepairs.unstubbedLookupLines(
+                String.format(FAIL, SERVICE_TEST, "gets", "Gone.java", 3), files))
+        .isEmpty();
+  }
 }

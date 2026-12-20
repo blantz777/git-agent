@@ -376,12 +376,14 @@ final class FailingCases {
   private static final String TEST_FILE = ".*(?:\\.test\\.|\\.spec\\.|/test/|/__tests__/).*";
 
   private static String firstGroup(Matcher m) {
-    for (int g = 1; g < m.groupCount(); g++) {
-      if (m.group(g) != null) {
-        return m.group(g);
+    for (int g = 1; g <= m.groupCount(); g++) {
+      String group = m.group(g);
+      if (group != null) {
+        return group;
       }
     }
-    return m.group(m.groupCount());
+    // APP_TEXT matched, so one of its groups did.
+    return "";
   }
 
   private static Set<String> words(String text) {

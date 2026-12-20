@@ -20,8 +20,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -139,7 +141,7 @@ final class IssueForm {
     if (description.isEmpty()) {
       // A hand-written issue: its title, then what's left of its text, describe the work.
       String text = rest.toString().strip();
-      String after = afterFirstLine(sections.get("ref"));
+      String after = afterFirstLine(Objects.requireNonNull(sections.get("ref"), "ref"));
       description =
           (issue.title().strip() + "\n\n" + text + (text.isEmpty() ? "" : "\n\n") + after).strip();
     }
@@ -170,11 +172,7 @@ final class IssueForm {
     return section.strip().lines().findFirst().orElse("").replace("`", "").strip();
   }
 
-  private static String afterFirstLine(@Nullable String section) {
-    if (section == null) {
-      return "";
-    }
-    List<String> lines = section.strip().lines().toList();
-    return lines.size() < 2 ? "" : String.join("\n", lines.subList(1, lines.size())).strip();
+  private static String afterFirstLine(String section) {
+    return section.strip().lines().skip(1).collect(Collectors.joining("\n")).strip();
   }
 }

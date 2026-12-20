@@ -112,7 +112,7 @@ final class ReviewReport {
    */
   static java.util.List<String> items(String part) {
     String text = part == null ? "" : part.strip();
-    if (text.isEmpty() || NONE.matcher(text).matches() && text.lines().count() == 1) {
+    if (text.isEmpty() || NONE.matcher(text).matches()) {
       return java.util.List.of();
     }
     java.util.List<String> lines = text.lines().toList();
@@ -136,9 +136,8 @@ final class ReviewReport {
         current.append(' ').append(line);
       }
     }
-    if (current != null) {
-      items.add(flat(current.toString()));
-    }
+    // A start line matched, so there is a last item.
+    items.add(flat(java.util.Objects.requireNonNull(current).toString()));
     items.removeIf(i -> i.isBlank() || NONE.matcher(i).matches());
     return items;
   }

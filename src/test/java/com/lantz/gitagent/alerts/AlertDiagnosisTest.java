@@ -239,7 +239,9 @@ class AlertDiagnosisTest {
     assertThat(job.run(later)).startsWith("Filed u7");
     final Alert hostless = on("Cloud budget spent", "repo", "Ai-router", null, null, null);
     assertThat(job.run(hostless)).startsWith("Filed u7");
-    verify(forgejo, times(3)).createIssue(anyString(), anyString(), anyString(), any());
+    // ...and no group is kept for it either: a second one without a host is its own too.
+    assertThat(job.run(on("Disk", "repo", "Ai-router", null, null, null))).startsWith("Filed u7");
+    verify(forgejo, times(4)).createIssue(anyString(), anyString(), anyString(), any());
     verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
     // A resolved alert the group doesn't have takes the usual way.
     assertThat(job.run(on("Disk", "service", "x", "spock", START, START.plusSeconds(60))))

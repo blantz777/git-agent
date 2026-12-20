@@ -88,4 +88,33 @@ class SandboxSelfCheckPitTest {
         .run(any(File.class), anyString(), anyMap(), any(Duration.class));
     assertThat(check.status()).containsEntry("check", "off");
   }
+
+  @Test
+  void aPassingCheckLogsInfoAndAFailingOneLogsAnError() throws Exception {
+    ch.qos.logback.classic.Logger logger =
+        (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(SandboxSelfCheck.class);
+    ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+        new ch.qos.logback.core.read.ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      when(sandbox.enabled()).thenReturn(true);
+      when(sandbox.run(any(File.class), anyString(), anyMap(), any(Duration.class)))
+          .thenReturn(
+              new ProcessRunner.Result(0, "fine".getBytes(StandardCharsets.UTF_8), "", false))
+          .thenReturn(
+              new ProcessRunner.Result(1, "bad".getBytes(StandardCharsets.UTF_8), "", false));
+      SandboxSelfCheck check = new SandboxSelfCheck(props, sandbox);
+      check.check();
+      assertThat(appender.list).hasSize(1);
+      assertThat(appender.list.get(0).getLevel()).isEqualTo(ch.qos.logback.classic.Level.INFO);
+      assertThat(appender.list.get(0).getFormattedMessage()).contains("passed").contains("fine");
+      check.check();
+      assertThat(appender.list).hasSize(2);
+      assertThat(appender.list.get(1).getLevel()).isEqualTo(ch.qos.logback.classic.Level.ERROR);
+      assertThat(appender.list.get(1).getFormattedMessage()).contains("FAILED").contains("bad");
+    } finally {
+      logger.detachAppender(appender);
+    }
+  }
 }

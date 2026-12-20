@@ -17,6 +17,7 @@ package com.lantz.gitagent.pulls;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -110,6 +112,42 @@ class WorkerTest {
     verify(pulls, times(3)).workNext();
     release.countDown();
     awaitIdle(worker);
+    // The polls made while it ran were not queued behind it.
+    verify(issues, after(300).times(1)).workNext();
+  }
+
+  @Test
+  void anAppRequestComesBeforeTheAppIssues() throws Exception {
+    when(issues.enabled()).thenReturn(true);
+    when(apps.workNext()).thenReturn(true);
+
+    worker.poll();
+
+    verify(apps, timeout(2000)).workNext();
+    awaitIdle(worker);
+    verify(appIssues, never()).workNext();
+    verify(appIssues, never()).reviseNext();
+  }
+
+  @Test
+  void jobsRunOnADaemonThreadThatCantHoldTheJvmOpen() throws Exception {
+    when(issues.enabled()).thenReturn(true);
+    final AtomicBoolean daemon = new AtomicBoolean();
+    final AtomicBoolean named = new AtomicBoolean();
+    when(issues.workNext())
+        .thenAnswer(
+            inv -> {
+              daemon.set(Thread.currentThread().isDaemon());
+              named.set("long-jobs".equals(Thread.currentThread().getName()));
+              return true;
+            });
+
+    worker.poll();
+
+    verify(issues, timeout(2000)).workNext();
+    awaitIdle(worker);
+    assertTrue(daemon.get());
+    assertTrue(named.get());
   }
 
   @Test

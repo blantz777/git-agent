@@ -181,12 +181,12 @@ public class ForgejoClient {
    */
   public static Supplier<String> tokenFile(String path) {
     return () -> {
-      if (path == null || path.isBlank()) {
+      if (path == null) {
         return "";
       }
       Path file = Path.of(path.replaceFirst("^~/", System.getProperty("user.home") + "/"));
       try {
-        return Files.isRegularFile(file) ? Files.readString(file).strip() : "";
+        return Files.readString(file).strip();
       } catch (IOException e) {
         return "";
       }
@@ -673,7 +673,7 @@ public class ForgejoClient {
           null);
     }
     try {
-      return response.body().isBlank() ? JSON.createObjectNode() : JSON.readTree(response.body());
+      return JSON.readTree(response.body());
     } catch (IOException e) {
       throw new ForgejoException(what + ": unreadable answer", response.statusCode(), e);
     }

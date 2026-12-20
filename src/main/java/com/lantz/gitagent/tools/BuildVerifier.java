@@ -24,7 +24,6 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -283,9 +282,7 @@ public class BuildVerifier {
       Path link = treeDir.getAbsoluteFile().getParentFile().toPath().resolve(name);
       try {
         File target = workspace.includedBuild(name, props.getVerify().getIncludedBranch());
-        if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
-          Files.createSymbolicLink(link, target.toPath());
-        }
+        Files.createSymbolicLink(link, target.toPath());
       } catch (FileAlreadyExistsException e) {
         // Another run linked it first: same target.
       } catch (IOException | RuntimeException e) {

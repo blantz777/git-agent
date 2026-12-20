@@ -246,4 +246,116 @@ class TartSandboxPitTest {
     props.getSandbox().setGradlePropertiesDir(null);
     assertThat(sandbox.mounts(repo)).containsOnlyKeys("work");
   }
+
+  // ── log lines: durations, warnings ──────────────────────────────────────────
+
+  private final ch.qos.logback.classic.Logger sandboxLog =
+      (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(TartSandbox.class);
+  private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>
+      appender = new ch.qos.logback.core.read.ListAppender<>();
+
+  @org.junit.jupiter.api.BeforeEach
+  void attachAppender() {
+    appender.start();
+    sandboxLog.addAppender(appender);
+  }
+
+  @org.junit.jupiter.api.AfterEach
+  void detachAppender() {
+    sandboxLog.detachAppender(appender);
+  }
+
+  private List<String> logged() {
+    return appender.list.stream().map(e -> e.getLevel() + " " + e.getFormattedMessage()).toList();
+  }
+
+  private void patchFake(String from, String to) throws IOException {
+    String script = Files.readString(fake);
+    assertThat(script).contains(from);
+    Files.writeString(fake, script.replace(from, to));
+  }
+
+  @Test
+  void theRunLogsCloneBootAndBuildTimesInMilliseconds() throws Exception {
+    sandbox.run(repo, "make", Map.of(), Duration.ofMinutes(1));
+    java.util.regex.Pattern timing =
+        java.util.regex.Pattern.compile("clone (\\d+) ms, boot (\\d+) ms, build (\\d+) ms, exit 0");
+    String line = logged().stream().filter(l -> timing.matcher(l).find()).findFirst().orElseThrow();
+    java.util.regex.Matcher m = timing.matcher(line);
+    assertThat(m.find()).isTrue();
+    for (int i = 1; i <= 3; i++) {
+      // A real run of the fake takes well under a minute; a wrong unit or sign is far off.
+      assertThat(Long.parseLong(m.group(i))).isBetween(0L, 60_000L);
+    }
+  }
+
+  @Test
+  void aBlankGradlePropertiesDirIsNotWarnedAbout() {
+    props.getSandbox().setGradlePropertiesDir("  ");
+    assertThat(sandbox.mounts(repo)).containsOnlyKeys("work");
+    assertThat(logged()).noneMatch(l -> l.contains("no gradle.properties"));
+    props.getSandbox().setGradlePropertiesDir(tmp.resolve("no-such-dir").toString());
+    assertThat(sandbox.mounts(repo)).containsOnlyKeys("work");
+    assertThat(logged()).anyMatch(l -> l.startsWith("WARN") && l.contains("no gradle.properties"));
+  }
+
+  @Test
+  void aMissingSettingsFileIsSkippedWithoutAWarning() throws Exception {
+    Files.writeString(repo.toPath().resolve("settings.gradle"), "includeBuild '../a'\n");
+    assertThat(TartSandbox.includedSiblings(repo)).containsExactly("a");
+    assertThat(logged()).noneMatch(l -> l.contains("can't read"));
+  }
+
+  @Test
+  void aFolderCalledPackageJsonIsNotAWorkspaceRoot() throws Exception {
+    File parent = Files.createDirectories(tmp.resolve("ws/app/run")).toFile();
+    Files.createDirectories(parent.getParentFile().toPath().resolve("package.json"));
+    assertThat(TartSandbox.mountRoot(parent)).isEqualTo(parent);
+    Files.delete(parent.getParentFile().toPath().resolve("package.json"));
+    Files.writeString(
+        parent.getParentFile().toPath().resolve("package.json"), "{\"workspaces\":[]}");
+    assertThat(TartSandbox.mountRoot(parent)).isEqualTo(parent.getParentFile());
+  }
+
+  @Test
+  void aVmThatCannotBeDeletedIsWarnedAboutAndOneThatCanIsNot() throws Exception {
+    patchFake(
+        "delete) ;;", "delete) if [ -f \"$D/faildelete\" ]; then echo busy >&2; exit 1; fi ;;");
+    sandbox.run(repo, "make", Map.of(), Duration.ofMinutes(1));
+    assertThat(logged()).noneMatch(l -> l.contains("could not delete"));
+    Files.writeString(fakeDir.resolve("faildelete"), "");
+    sandbox.run(repo, "make", Map.of(), Duration.ofMinutes(1));
+    assertThat(logged())
+        .anyMatch(
+            l -> l.startsWith("WARN") && l.contains("could not delete") && l.contains("busy"));
+  }
+
+  @Test
+  void anInterruptDuringCleanUpIsPassedOn() throws Exception {
+    patchFake(
+        "stop) if [ ! -f \"$D/ignorestop\" ]; then touch \"$D/stopped-$2\"; fi ;;",
+        "stop) touch \"$D/stopped-$2\"; touch \"$D/stop-started\"; sleep 3 ;;");
+    java.util.concurrent.atomic.AtomicReference<Thread> worker =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newSingleThreadExecutor();
+    try {
+      java.util.concurrent.Future<Boolean> flag =
+          pool.submit(
+              () -> {
+                worker.set(Thread.currentThread());
+                sandbox.run(repo, "make", Map.of(), Duration.ofMinutes(1));
+                return Thread.currentThread().isInterrupted();
+              });
+      for (int i = 0; i < 600 && !Files.exists(fakeDir.resolve("stop-started")); i++) {
+        Thread.sleep(50);
+      }
+      assertThat(fakeDir.resolve("stop-started")).exists();
+      worker.get().interrupt();
+      assertThat(flag.get(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+      assertThat(logged()).anyMatch(l -> l.contains("interrupted cleaning up"));
+    } finally {
+      pool.shutdownNow();
+    }
+  }
 }

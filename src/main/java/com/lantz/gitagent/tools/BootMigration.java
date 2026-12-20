@@ -166,8 +166,9 @@ final class BootMigration {
             "tools.jackson.databind.SerializationFeature")) {
       String simple = type.substring(type.lastIndexOf('.') + 1);
       String imp = "import " + type + ";\n";
-      if (c.contains(imp) && !c.replace(imp, "").contains(simple)) {
-        c = c.replace(imp, "");
+      String without = c.replace(imp, "");
+      if (!without.contains(simple)) {
+        c = without;
       }
     }
     return c;

@@ -65,6 +65,8 @@ class AlertControllerTest {
   void refusesWhatItShouldnt() throws Exception {
     assertThat(controller.receive(null, "{}").getStatusCode().value()).isEqualTo(401);
     assertThat(controller.receive("Basic s3cret", "{}").getStatusCode().value()).isEqualTo(401);
+    // Same length as "Bearer " in front of the right token: only the scheme is wrong.
+    assertThat(controller.receive("Basic  s3cret", "{}").getStatusCode().value()).isEqualTo(401);
     assertThat(controller.receive("Bearer nope", "{}").getStatusCode().value()).isEqualTo(401);
     assertThat(controller.receive("Bearer s3cret", "not json{").getStatusCode().value())
         .isEqualTo(400);

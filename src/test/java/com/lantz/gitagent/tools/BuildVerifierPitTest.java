@@ -17,17 +17,63 @@ package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lantz.gitagent.config.GitAgentProperties;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 /** {@link BuildVerifier}'s summary of a failed compile and its included builds without repos. */
 class BuildVerifierPitTest {
 
   @TempDir Path tmp;
+
+  private final Logger logger = (Logger) LoggerFactory.getLogger(BuildVerifier.class);
+  private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+
+  @BeforeEach
+  void attachAppender() {
+    appender.start();
+    logger.addAppender(appender);
+  }
+
+  @AfterEach
+  void detachAppender() {
+    logger.detachAppender(appender);
+  }
+
+  @Test
+  void aBuildOnTheHostIsLoggedWithoutSandboxAndWarnedAboutOnce() throws Exception {
+    BuildVerifier verifier = new BuildVerifier(new GitAgentProperties());
+    File tree = Files.createDirectories(tmp.resolve("host")).toFile();
+    verifier.run(tree, "true", Duration.ofSeconds(30), Map.of());
+    verifier.run(tree, "true", Duration.ofSeconds(30), Map.of());
+    assertThat(
+            appender.list.stream()
+                .filter(e -> e.getLevel() == Level.INFO)
+                .map(ILoggingEvent::getFormattedMessage)
+                .filter(m -> m.startsWith("BuildVerifier: running"))
+                .toList())
+        .containsExactly(
+            "BuildVerifier: running 'true' in " + tree, "BuildVerifier: running 'true' in " + tree);
+    assertThat(
+            appender.list.stream()
+                .filter(e -> e.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .toList())
+        .hasSize(1)
+        .allMatch(m -> m.startsWith("BuildVerifier: builds run on the host"));
+  }
 
   @Test
   void aFailedCompileSaysSo() {

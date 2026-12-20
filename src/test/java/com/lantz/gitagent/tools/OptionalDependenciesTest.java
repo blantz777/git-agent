@@ -53,6 +53,7 @@ class OptionalDependenciesTest {
     Map<String, String> files = new LinkedHashMap<>();
     files.put("src/test/java/p/ATest.java", "RestClient c; org.apache.commons.lang3.StringUtils");
     files.put("README.md", "RestClient");
+    files.put("src/main/resources/notes.txt", "RestClient");
     assertThat(OptionalDependencies.used("spring-boot-starter-restclient", files)).isFalse();
     files.put("src/main/java/p/A.java", "class A { RestClient.Builder b; }");
     assertThat(OptionalDependencies.used("spring-boot-starter-restclient", files)).isTrue();

@@ -516,8 +516,7 @@ public class AppGenerator {
   String techNotes(
       AppType type, int port, @Nullable String javaPackage, @Nullable String bootVersion) {
     String scaffold = Scaffolds.notes(type, scaffoldValues("", port, javaPackage));
-    return stackNotes(type, port, javaPackage, bootVersion)
-        + (scaffold.isEmpty() ? "" : " " + scaffold);
+    return stackNotes(type, port, javaPackage, bootVersion) + " " + scaffold;
   }
 
   private static final Pattern BOOT_PLUGIN_VERSION =
@@ -734,9 +733,7 @@ public class AppGenerator {
             Scaffolds.files(
                     spec.type(), scaffoldValues(spec.repoName(), spec.port(), spec.javaPackage()))
                 .get(properties);
-        if (scaffold != null) {
-          files.put(properties, scaffold + CrudBackend.PROPERTIES);
-        }
+        files.put(properties, scaffold + CrudBackend.PROPERTIES);
         yield files;
       }
       case REACT -> Workspace.split(CrudWeb.files(spec.model(), appTitle(spec.repoName()))).app();
@@ -893,7 +890,7 @@ public class AppGenerator {
    * @return the path to write
    */
   String placed(Spec spec, String path) {
-    return spec.model() == null ? path : placed(crudFiles(spec).keySet(), path);
+    return placed(crudFiles(spec).keySet(), path);
   }
 
   private static final String MODEL_PROMPT =
@@ -1158,7 +1155,7 @@ public class AppGenerator {
       }
       List<EditBlocks.Edit> edits = EditBlocks.parse(answer);
       EditBlocks.Result edited = EditBlocks.apply(current, edits);
-      if (!edits.isEmpty() && edited.ok() && !edited.content().equals(current)) {
+      if (edited.ok() && !edited.content().equals(current)) {
         return clean(path, edited.content());
       }
       String whole = edits.isEmpty() ? wholeFileAnswer(path, answer, current) : null;
@@ -1220,8 +1217,7 @@ public class AppGenerator {
    */
   private @Nullable String wholeFileAnswer(String path, String answer, String current) {
     String code = singleFile(path, LlmText.codeJoined(answer));
-    if (code.isBlank()
-        || code.strip().equals(current.strip())
+    if (code.strip().equals(current.strip())
         || code.lines().count() < current.lines().count() * WHOLE_ANSWER_SHARE) {
       return null;
     }
@@ -1260,7 +1256,7 @@ public class AppGenerator {
    * @return the content without the redundant exports
    */
   static String tidyExports(String path, String content) {
-    if (!SCRIPT_EXTENSIONS.contains(extension(path)) || content.isBlank()) {
+    if (!SCRIPT_EXTENSIONS.contains(extension(path))) {
       return content;
     }
     List<String> lines = content.lines().toList();
@@ -1347,7 +1343,7 @@ public class AppGenerator {
    *     which callers treat as "not written"
    */
   static String checkedJson(String path, String content) {
-    if (!path.endsWith(".json") || content.isBlank()) {
+    if (!path.endsWith(".json")) {
       return content;
     }
     String name = path.substring(path.lastIndexOf('/') + 1);
@@ -1411,7 +1407,7 @@ public class AppGenerator {
       boolean importLine = line.startsWith("import ");
       boolean secondCopy =
           (java && line.startsWith("package ") && seenPackage)
-              || (script && seenCode && importLine && (!test || imports.contains(line)));
+              || (seenCode && importLine && (!test || imports.contains(line)));
       if (importLine) {
         imports.add(line);
       }
@@ -1615,7 +1611,7 @@ public class AppGenerator {
         break;
       }
     }
-    if (last < 0 || last == lines.size() - 1) {
+    if (last < 0) {
       return lines;
     }
     List<String> tail =
@@ -1640,8 +1636,7 @@ public class AppGenerator {
 
   // A line past the imports: not blank, not an import or its continuation, not a comment.
   private static boolean isCode(String stripped) {
-    return !stripped.isEmpty()
-        && !stripped.startsWith("import ")
+    return !stripped.startsWith("import ")
         && !stripped.startsWith("//")
         && !stripped.startsWith("/*")
         && !stripped.startsWith("*")
@@ -1817,10 +1812,7 @@ public class AppGenerator {
       String line = raw.strip();
       int start = depth;
       depth = Math.max(0, depth + braceDelta(line));
-      if (line.isEmpty()
-          || line.startsWith("//")
-          || line.startsWith("*")
-          || line.startsWith("/*")) {
+      if (line.startsWith("//") || line.startsWith("*") || line.startsWith("/*")) {
         continue;
       }
       if (start == 0) {
@@ -1833,15 +1825,15 @@ public class AppGenerator {
           fn = !members && EXPORTED_FUNCTION.matcher(line).matches();
           lastReturn = new ArrayList<>();
         }
-        if (fn && depth == 0 && line.endsWith(";")) {
+        if (depth == 0 && line.endsWith(";")) {
           fn = false;
         }
       } else if (fn && start == 1 && line.startsWith("return {")) {
         returned = new ArrayList<>();
         String rest = line.substring("return {".length());
         if (depth == 1) {
-          int close = rest.lastIndexOf('}');
-          for (String part : (close >= 0 ? rest.substring(0, close) : rest).split(",")) {
+          // A line that leaves the depth where it found it has its closing brace.
+          for (String part : rest.substring(0, rest.lastIndexOf('}')).split(",")) {
             addReturnedKey(returned, part);
           }
           lastReturn = returned;
@@ -1852,7 +1844,7 @@ public class AppGenerator {
       } else if (inReturn && start == 2) {
         addReturnedKey(returned, line);
       }
-      if (inReturn && start >= 2 && depth <= 1) {
+      if (inReturn && depth <= 1) {
         lastReturn = returned;
         inReturn = false;
       }
@@ -1864,9 +1856,6 @@ public class AppGenerator {
         }
         fn = false;
         lastReturn = new ArrayList<>();
-      }
-      if (start == 0) {
-        continue;
       }
       if (start == 1 && members && MEMBER_START.matcher(line).matches()) {
         String member = line.replaceAll("\\s*(\\{|=>\\s*\\{?|=)\\s*$", "");
@@ -2215,7 +2204,7 @@ public class AppGenerator {
     Map<String, String> files = new LinkedHashMap<>();
     for (String path : git.run(repoDir, "ls-files").lines().toList()) {
       String name = path.substring(path.lastIndexOf('/') + 1);
-      if (path.isBlank() || PROVIDED.contains(path) || isBinary(path) || NOT_READ.contains(name)) {
+      if (PROVIDED.contains(path) || isBinary(path) || NOT_READ.contains(name)) {
         continue;
       }
       try {
@@ -2403,7 +2392,7 @@ public class AppGenerator {
    */
   String suggestName(String description) {
     String answer = ToolSupport.chatProse(plannerModel, String.format(NAME_PROMPT, description));
-    String name = slug(answer.lines().filter(l -> !l.isBlank()).findFirst().orElse(""), 30);
+    String name = slug(answer.lines().findFirst().orElse(""), 30);
     if (name.isEmpty()) {
       name =
           slug(
@@ -2520,29 +2509,28 @@ public class AppGenerator {
                   && failing.stream().allMatch(AppGenerator::isTestFile)
                   && missingClasses.isEmpty();
       boolean escalated = stuck && !testsOnly && cfg.isEscalate();
+      // A coverage round's plan is its new tests (below); no coder task reads a diagnosis for them.
       String diagnosis =
-          coverage
-              ? CoverageGate.repairLines(files, result.output())
-              : testsOnly
-                  ? testRepairLines(failing)
-                      // After a round that didn't help, the code the failing tests stop in may be
-                      // the fault (run 86: the service parsed the response envelope as the answer).
-                      + (stalled > 0 ? codeFrameLines(result.output(), files, failing.size()) : "")
-                  : ToolSupport.chatProse(
-                          escalated ? escalationModel : plannerModel,
-                          String.format(
-                              REPAIR_PLAN,
-                              spec.description(),
-                              techNotes(spec),
-                              String.join("\n", files.keySet()),
-                              command,
-                              result.output()))
-                      + missingClasses
-                      + missingMethodLines(result.output(), files)
-                      + childrenPropLines(result.output(), files)
-                      + returnTypeLines(result.output(), files)
-                      + MockitoRepairs.unstubbedLookupLines(result.output(), files)
-                      + namedFileLines(result.output(), files);
+          testsOnly
+              ? testRepairLines(failing)
+                  // After a round that didn't help, the code the failing tests stop in may be
+                  // the fault (run 86: the service parsed the response envelope as the answer).
+                  + (stalled > 0 ? codeFrameLines(result.output(), files, failing.size()) : "")
+              : ToolSupport.chatProse(
+                      escalated ? escalationModel : plannerModel,
+                      String.format(
+                          REPAIR_PLAN,
+                          spec.description(),
+                          techNotes(spec),
+                          String.join("\n", files.keySet()),
+                          command,
+                          result.output()))
+                  + missingClasses
+                  + missingMethodLines(result.output(), files)
+                  + childrenPropLines(result.output(), files)
+                  + returnTypeLines(result.output(), files)
+                  + MockitoRepairs.unstubbedLookupLines(result.output(), files)
+                  + namedFileLines(result.output(), files);
       // A coverage line names the file it tests too: take only the new tests as actions.
       List<Action> actions =
           coverage
@@ -2581,7 +2569,7 @@ public class AppGenerator {
         Set<String> failed = CoverageGate.failing(best.result().output(), best.changes().keySet());
         Map<String, String> passing = new LinkedHashMap<>(best.changes());
         passing.keySet().removeAll(failed);
-        if (!passing.isEmpty() && passing.size() < best.changes().size()) {
+        if (passing.size() < best.changes().size()) {
           Trial retry = trial(best.index(), passing, spec, repoDir, command, files);
           if (retry != null && !retry.score().worseThan(score)) {
             kept =
@@ -2599,10 +2587,10 @@ public class AppGenerator {
       }
       // Run 87: the one new test file had a few failing cases among many passing ones; drop just
       // those cases and keep the rest.
-      if (coverage && kept.isEmpty() && best != null && best.score().worseThan(score)) {
+      if (coverage && best != null && best.score().worseThan(score)) {
         Set<String> names = FailingCases.failing(best.result().output());
         Map<String, String> pruned = FailingCases.withoutFailing(best.changes(), names);
-        if (!pruned.isEmpty() && !pruned.equals(best.changes())) {
+        if (!pruned.equals(best.changes())) {
           Trial retry = trial(best.index(), pruned, spec, repoDir, command, files);
           if (retry != null && !retry.score().worseThan(score)) {
             kept = " — dropped " + names.size() + " failing new test case(s), kept the rest";
@@ -2647,7 +2635,7 @@ public class AppGenerator {
     }
     // Run 22: the last round's tests lacked @AutoConfigureMockMvc, which the fixes without a model
     // add, but no round followed to run them.
-    if (round == cfg.getRepairRounds() || stalled > 0 && round > 0) {
+    if (round == cfg.getRepairRounds() || stalled > 0) {
       result =
           withoutModel(
               spec, repoDir, command, files, result, touched, notes, "after round " + round);
@@ -2679,7 +2667,7 @@ public class AppGenerator {
       return result;
     }
     Set<String> failing = errorFiles(result.output(), files);
-    if (failing.isEmpty() || !failing.stream().allMatch(AppGenerator::isTestFile)) {
+    if (!failing.stream().allMatch(AppGenerator::isTestFile)) {
       return result;
     }
     Set<String> names = FailingCases.failing(result.output());

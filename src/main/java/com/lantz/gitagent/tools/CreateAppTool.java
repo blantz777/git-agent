@@ -328,9 +328,7 @@ public class CreateAppTool {
    */
   static Map<String, String> parseFiles(String generated) {
     Map<String, String> files = new LinkedHashMap<>();
-    if (generated == null || generated.isBlank()) return files;
-
-    String[] sections = generated.split("=== FILE: ", -1);
+    String[] sections = (generated == null ? "" : generated).split("=== FILE: ", -1);
     for (int i = 1; i < sections.length; i++) {
       String section = sections[i];
       int newline = section.indexOf('\n');
@@ -461,8 +459,7 @@ public class CreateAppTool {
     // A frontend is one app folder of the repo's npm workspace (git-agent#5); the API is its own
     // repo. Everything below works in repoDir, the app's folder, as for a single app.
     File root = repoDir(repoName);
-    File repoDir =
-        Workspace.isFrontend(spec.type()) ? new File(root, Workspace.appDir(spec.type())) : root;
+    File repoDir = new File(root, Workspace.appDir(spec.type()));
     String contractBlock =
         spec.contract().isBlank()
             ? ""
@@ -552,7 +549,7 @@ public class CreateAppTool {
         boolean layerEnds =
             i == todo.size() - 1
                 || !AppGenerator.layerName(todo.get(i + 1)).equals(AppGenerator.layerName(path));
-        if (layerEnds && !layer.isEmpty()) {
+        if (layerEnds) {
           Set<String> pending = new HashSet<>(todo.subList(i + 1, todo.size()));
           layerNotes.addAll(
               generator

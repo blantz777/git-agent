@@ -106,6 +106,37 @@ class CrudMobileTest {
   }
 
   @Test
+  void theEditScreenWaitsForTheFirstFieldShownInATextInput_notAPickedOne() {
+    String json =
+        """
+        {"entities": [
+          {"name": "Job", "fields": [
+            {"name": "status", "type": "enum", "values": ["OPEN", "DONE"]},
+            {"name": "title", "type": "string"}
+          ]}
+        ]}
+        """;
+
+    String test = CrudMobile.files(DomainModel.parse(json), "Jobs").get("test/jobs.test.tsx");
+
+    assertThat(test)
+        .contains("findByDisplayValue(String(row.title))")
+        .doesNotContain("findByDisplayValue(String(row.status))");
+  }
+
+  @Test
+  void eachImportOfTheFieldSpecsIsWrittenOnce_whateverNumberOfReferences() {
+    java.util.List<String> imports =
+        CrudMobile.files(KITCHEN, "Kitchen")
+            .get("src/fields.ts")
+            .lines()
+            .filter(l -> l.startsWith("import "))
+            .toList();
+
+    assertThat(imports).isNotEmpty().doesNotHaveDuplicates();
+  }
+
+  @Test
   void aSelfReferenceMocksNothingTwice() {
     Map<String, String> files = CrudMobile.files(KITCHEN, "Kitchen");
 

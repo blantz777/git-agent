@@ -222,4 +222,23 @@ class WorkspaceTest {
     assertThat(Workspace.notes(Map.of("src/types.ts", "export interface A { id: number }")))
         .contains("never request('/api/items/1')");
   }
+
+  @Test
+  void onlyScriptsUnderSrcHaveTheirCoreImportsMoved() {
+    java.util.Set<String> core = java.util.Set.of("src/types.ts", "lib/types.ts");
+    String text = "import x from '../types';\n";
+    assertThat(Workspace.coreImports("src/pages/A.tsx", text, core))
+        .isEqualTo("import x from '@app/core/types';\n");
+    assertThat(Workspace.coreImports("src/pages/README.md", text, core)).isEqualTo(text);
+    assertThat(Workspace.coreImports("lib/pages/A.tsx", text, core)).isEqualTo(text);
+  }
+
+  @Test
+  void onlyTheFirstNpmInstallMovesToTheRoot() {
+    assertThat(Workspace.inWorkspace("npm install -q && npm install --no-save x && npx tsc", true))
+        .isEqualTo(
+            "(cd ../.. && npm install -q) && "
+                + Workspace.coreCheck()
+                + " && npm install --no-save x && npx tsc");
+  }
 }

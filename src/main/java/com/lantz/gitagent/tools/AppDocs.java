@@ -267,34 +267,37 @@ final class AppDocs {
   // "GET /api/tasks" → summary (or operationId), in the contract's order.
   private static Map<String, String> contractSummaries(String contract) {
     Map<String, String> summaries = new LinkedHashMap<>();
-    if (contract == null || contract.isBlank()) {
-      return summaries;
+    if (loadYaml(contract) instanceof Map<?, ?> root
+        && root.get("paths") instanceof Map<?, ?> paths) {
+      paths.forEach(
+          (path, item) -> {
+            if (item instanceof Map<?, ?> operations) {
+              operations.forEach(
+                  (method, op) -> {
+                    String upper = String.valueOf(method).toUpperCase(Locale.ROOT);
+                    if (METHODS.contains(upper) && op instanceof Map<?, ?> operation) {
+                      Object what = operation.get("summary");
+                      summaries.put(
+                          upper + " " + path,
+                          String.valueOf(what == null ? operation.get("operationId") : what));
+                    }
+                  });
+            }
+          });
     }
-    Object doc;
-    try {
-      doc = new Yaml(new SafeConstructor(new LoaderOptions())).load(contract);
-    } catch (YAMLException e) {
-      return summaries;
-    }
-    if (!(doc instanceof Map<?, ?> root) || !(root.get("paths") instanceof Map<?, ?> paths)) {
-      return summaries;
-    }
-    paths.forEach(
-        (path, item) -> {
-          if (item instanceof Map<?, ?> operations) {
-            operations.forEach(
-                (method, op) -> {
-                  String upper = String.valueOf(method).toUpperCase(Locale.ROOT);
-                  if (METHODS.contains(upper) && op instanceof Map<?, ?> operation) {
-                    Object what = operation.get("summary");
-                    summaries.put(
-                        upper + " " + path,
-                        String.valueOf(what == null ? operation.get("operationId") : what));
-                  }
-                });
-          }
-        });
     return summaries;
+  }
+
+  // The YAML document, or null for none (no contract, a blank one, or text that isn't YAML).
+  private static @Nullable Object loadYaml(@Nullable String contract) {
+    if (contract == null) {
+      return null;
+    }
+    try {
+      return new Yaml(new SafeConstructor(new LoaderOptions())).load(contract);
+    } catch (YAMLException e) {
+      return null;
+    }
   }
 
   /**

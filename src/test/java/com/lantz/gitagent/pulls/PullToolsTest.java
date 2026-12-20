@@ -18,6 +18,7 @@ package com.lantz.gitagent.pulls;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -85,6 +86,21 @@ class PullToolsTest {
     assertThat(one.path("pulls")).hasSize(1);
     assertThat(one.has("errors")).isFalse();
     assertThat(json(tools.listPulls("nope")).path("error").asText()).contains("Unknown repo");
+  }
+
+  @Test
+  void noRepoAtAllListsEveryRepo() throws Exception {
+    when(forgejo.openPulls("spock")).thenReturn(List.of(PR));
+    when(forgejo.openPulls("Ai-router")).thenReturn(List.of());
+    when(forgejo.checks("spock", "abc")).thenReturn("success");
+
+    for (String repo : new String[] {null, "  "}) {
+      JsonNode all = json(tools.listPulls(repo));
+
+      assertThat(all.path("pulls")).hasSize(1);
+      assertThat(all.has("error")).isFalse();
+    }
+    verify(forgejo, times(2)).openPulls("Ai-router");
   }
 
   @Test

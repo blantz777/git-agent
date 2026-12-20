@@ -17,6 +17,10 @@ package com.lantz.gitagent.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -31,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
 
@@ -175,5 +180,37 @@ class OllamaHealthIndicatorTest {
     OllamaHealthIndicator ind = new OllamaHealthIndicator(url("/a"), dead, "p", "c", "k");
     ind.checkAtStartup();
     assertThat(ind.health().getDetails()).containsEntry(url("/a"), "ok").containsKey(dead);
+  }
+
+  @Test
+  void checkAtStartup_logsOkAtInfoAndAProblemAtWarn() throws IOException {
+    tags("/a", "p", "c");
+    String dead = "http://127.0.0.1:" + closedPort();
+    OllamaHealthIndicator ind = new OllamaHealthIndicator(url("/a"), dead, "p", "c", "k");
+    Logger logger = (Logger) LoggerFactory.getLogger(OllamaHealthIndicator.class);
+    Level before = logger.getLevel();
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.setLevel(Level.INFO);
+    logger.addAppender(appender);
+    try {
+      ind.checkAtStartup();
+    } finally {
+      logger.detachAppender(appender);
+      logger.setLevel(before);
+    }
+    assertThat(appender.list).hasSize(2);
+    assertThat(appender.list)
+        .filteredOn(e -> e.getLevel() == Level.INFO)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .singleElement()
+        .asString()
+        .startsWith("Ollama " + url("/a") + " OK");
+    assertThat(appender.list)
+        .filteredOn(e -> e.getLevel() == Level.WARN)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .singleElement()
+        .asString()
+        .startsWith("Ollama " + dead + " not ready: ");
   }
 }

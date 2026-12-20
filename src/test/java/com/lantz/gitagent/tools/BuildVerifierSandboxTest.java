@@ -17,6 +17,10 @@ package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lantz.gitagent.config.GitAgentProperties;
 import com.lantz.gitagent.sandbox.FakeTart;
 import com.lantz.gitagent.sandbox.TartSandbox;
@@ -25,9 +29,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 /** The build check through the sandbox (git-agent#12), with a fake {@code tart}. */
 class BuildVerifierSandboxTest {
@@ -39,6 +45,14 @@ class BuildVerifierSandboxTest {
   private BuildVerifier verifier;
   private File tree;
 
+  private final Logger logger = (Logger) LoggerFactory.getLogger(BuildVerifier.class);
+  private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+
+  @AfterEach
+  void detachAppender() {
+    logger.detachAppender(appender);
+  }
+
   @BeforeEach
   void setUp() throws Exception {
     tart = FakeTart.in(Files.createDirectories(tmp.resolve("fake")));
@@ -47,6 +61,8 @@ class BuildVerifierSandboxTest {
     props.getSandbox().setStopTimeout(Duration.ofSeconds(10));
     props.getVerify().setCommand("touch ran-on-host");
     verifier = new BuildVerifier(props, null, new TartSandbox(props));
+    appender.start();
+    logger.addAppender(appender);
     tree = Files.createDirectories(tmp.resolve("work/repo/run")).toFile();
   }
 
@@ -61,6 +77,15 @@ class BuildVerifierSandboxTest {
     assertThat(r.output()).contains(tree.getPath() + "/src/A.java:3: error");
     assertThat(new File(tree, "ran-on-host")).doesNotExist();
     assertThat(tart.calls()).anyMatch(c -> c.endsWith("touch ran-on-host"));
+    assertThat(
+            appender.list.stream()
+                .map(ILoggingEvent::getFormattedMessage)
+                .filter(m -> m.startsWith("BuildVerifier: running"))
+                .toList())
+        .first()
+        .isEqualTo("BuildVerifier: running 'touch ran-on-host' in " + tree + " (sandbox)");
+    // Nothing runs on the host here, so the host warning isn't given.
+    assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.WARN);
   }
 
   @Test

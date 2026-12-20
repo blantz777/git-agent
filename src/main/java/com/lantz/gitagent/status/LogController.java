@@ -89,7 +89,7 @@ public class LogController {
       raf.readFully(buf);
     }
     List<String> all = new String(buf, StandardCharsets.UTF_8).lines().toList();
-    if (len < size && !all.isEmpty()) {
+    if (len < size) {
       all = all.subList(1, all.size()); // the first line is cut
     }
     return String.join("\n", all.subList(Math.max(0, all.size() - lines), all.size()));

@@ -668,7 +668,7 @@ final class BuildRepairs {
     List<String> notes = new ArrayList<>();
     for (Map.Entry<String, String> e : files.entrySet()) {
       String content = e.getValue();
-      if (!e.getKey().endsWith(".java") || content == null || !content.contains("jsonPath(")) {
+      if (!e.getKey().endsWith(".java") || content == null) {
         continue;
       }
       Matcher m = JSON_PATH_DECIMAL.matcher(content);
@@ -983,9 +983,6 @@ final class BuildRepairs {
         wanted.add(name);
       }
     }
-    if (wanted.isEmpty()) {
-      return new ImportFixer.Fixes(changed, notes);
-    }
     try {
       JsonNode root = JSONC.readTree(pkg);
       if (!(root instanceof ObjectNode obj)) {
@@ -1133,9 +1130,6 @@ final class BuildRepairs {
     Matcher v = NPM_NOTARGET.matcher(buildOutput);
     while (v.find()) {
       missing.put(v.group(1), v.group(2));
-    }
-    if (missing.isEmpty()) {
-      return new ImportFixer.Fixes(changed, notes);
     }
     try {
       JsonNode root = JSONC.readTree(pkg);

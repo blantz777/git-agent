@@ -50,6 +50,7 @@ class RepairCountsTest {
     JsonNode root = new ObjectMapper().readTree(file.toFile());
     assertThat(root.path("a").path("fired").asInt()).isEqualTo(2);
     assertThat(root.path("a").path("last").asText()).isEqualTo("2026-11-23T01:00:00Z");
+    assertThat(root.has("b")).isTrue();
     assertThat(root.path("b").path("fired").asInt()).isZero();
     assertThat(root.path("extra").path("fired").asInt()).isEqualTo(1);
   }
@@ -62,5 +63,14 @@ class RepairCountsTest {
     RepairCounts.record(List.of("a"), List.of("a"));
     assertThat(Files.readString(file)).isEqualTo("[1, 2]");
     assertThat(new RepairCounts(dir.toString()).toString()).isNotEmpty();
+  }
+
+  @Test
+  void afterAResetTheCountsAreDroppedAgain() {
+    Path file = dir.resolve("repair-counts.json");
+    new RepairCounts(file, Clock.systemUTC());
+    RepairCounts.reset();
+    RepairCounts.record(List.of("a"), List.of("a"));
+    assertThat(file).doesNotExist();
   }
 }

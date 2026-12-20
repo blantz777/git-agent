@@ -229,7 +229,7 @@ public class ApplyChangeTool {
     } catch (IOException e) {
       throw new IllegalArgumentException("files must be a JSON array of {path, content, base}", e);
     }
-    if (files == null || !files.isArray() || files.isEmpty()) {
+    if (!files.isArray() || files.isEmpty()) {
       throw new IllegalArgumentException(
           "files must be a non-empty JSON array of {path, content, base}");
     }

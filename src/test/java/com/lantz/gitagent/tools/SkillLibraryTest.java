@@ -73,4 +73,11 @@ class SkillLibraryTest {
       assertThat(SkillLibrary.body("---\nunclosed")).isEqualTo("---\nunclosed");
     }
   }
+
+  @Test
+  @DisplayName("a rule later in a text without front matter is not mistaken for its end")
+  void aRuleIsNotFrontMatter() {
+    String text = "Intro\n\n---\nafter the rule\n";
+    assertThat(SkillLibrary.body(text)).isEqualTo("Intro\n\n---\nafter the rule");
+  }
 }

@@ -79,9 +79,20 @@ class AlertScopeTest {
     final Alert remote =
         alert("Service down", Map.of("service", "ollama-ultra64", "host", "ultra64"));
     assertThat(AlertScope.logSelector(remote)).isNull();
+    // A service that is no Ollama and ships no logs: the host's logs, not an Ollama selector.
+    assertThat(AlertScope.logSelector(alert("x", Map.of("service", "other", "host", "defiant"))))
+        .isEqualTo("{host=\"defiant\"}");
     final Alert noHost = alert("x", Map.of("service", "ollama-m2max"));
     assertThat(AlertScope.logSelector(noHost)).isNull();
     assertThat(AlertScope.repo(remote, settings())).isEqualTo("cluster-build");
+  }
+
+  @Test
+  void anAlertWithoutAServiceGoesToTheDefaultRepoEvenIfAnEntryHasNoKey() {
+    final AlertSettings s = settings();
+    s.getRepos().put(null, "wrong");
+    assertThat(AlertScope.repo(alert("x", Map.of("host", "defiant")), s))
+        .isEqualTo(s.getDefaultRepo());
   }
 
   @Test

@@ -216,7 +216,7 @@ final class PullTriage {
   private static @Nullable Task withinRounds(
       @Nullable Task task, boolean capped, int rounds, int maxRounds) {
     if (task == null || capped) {
-      return capped ? null : task;
+      return null;
     }
     return rounds >= maxRounds ? new Task(Kind.CAP, "", "") : task;
   }
@@ -228,6 +228,6 @@ final class PullTriage {
             .map(l -> "- " + l.path() + " line " + l.line() + ": " + l.body().strip())
             .collect(Collectors.joining("\n"));
     String body = review.body().strip();
-    return (body + (body.isEmpty() || each.isEmpty() ? "" : "\n\n") + each).strip();
+    return (body + "\n\n" + each).strip();
   }
 }

@@ -126,4 +126,48 @@ class IssueFormTest {
                     issue("t", "### Tool\nfix_issue\n### Ref\nAi-router:master:A.java"), "spock"))
         .hasMessageContaining("file the issue in Ai-router");
   }
+
+  @Test
+  void aTitleOfExactlyOneHundredCharactersIsKeptWhole() {
+    // "fix_issue: " is 11 characters.
+    String whole = "x".repeat(89);
+    String longer = "x".repeat(90);
+
+    assertThat(IssueForm.title(new IssueForm.Job("fix_issue", "r:m:A", whole)))
+        .isEqualTo("fix_issue: " + whole)
+        .hasSize(100);
+    assertThat(IssueForm.title(new IssueForm.Job("fix_issue", "r:m:A", longer)))
+        .isEqualTo("fix_issue: " + "x".repeat(88) + "…");
+  }
+
+  @Test
+  void theLinesAfterTheRefAreKeptWithTheTextBeforeTheSections() {
+    IssueForm.Job job =
+        IssueForm.parse(
+            issue(
+                "Null in A",
+                "It crashes.\n\n### Tool\nfix_issue\n### Ref\nmaster:A.java\nOn startup only.\n"),
+            "spock");
+
+    assertThat(job.description()).isEqualTo("Null in A\n\nIt crashes.\n\nOn startup only.");
+  }
+
+  @Test
+  void aSingleLineAfterTheRefIsKept() {
+    IssueForm.Job job =
+        IssueForm.parse(
+            issue("Null in A", "### Tool\nfix_issue\n### Ref\nmaster:A.java\nOn startup only.\n"),
+            "spock");
+
+    assertThat(job.description()).isEqualTo("Null in A\n\nOn startup only.");
+  }
+
+  @Test
+  void aRefOfOneLineAddsNothingToTheDescription() {
+    IssueForm.Job job =
+        IssueForm.parse(
+            issue("Null in A", "### Tool\nfix_issue\n### Ref\nmaster:A.java\n"), "spock");
+
+    assertThat(job.description()).isEqualTo("Null in A");
+  }
 }

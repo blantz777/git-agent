@@ -285,7 +285,7 @@ public class PullScanner {
   // The end of the output CI saved for this commit, or null.
   private @Nullable String ciLog(String repo, String sha) {
     String dir = props.getPulls().getCiLogs();
-    if (dir == null || dir.isBlank()) {
+    if (dir == null) {
       return null;
     }
     Path file = Path.of(dir).resolve(repo + "-" + sha + ".log");

@@ -21,6 +21,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.gitagent.config.GitAgentProperties;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,6 +37,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ToolRunTrackerTest {
 
@@ -386,5 +391,106 @@ class ToolRunTrackerTest {
     Instant before = Instant.now();
     t.track("t", null, () -> "ok");
     assertThat(t.recent().get(0).started()).isBetween(before, Instant.now());
+  }
+
+  @Test
+  void lane_waitsAreTimedAndCountedPerLaneAndInFlightRunsListByStart() throws Exception {
+    // Names of their own: a gauge is made once per name for the JVM, whichever tracker asked.
+    String ordered = "ordered-" + System.nanoTime();
+    String idle = "idle-" + System.nanoTime();
+    SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    Metrics.addRegistry(registry);
+    try {
+      ToolRunTracker t =
+          new ToolRunTracker(
+              clock,
+              List.of(
+                  new RunLane(ordered, 1, List.of("create_app", "enhance_app")),
+                  new RunLane(idle, 1, List.of("fix_issue"))));
+      CountDownLatch firstRunning = new CountDownLatch(1);
+      CountDownLatch plainRunning = new CountDownLatch(1);
+      CountDownLatch releaseFirst = new CountDownLatch(1);
+      CountDownLatch releaseRest = new CountDownLatch(1);
+      try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+        Future<String> first =
+            pool.submit(
+                () ->
+                    t.track(
+                        "create_app",
+                        null,
+                        () -> {
+                          firstRunning.countDown();
+                          releaseFirst.await();
+                          return "## A";
+                        }));
+        firstRunning.await();
+        Future<String> second =
+            pool.submit(
+                () ->
+                    t.track(
+                        "enhance_app",
+                        null,
+                        () -> {
+                          releaseRest.await();
+                          return "## B";
+                        }));
+        await(() -> t.queued().size() == 1);
+        Future<String> plain =
+            pool.submit(
+                () ->
+                    t.track(
+                        "review_file",
+                        null,
+                        () -> {
+                          plainRunning.countDown();
+                          releaseRest.await();
+                          return "## R";
+                        }));
+        plainRunning.await();
+
+        // One run waits in "ordered", none in "idle": the gauge and the lanes say so.
+        assertThat(registry.find("gitagent.lane.waiting").tag("lane", ordered).gauge().value())
+            .isEqualTo(1);
+        assertThat(registry.find("gitagent.lane.waiting").tag("lane", idle).gauge().value())
+            .isZero();
+        assertThat(t.lanes()).extracting(ToolRunTracker.LaneStatus::waiting).containsExactly(1, 0);
+
+        clock.advance(Duration.ofMinutes(1));
+        releaseFirst.countDown();
+        await(() -> t.queued().isEmpty());
+        await(() -> t.inFlight().size() == 2);
+        // Listed by when they started, not by their numbers: review_file (3) before enhance_app
+        // (2).
+        assertThat(t.inFlight())
+            .extracting(ToolRun::tool)
+            .containsExactly("review_file", "enhance_app");
+        releaseRest.countDown();
+        assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("## A");
+        assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo("## B");
+        assertThat(plain.get(5, TimeUnit.SECONDS)).isEqualTo("## R");
+      }
+      var waited =
+          registry.find("gitagent.lane.wait").tags("lane", ordered, "tool", "enhance_app").timer();
+      assertThat(waited.count()).isEqualTo(1);
+      assertThat(waited.totalTime(TimeUnit.SECONDS)).isEqualTo(60);
+      assertThat(registry.find("gitagent.lane.wait").tag("tool", "create_app").timer().count())
+          .isEqualTo(1);
+      // A tool in no lane waits for nothing and is not timed.
+      assertThat(registry.find("gitagent.lane.wait").tag("tool", "review_file").timer()).isNull();
+    } finally {
+      Metrics.removeRegistry(registry);
+    }
+  }
+
+  @Test
+  void eachRunIsRecordedWhenThereAreRecords(@TempDir Path root) throws Exception {
+    ToolRunTracker t = new ToolRunTracker(clock);
+    t.setRunRecords(new RunRecords(root, Duration.ofDays(14), clock));
+    assertThat(t.track("review_file", args("ref", "r"), () -> "## R")).isEqualTo("## R");
+    try (var dirs = Files.list(root)) {
+      assertThat(dirs.toList())
+          .singleElement()
+          .satisfies(d -> assertThat(d.resolve("run.json")).exists());
+    }
   }
 }

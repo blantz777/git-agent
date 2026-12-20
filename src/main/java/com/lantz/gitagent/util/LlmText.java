@@ -132,17 +132,16 @@ public final class LlmText {
     int at = !body.isEmpty() && body.get(0).strip().startsWith("package ") ? 1 : 0;
     List<String> out = new ArrayList<>(body.subList(0, at));
     int rest = at;
-    while (at > 0 && rest < body.size() && body.get(rest).isBlank()) {
+    // A package line is followed by code (a block of only a package line is an import block), and
+    // the body's last line is not blank, so this stops before the end.
+    while (at > 0 && body.get(rest).isBlank()) {
       rest++;
     }
     if (!imports.isEmpty()) {
-      if (at > 0) {
-        out.add("");
-      }
+      // Blank lines at either end (no package line, or no body) are stripped below.
+      out.add("");
       out.addAll(join(imports));
-      if (rest < body.size()) {
-        out.add("");
-      }
+      out.add("");
     }
     out.addAll(body.subList(imports.isEmpty() ? at : rest, body.size()));
     String joined = String.join("\n", out).strip();

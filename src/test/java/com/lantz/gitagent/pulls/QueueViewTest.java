@@ -18,10 +18,36 @@ package com.lantz.gitagent.pulls;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.lantz.gitagent.forgejo.ForgejoClient.Issue;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class QueueViewTest {
+
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+  @AfterEach
+  void removeRegistry() {
+    Metrics.removeRegistry(registry);
+  }
+
+  @Test
+  void theNumberOfWaitingIssuesIsAGauge() {
+    Metrics.addRegistry(registry);
+    QueueView view = new QueueView();
+
+    view.issues(
+        List.of(
+            new Issue("spock", 4, "One", "", List.of("git-agent"), "u4"),
+            new Issue("spock", 5, "Two", "", List.of("git-agent"), "u5"),
+            new Issue("spock", 6, "Three", "", List.of("git-agent"), "u6")),
+        repo -> "spock");
+
+    assertThat(registry.find("gitagent.issues.queued").tag("queue", "ai").gauge().value())
+        .isEqualTo(3);
+  }
 
   @Test
   void beforeAnyReadTheListsAreEmpty() {

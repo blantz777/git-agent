@@ -114,4 +114,17 @@ class DocumentFileToolTest {
         .hasMessageContaining("No .java files");
     assertThat(fx.leftoverClones("document-file")).isZero();
   }
+
+  @Test
+  void aBlankAnswerForAFileOfOnlyCommentsIsRejected_notWrittenOver() {
+    String notes = "src/main/java/com/example/Notes.java";
+    String comment = "// nothing but a comment\n";
+    fx.pushCommit("main", notes, comment, "add notes");
+    String report = tool(p -> "").documentFile("demo:main:" + notes);
+    assertThat(report)
+        .startsWith("No changes committed")
+        .contains("**Rejected")
+        .contains("`" + notes + "`");
+    assertThat(fx.serverFile("main", notes)).isEqualTo(comment);
+  }
 }

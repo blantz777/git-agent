@@ -116,4 +116,17 @@ class FileWalkerTest {
     assertThat(rel(FileWalker.resolveJavaFiles(tree, "lib")))
         .containsExactly("lib/odd.java/C.java", "lib/test/T.java");
   }
+
+  @Test
+  void relativeTreeDir_wholeRepoKeepsItsPaths() throws Exception {
+    File relativeTree =
+        Path.of("").toAbsolutePath().relativize(tree.toPath().toAbsolutePath()).toFile();
+    assertThat(relativeTree.isAbsolute()).isFalse();
+    List<File> files = FileWalker.resolveJavaFiles(relativeTree, ".");
+    assertThat(files).hasSize(5).allMatch(f -> !f.isAbsolute());
+    assertThat(files)
+        .extracting(f -> FileWalker.repoRelativePath(relativeTree, f))
+        .contains("Root.java");
+    assertThat(FileWalker.resolveJavaFiles(relativeTree, "")).hasSize(5);
+  }
 }

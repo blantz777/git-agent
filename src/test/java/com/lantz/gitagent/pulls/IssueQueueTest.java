@@ -143,7 +143,7 @@ class IssueQueueTest {
     when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
         .thenReturn(new ForgejoClient.Pull(4, "https://f/ai/spock/pulls/4"));
 
-    queue.workNext();
+    assertThat(queue.workNext()).isTrue();
 
     assertThat(ran)
         .containsExactly(new IssueForm.Job("fix_issue", "spock:master:src/A.java", "Fix the null"));
@@ -162,8 +162,14 @@ class IssueQueueTest {
     order.verify(forgejo).requestReview("spock", 4, List.of("brian"));
     order.verify(forgejo).setLabels("spock", 7, List.of("git-agent", "pr-open"));
     order.verify(forgejo).comment(eq("spock"), eq(7), contains("https://f/ai/spock/pulls/4"));
-    // The run is on the status page like a tool call.
+    // The run is on the status page like a tool call, with the arguments it was given.
     assertThat(tracker.recent()).extracting(r -> r.tool()).containsExactly("fix_issue");
+    assertThat(tracker.recent().get(0).fullArgs())
+        .containsEntry("ref", "spock:master:src/A.java")
+        .containsEntry("description", "Fix the null")
+        .containsEntry("issue", "https://f/ai/spock/issues/7");
+    // A first start is not "again".
+    verify(forgejo, never()).comment(eq("spock"), eq(7), contains("again"));
   }
 
   @Test
@@ -310,7 +316,7 @@ class IssueQueueTest {
   void anEmptyQueueDoesNothing() {
     when(forgejo.openIssues(anyString(), eq("git-agent"))).thenReturn(List.of());
 
-    queue.workNext();
+    assertThat(queue.workNext()).isFalse();
 
     assertThat(ran).isEmpty();
     verify(forgejo, never()).setLabels(anyString(), anyInt(), any());
@@ -343,7 +349,7 @@ class IssueQueueTest {
   void nothingHappensWhenOff() {
     props.getPulls().setEnabled(false);
 
-    queue.workNext();
+    assertThat(queue.workNext()).isFalse();
 
     verify(forgejo, never()).openIssues(anyString(), anyString());
     verify(forgejo, never()).comment(anyString(), anyInt(), anyString());

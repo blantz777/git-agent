@@ -125,4 +125,10 @@ class JavaSourceTest {
     assertThat(JavaSource.stripComments("char q = '\"'; // c\nint y;"))
         .isEqualTo("char q = '\"';  \nint y;");
   }
+
+  @Test
+  void stripComments_starAfterAnotherCharacterIsNotAComment() {
+    assertThat(JavaSource.stripComments("int x = a * b; int y = 2*3;"))
+        .isEqualTo("int x = a * b; int y = 2*3;");
+  }
 }

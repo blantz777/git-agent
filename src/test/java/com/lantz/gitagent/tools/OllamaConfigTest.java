@@ -87,6 +87,16 @@ class OllamaConfigTest {
   }
 
   @Test
+  void aThinkingRepairGetsRoomForItsThinkingInTheAnswer() {
+    OllamaConfig think = config(null);
+    ReflectionTestUtils.setField(think, "coderRepairThink", true);
+    ReflectionTestUtils.setField(think, "coderRepairNumPredict", 9000);
+    assertThat(think.repairCoderChatModel().defaultRequestParameters().maxOutputTokens())
+        .isEqualTo(9000);
+    assertThat(think.coderChatModel().defaultRequestParameters().maxOutputTokens()).isEqualTo(512);
+  }
+
+  @Test
   void everyCallIsBackgroundWorkInTheRoutersNodeGates() throws Exception {
     // Ai-router#2 step 5: the router's pass-through queues a request by this header.
     java.util.List<String> priorities = new java.util.concurrent.CopyOnWriteArrayList<>();

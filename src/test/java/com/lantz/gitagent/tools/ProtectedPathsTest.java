@@ -91,4 +91,31 @@ class ProtectedPathsTest {
         .hasMessageStartingWith("fix_issue would change `gradlew`, which git-agent doesn't");
     ProtectedPaths.check(List.of("A.java"), settings, "fix_issue");
   }
+
+  @Test
+  void aLeadingDotSlashOrSlashIsIgnoredWhateverThePattern() {
+    settings.setPatterns(List.of("secret.txt"));
+    assertThat(
+            ProtectedPaths.refused(
+                List.of("./secret.txt", "/secret.txt", "././secret.txt"), settings))
+        .containsExactly("./secret.txt", "/secret.txt", "././secret.txt");
+    assertThat(ProtectedPaths.refused(List.of("//secret.txt", "x/secret.txt"), settings))
+        .containsExactly("//secret.txt");
+    assertThat(ProtectedPaths.normalized("././/a/./b")).isEqualTo("a/./b");
+  }
+
+  @Test
+  void aDoubleStarAloneMatchesAnythingIncludingSlashes() {
+    settings.setPatterns(List.of("log**"));
+    assertThat(ProtectedPaths.refused(List.of("logs/old/a.txt", "log", "xlog"), settings))
+        .containsExactly("logs/old/a.txt", "log");
+    assertThat(ProtectedPaths.glob("a*b").matcher("a/xb").matches()).isFalse();
+  }
+
+  @Test
+  void theGuardOffRefusesNothing() {
+    assertThat(ProtectedPaths.refused(List.of("build.gradle"), null)).isEmpty();
+    settings.setAllowChanges(true);
+    assertThat(ProtectedPaths.refused(List.of("build.gradle"), settings)).isEmpty();
+  }
 }

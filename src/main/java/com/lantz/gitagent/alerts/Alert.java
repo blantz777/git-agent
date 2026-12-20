@@ -99,7 +99,6 @@ public record Alert(
 
   /** An RFC 3339 time, or {@code null}. */
   static @Nullable Instant time(final String text) {
-    if (text.isBlank()) return null;
     try {
       return OffsetDateTime.parse(text).toInstant();
     } catch (DateTimeParseException e) {

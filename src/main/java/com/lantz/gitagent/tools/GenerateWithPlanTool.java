@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -268,13 +267,13 @@ public class GenerateWithPlanTool {
     }
 
     // ── Stage 3+4: Code → Build → Critics → Acceptance loop ───────────────────
-    String feedback = null;
-    String previous = null;
+    String feedback = "";
+    String previous = "";
     String diff = "";
     int attempts = 0;
     Attempt best = null;
 
-    for (int attempt = 1; attempt <= MAX_CODER_ATTEMPTS; attempt++) {
+    for (int attempt = 1; ; attempt++) {
       attempts = attempt;
       log.info("GenerateWithPlanTool: Stage 3 — Coder attempt {}/{}", attempt, MAX_CODER_ATTEMPTS);
 
@@ -292,7 +291,7 @@ public class GenerateWithPlanTool {
                   previous),
               filepath,
               // The prompt shows the rejected attempt only with required changes.
-              previous != null && feedback != null && !feedback.isBlank() ? previous : existing,
+              !feedback.isBlank() ? previous : existing,
               props.getEditMinLines());
       ToolSupport.writeCode(treeDir, targetFile, generated, filepath);
 
@@ -453,8 +452,9 @@ public class GenerateWithPlanTool {
      * same rank with no more blockers (a later attempt had the feedback).
      */
     boolean atLeastAsGoodAs(final Attempt other) {
-      if (rank() != other.rank()) return rank() > other.rank();
-      return acceptance.blockers().size() <= other.acceptance.blockers().size();
+      return rank() > other.rank()
+          || rank() == other.rank()
+              && acceptance.blockers().size() <= other.acceptance.blockers().size();
     }
   }
 
@@ -482,15 +482,15 @@ public class GenerateWithPlanTool {
       String plan,
       String description,
       String existingContext,
-      @Nullable String feedback,
-      @Nullable String previous) {
+      String feedback,
+      String previous) {
     StringBuilder sb = new StringBuilder(CODER_PROMPT);
     sb.append("\n\nTarget file: ").append(filepath);
     sb.append("\n\nImplementation plan:\n").append(plan);
     sb.append("\n\nOriginal requirement: ").append(description);
     sb.append(existingContext);
-    if (feedback != null && !feedback.isBlank()) {
-      if (previous != null && !previous.isBlank()) {
+    if (!feedback.isBlank()) {
+      if (!previous.isBlank()) {
         sb.append("\n\nYour rejected attempt (start from it, changing what is required):\n")
             .append(
                 previous.length() > MAX_PREVIOUS_CHARS
@@ -512,10 +512,8 @@ public class GenerateWithPlanTool {
    * accepts a trailing period or whitespace in case the model adds punctuation.
    */
   static boolean isApproved(String sanityResponse) {
-    if (sanityResponse == null || sanityResponse.isBlank()) {
-      return false;
-    }
-    return sanityResponse.strip().toUpperCase(Locale.ROOT).startsWith("APPROVED");
+    return sanityResponse != null
+        && sanityResponse.strip().toUpperCase(Locale.ROOT).startsWith("APPROVED");
   }
 
   /**
@@ -526,7 +524,7 @@ public class GenerateWithPlanTool {
    * provide a {@code REQUIRED CHANGES:} section on a REWORK verdict.
    */
   static AcceptanceResult parseAcceptanceResponse(String response) {
-    if (response == null || response.isBlank()) {
+    if (response == null) {
       return new AcceptanceResult(false, List.of(), List.of(), "");
     }
 

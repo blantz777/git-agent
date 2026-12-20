@@ -17,14 +17,20 @@ package com.lantz.gitagent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lantz.gitagent.GitFixture;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 /** Included builds ({@code includeBuild '../build-logic'}) provided next to a working clone. */
 class BuildVerifierIncludedBuildTest {
@@ -42,6 +48,27 @@ class BuildVerifierIncludedBuildTest {
     pushLogic("plugin v1\n");
     fx.props.getRepos().put("build-logic", logicServer.getAbsolutePath());
     fx.props.getVerify().setIncludedBranch("main");
+  }
+
+  private final Logger logger = (Logger) LoggerFactory.getLogger(BuildVerifier.class);
+  private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+
+  @BeforeEach
+  void attachAppender() {
+    appender.start();
+    logger.addAppender(appender);
+  }
+
+  @AfterEach
+  void detachAppender() {
+    logger.detachAppender(appender);
+  }
+
+  private java.util.List<String> warnings() {
+    return appender.list.stream()
+        .filter(e -> e.getLevel() == Level.WARN)
+        .map(ILoggingEvent::getFormattedMessage)
+        .toList();
   }
 
   private int pushes;
@@ -77,6 +104,8 @@ class BuildVerifierIncludedBuildTest {
     assertThat(BuildVerifier.includedSiblings(dir.toFile()))
         .containsExactly("build-logic", "other", "kts");
     assertThat(BuildVerifier.includedSiblings(tmp.resolve("none").toFile())).isEmpty();
+    // A missing settings file is skipped, not read and complained about.
+    assertThat(warnings()).isEmpty();
   }
 
   @Test
@@ -118,11 +147,16 @@ class BuildVerifierIncludedBuildTest {
     File tree = treeWithSettings("t/3", "settings.gradle.kts", "includeBuild(\"../not-a-repo\")\n");
     new BuildVerifier(fx.props, fx.workspace).linkIncludedBuilds(tree);
     assertThat(tree.toPath().getParent().resolve("not-a-repo")).doesNotExist();
+    // A name that isn't a registered repo isn't even tried.
+    assertThat(warnings()).isEmpty();
 
     fx.props.getVerify().setIncludedBranch("no-such-branch");
     File other = treeWithSettings("t/4", "settings.gradle", "includeBuild '../build-logic'\n");
     new BuildVerifier(fx.props, fx.workspace).linkIncludedBuilds(other);
     assertThat(other.toPath().getParent().resolve("build-logic")).doesNotExist();
+    assertThat(warnings()).hasSize(1);
+    assertThat(warnings().get(0))
+        .startsWith("BuildVerifier: could not provide included build build-logic");
 
     // Without a workspace nothing is linked.
     new BuildVerifier(fx.props).linkIncludedBuilds(other);

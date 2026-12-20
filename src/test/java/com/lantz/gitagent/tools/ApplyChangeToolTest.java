@@ -271,4 +271,30 @@ class ApplyChangeToolTest {
           .hasMessageContaining("non-empty");
     }
   }
+
+  @Test
+  void noMessageGetsTheDefaultSubject() throws Exception {
+    JsonNode out = apply("demo:main", files(FOO_PATH, "x", blob(FOO_PATH)), null);
+    assertThat(fx.serverSubject(out.path("branch").asText()))
+        .isEqualTo("Apply reviewed change [git-agent apply]");
+  }
+
+  @Test
+  void pullsTurnedOffPushToTheRepoEvenWhenTheForkConfigIsOn() throws Exception {
+    GitFixture ai = GitFixture.create(tmp.resolve("ai"));
+    File fork = tmp.resolve("git-agent/server.git").toFile();
+    ai.git.run(
+        tmp.toFile(), "clone", "--bare", "--quiet", ai.server.getAbsolutePath(), fork.getPath());
+    ai.props.getPulls().setEnabled(true);
+    com.lantz.gitagent.forgejo.PullRequests pulls =
+        mock(com.lantz.gitagent.forgejo.PullRequests.class);
+    when(pulls.enabled()).thenReturn(false);
+    ApplyChangeTool off = new ApplyChangeTool(ai.workspace, ai.git, verifier, pulls);
+    String blob = ai.serverGit("rev-parse", "main:" + FOO_PATH).strip();
+    JsonNode out = JSON.readTree(off.apply("demo:main", files(FOO_PATH, "x", blob), "Off"));
+    String branch = out.path("branch").asText();
+    assertThat(ai.serverBranches()).contains(branch);
+    assertThat(ai.git.run(fork, "branch", "--format=%(refname:short)")).doesNotContain(branch);
+    assertThat(out.has("pr")).isFalse();
+  }
 }

@@ -257,7 +257,8 @@ public class AlertDiagnosis {
    */
   private @Nullable HostGroup group(final Alert alert) {
     final String host = alert.host();
-    if (host == null || settings.getGroupWindow().isZero()) return null;
+    if (settings.getGroupWindow().isZero()) return null;
+    // An alert without a host finds none: lead() never keeps a group for it.
     final HostGroup g = groups.get(host);
     if (g == null) return null;
     if (!alert.firing()) return g.has(alert) ? g : null;

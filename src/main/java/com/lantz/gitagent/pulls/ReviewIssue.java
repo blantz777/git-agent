@@ -257,7 +257,7 @@ public final class ReviewIssue {
     Set<Integer> numbers = new LinkedHashSet<>();
     for (String part : m.group(1).split("[,\\s]+")) {
       String[] range = part.split("-");
-      if (range.length == 2 && !range[0].isEmpty() && !range[1].isEmpty()) {
+      if (range.length == 2 && !range[0].isEmpty()) {
         int from = Integer.parseInt(range[0]);
         int to = Integer.parseInt(range[1]);
         for (int i = from; i <= to && i - from < 200; i++) {

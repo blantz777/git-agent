@@ -18,6 +18,10 @@ package com.lantz.gitagent.status;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Metrics;
@@ -35,6 +39,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 class RunRecordsTest {
 
@@ -97,6 +102,8 @@ class RunRecordsTest {
     assertThat(run.path("args").path("ref").asText()).isEqualTo("demo:main:A.java");
     assertThat(run.path("totals").path("model_calls").asInt()).isEqualTo(3);
     assertThat(run.path("totals").path("prompt_tokens").asInt()).isEqualTo(101);
+    assertThat(run.path("totals").path("answer_tokens").asInt()).isEqualTo(21);
+    assertThat(run.path("totals").path("model_millis").asInt()).isEqualTo(1506);
     assertThat(run.path("totals").path("builds").asInt()).isEqualTo(1);
     assertThat(Files.readString(dir.resolve("001-qwen.prompt.txt"))).isEqualTo("the prompt");
     assertThat(Files.readString(dir.resolve("001-qwen.answer.txt"))).isEqualTo("the answer");
@@ -320,5 +327,75 @@ class RunRecordsTest {
     assertThat(line.path("pull").asText()).isEqualTo("merged");
     assertThat(line.path("revisions").asInt()).isEqualTo(1);
     assertThat(line.path("millis").asLong()).isEqualTo(5);
+  }
+
+  @Test
+  void aResultThatIsNoTextIsReturnedAsItIsAndLeavesNoReport() throws Exception {
+    Integer result = records.record(3, "t", Map.of(), () -> 42);
+    assertThat(result).isEqualTo(42);
+    Path dir = only();
+    JsonNode run = M.readTree(dir.resolve("run.json").toFile());
+    assertThat(run.path("outcome").asText()).isEqualTo("ok");
+    assertThat(run.has("error")).isFalse();
+    assertThat(dir.resolve("report.md")).doesNotExist();
+  }
+
+  @Test
+  void aBuildOutcomeOutsideARunIsDropped() {
+    RunRecords.buildOutcome("PASSED");
+    assertThat(RunRecords.current()).isEmpty();
+  }
+
+  @Test
+  void foldersAndFilesWithoutARunRecordAreNotRuns() throws Exception {
+    records.record(1, "t", Map.of(), () -> "Proposal branch: `git-agent/fix/1`");
+    Path stray = Files.createDirectories(root.resolve("zz-stray"));
+    Files.writeString(root.resolve("zz-notes.txt"), "n");
+    Files.setLastModifiedTime(stray, FileTime.from(Instant.parse("2026-01-01T00:00:00Z")));
+
+    assertThat(records.pullEnded("git-agent/fix/1", "merged")).isTrue();
+    records.prune();
+
+    assertThat(stray).exists();
+    assertThat(root.resolve("zz-notes.txt")).exists();
+    assertThat(root.resolve("history.jsonl")).doesNotExist();
+  }
+
+  @Test
+  void aRunFolderThatCantBeMadeIsLoggedWithTheReasonAndTheReportStillComesBack() throws Exception {
+    Path other = Files.createDirectories(root.resolve("other"));
+    new RunRecords(
+            other,
+            Duration.ofDays(14),
+            Clock.fixed(Instant.parse("2026-11-22T12:00:00Z"), ZoneOffset.UTC))
+        .record(9, "t", Map.of(), () -> "x");
+    String name;
+    try (var dirs = Files.list(other)) {
+      name = dirs.findFirst().orElseThrow().getFileName().toString();
+    }
+    Path blocked = Files.createDirectories(root.resolve("blocked"));
+    Files.writeString(blocked.resolve(name), "a file where the run's folder should be");
+    RunRecords stuck =
+        new RunRecords(
+            blocked,
+            Duration.ofDays(14),
+            Clock.fixed(Instant.parse("2026-11-22T12:00:00Z"), ZoneOffset.UTC));
+
+    Logger logger = (Logger) LoggerFactory.getLogger(RunRecords.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      assertThat(stuck.record(9, "t", Map.of(), () -> "## Done")).isEqualTo("## Done");
+    } finally {
+      logger.detachAppender(appender);
+    }
+    assertThat(appender.list)
+        .filteredOn(e -> e.getLevel() == Level.WARN)
+        .singleElement()
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .asString()
+        .contains("FileAlreadyExistsException")
+        .contains("this run isn't recorded");
   }
 }
