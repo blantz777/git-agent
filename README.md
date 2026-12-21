@@ -37,7 +37,7 @@ Write-back tools work through Forgejo pull requests (`git-agent.pulls.enabled`, 
 2026-11-20): a tool call files an issue labelled `git-agent`, git-agent works it, pushes a
 `git-agent/<tool>/<source-branch>/<timestamp>` branch to its fork (`git-agent/<repo>`) and opens a
 pull request with you as reviewer. It answers review comments, `/git-agent` comments and failed
-checks with new commits; you merge (see "Pull-request flow" in `CLAUDE.md`). With the flow off, the
+checks with new commits; you merge (see `documentation/reference/pulls.md`). With the flow off, the
 branch is pushed to origin and you merge or delete it yourself. Write-back tools
 that generate code compile it first (`./gradlew compileJava compileTestJava` by default); a result
 that still fails after one retry is committed anyway with `[does-not-compile]` in the commit message

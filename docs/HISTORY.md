@@ -3,7 +3,8 @@
 How git-agent's rules came about, run by run. This file is a record: `CLAUDE.md` describes what
 the code does today and is the one agents load. Text here was moved from `CLAUDE.md` word for
 word on 2026-12-16 (cluster-build#46), so it names repairs that have since been removed: the
-list of those still in the code is under "Templates and repair counts" in `CLAUDE.md`.
+list of those still in the code is under "Templates and repair counts" in
+`documentation/reference/create-app.md`.
 
 ## create_app: why it works the way it does (2026-11-12 to run 41)
 
