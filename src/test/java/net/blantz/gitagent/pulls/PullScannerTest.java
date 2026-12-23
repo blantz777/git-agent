@@ -159,6 +159,8 @@ class PullScannerTest {
             "git-agent revised this pull request for comment 140.\n\n**Changed:** `A.java`\n\n"
                 + PullTriage.marker("comment:140"));
     verify(forgejo, never()).setLabels(anyString(), anyInt(), any());
+    // Without a compatibility note to keep in step, a revision leaves the description alone.
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
     assertThat(tracker.recent()).extracting(r -> r.tool()).containsExactly("revise_pr");
     assertThat(tracker.recent().get(0).detail()).isEqualTo("Changed: `A.java`");
     assertThat(answers("revise", "revised")).isEqualTo(1);

@@ -259,6 +259,7 @@ class ApiCompatNoteTest {
         .isEqualTo("\n\n## API compatibility\n\nNot checked: " + "x".repeat(300) + "…");
     verify(workspace).remove(base);
     verify(workspace, never()).remove(head);
+    verify(workspace, never()).remove(org.mockito.ArgumentMatchers.isNull());
 
     org.mockito.Mockito.doThrow(new IllegalArgumentException(" \n"))
         .when(workspace)
@@ -314,6 +315,38 @@ class ApiCompatNoteTest {
     assertThat(ApiCompatNote.withSection("report\n", section))
         .isEqualTo("report\n\n## API compatibility\n\nnew");
     assertThat(ApiCompatNote.withSection("", section)).isEqualTo("\n\n## API compatibility\n\nnew");
+    // The closing lines at the very start, and whichever of them comes first.
+    assertThat(ApiCompatNote.withSection("\n\nCloses #7", section))
+        .isEqualTo("\n\n## API compatibility\n\nnew\n\nCloses #7");
+    assertThat(ApiCompatNote.withSection("\n\nCloses #7\n\n<!-- git-agent x -->", section))
+        .isEqualTo("\n\n## API compatibility\n\nnew\n\nCloses #7\n\n<!-- git-agent x -->");
+    assertThat(ApiCompatNote.withSection("a\n\n<!-- git-agent x -->\n\nCloses #7", section))
+        .isEqualTo("a\n\n## API compatibility\n\nnew\n\n<!-- git-agent x -->\n\nCloses #7");
+  }
+
+  @Test
+  void aSectionAtTheVeryStartOfTheDescriptionIsStillReplaced() {
+    assertThat(
+            ApiCompatNote.withSection(
+                "## API compatibility\n\nold\n\nCloses #1", "\n\n## API compatibility\n\nnew"))
+        .isEqualTo("## API compatibility\n\nnew\n\nCloses #1");
+    assertThat(ApiCompatNote.withSection("## API compatibility\n\nold\n\n## Next\n\nCloses #1", ""))
+        .isEqualTo(
+            "## API compatibility\n\n" + ApiCompatNote.UNCHANGED_NOW + "\n\n## Next\n\nCloses #1");
+  }
+
+  @Test
+  void aReportsFirstLineKeepsOnlyWhatWasSearched() {
+    assertThat(
+            ApiCompatNote.section(
+                "; dependents searched: app\nsafe (1)\n  A.m\nVerdict: COMPATIBLE (no)", "b", "m"))
+        .contains(
+            "```\n`m` against `b`; dependents searched: app\nsafe (1)\n  A.m\nVerdict: COMPATIBLE (no)\n```");
+    assertThat(
+            ApiCompatNote.section(
+                "x; dependents searched: app\nVerdict: COMPATIBLE (no)", "b", "m"))
+        .contains("```\n`m` against `b`; dependents searched: app\nVerdict: COMPATIBLE (no)\n```");
+    assertThat(ApiCompatNote.section("", "b", "m")).contains("```\n`m` against `b`\n```");
   }
 
   @Test

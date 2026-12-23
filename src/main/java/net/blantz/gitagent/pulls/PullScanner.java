@@ -83,7 +83,9 @@ public class PullScanner {
   /** Where each run is recorded; none until Spring sets it (tests). */
   private net.blantz.gitagent.status.RunRecords records;
 
-  private net.blantz.gitagent.tools.@org.jspecify.annotations.Nullable ApiCompatNote apiCompat;
+  // A pull request's description as it should read after a revision: as it is, unless set.
+  private java.util.function.BiFunction<String, PullInfo, String> described =
+      (key, pr) -> pr.body();
 
   /**
    * Sets what keeps a library pull request's "API compatibility" section in step with its revisions
@@ -93,7 +95,7 @@ public class PullScanner {
    */
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   public void setApiCompat(net.blantz.gitagent.tools.ApiCompatNote apiCompat) {
-    this.apiCompat = apiCompat;
+    this.described = (key, pr) -> apiCompat.refreshed(key, pr.branch(), pr.base(), pr.body());
   }
 
   /**
@@ -297,11 +299,8 @@ public class PullScanner {
   // After a revision the description's "API compatibility" section must describe the branch as
   // it is now. A note only: a refresh that fails leaves the revision as it is.
   private void refreshApiCompat(String key, PullInfo pr) {
-    if (apiCompat == null) {
-      return;
-    }
     try {
-      String body = apiCompat.refreshed(key, pr.branch(), pr.base(), pr.body());
+      String body = described.apply(key, pr);
       if (!body.equals(pr.body())) {
         forgejo.editIssueBody(pr.repo(), pr.number(), body);
       }

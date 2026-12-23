@@ -44,6 +44,8 @@ public class ApiCompatNote {
   static final String UNCHANGED_NOW =
       "After the latest revision the public API is the same as the base branch's.";
 
+  private static final String CLOSES = "\n\nCloses #";
+  private static final String MARKER = "\n\n<!-- git-agent";
   private static final String CLASSES = "build/classes/java/main";
   private static final int MOST_REPORT = 6000;
   private static final int MOST_REASON = 300;
@@ -116,26 +118,23 @@ public class ApiCompatNote {
       if (fresh.isEmpty()) {
         return body;
       }
-      int closing = firstOf(body, 0, "\n\nCloses #", "\n\n<!-- git-agent");
-      return closing < 0
-          ? body.stripTrailing() + "\n\n" + fresh
-          : body.substring(0, closing).stripTrailing() + "\n\n" + fresh + body.substring(closing);
+      int closing = firstOf(body, 0, CLOSES, MARKER);
+      return body.substring(0, closing).stripTrailing() + "\n\n" + fresh + body.substring(closing);
     }
     if (fresh.isEmpty()) {
       fresh = HEADING + "\n\n" + UNCHANGED_NOW;
     }
-    int end =
-        firstOf(body, start + HEADING.length(), "\n\nCloses #", "\n\n<!-- git-agent", "\n\n## ");
-    return body.substring(0, start) + fresh + (end < 0 ? "" : body.substring(end));
+    int end = firstOf(body, start + HEADING.length(), CLOSES, MARKER, "\n\n## ");
+    return body.substring(0, start) + fresh + body.substring(end);
   }
 
-  /** The first place at or after {@code from} where any of the marks starts, or -1. */
+  /** The first place at or after {@code from} where any of the marks starts, else the end. */
   private static int firstOf(String text, int from, String... marks) {
-    int first = -1;
+    int first = text.length();
     for (String mark : marks) {
       int at = text.indexOf(mark, from);
-      if (at >= 0 && (first < 0 || at < first)) {
-        first = at;
+      if (at >= 0) {
+        first = Math.min(first, at);
       }
     }
     return first;
@@ -237,8 +236,7 @@ public class ApiCompatNote {
       summary = "The comparison's result:";
     }
     // The first line names two scratch folders; the branches say more.
-    int firstEnd = text.indexOf('\n');
-    String first = firstEnd < 0 ? text : text.substring(0, firstEnd);
+    String first = text.lines().findFirst().orElse("");
     int searched = first.indexOf("; dependents searched:");
     String body =
         "`"
@@ -247,7 +245,7 @@ public class ApiCompatNote {
             + branch
             + "`"
             + (searched < 0 ? "" : first.substring(searched))
-            + (firstEnd < 0 ? "" : text.substring(firstEnd));
+            + text.substring(first.length());
     if (body.length() > MOST_REPORT) {
       body = body.substring(0, MOST_REPORT) + "\n… (cut)\n" + verdict;
     }
