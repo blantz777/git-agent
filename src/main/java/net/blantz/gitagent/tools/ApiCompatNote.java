@@ -40,6 +40,10 @@ public class ApiCompatNote {
   /** The section's heading in the pull request. */
   static final String HEADING = "## API compatibility";
 
+  /** What replaces an earlier section when a revision leaves the public API unchanged. */
+  static final String UNCHANGED_NOW =
+      "After the latest revision the public API is the same as the base branch's.";
+
   private static final String CLASSES = "build/classes/java/main";
   private static final int MOST_REPORT = 6000;
   private static final int MOST_REASON = 300;
@@ -70,6 +74,74 @@ public class ApiCompatNote {
   }
 
   /**
+   * Whether pull requests into a repo get the section: the check is on and the repo is a listed
+   * library.
+   *
+   * @param repo the repo's name ({@code git-agent.repos} key)
+   * @return whether {@link #note} checks it
+   */
+  public boolean applies(String repo) {
+    GitAgentProperties.ApiCompat cfg = props.getApiCompat();
+    return cfg.isEnabled() && cfg.getLibraries().stream().anyMatch(repo::equalsIgnoreCase);
+  }
+
+  /**
+   * A pull request's description after a revision: its section replaced by one for the branch as it
+   * is now, so the note never describes a proposal that has since changed.
+   *
+   * @param repo the repo's name ({@code git-agent.repos} key)
+   * @param branch the proposal branch, in git-agent's fork, with the revision pushed
+   * @param base the branch the pull request goes into
+   * @param body the description as it is
+   * @return the description to set; {@code body} itself when the repo is not checked
+   */
+  public String refreshed(String repo, String branch, String base, String body) {
+    return applies(repo) ? withSection(body, note(repo, branch, base)) : body;
+  }
+
+  /**
+   * Puts a section into a description in place of the one it has.
+   *
+   * @param body the description
+   * @param section the new section as {@link #note} returns it; the empty string when the public
+   *     API is now unchanged
+   * @return the description with the section where the old one was, or above the closing lines
+   *     ({@code Closes #n}, git-agent's marker) when it had none; an unchanged API replaces an old
+   *     section by a line saying so, and adds nothing to a description that had none
+   */
+  static String withSection(String body, String section) {
+    int start = body.indexOf(HEADING);
+    String fresh = section.strip();
+    if (start < 0) {
+      if (fresh.isEmpty()) {
+        return body;
+      }
+      int closing = firstOf(body, 0, "\n\nCloses #", "\n\n<!-- git-agent");
+      return closing < 0
+          ? body.stripTrailing() + "\n\n" + fresh
+          : body.substring(0, closing).stripTrailing() + "\n\n" + fresh + body.substring(closing);
+    }
+    if (fresh.isEmpty()) {
+      fresh = HEADING + "\n\n" + UNCHANGED_NOW;
+    }
+    int end =
+        firstOf(body, start + HEADING.length(), "\n\nCloses #", "\n\n<!-- git-agent", "\n\n## ");
+    return body.substring(0, start) + fresh + (end < 0 ? "" : body.substring(end));
+  }
+
+  /** The first place at or after {@code from} where any of the marks starts, or -1. */
+  private static int firstOf(String text, int from, String... marks) {
+    int first = -1;
+    for (String mark : marks) {
+      int at = text.indexOf(mark, from);
+      if (at >= 0 && (first < 0 || at < first)) {
+        first = at;
+      }
+    }
+    return first;
+  }
+
+  /**
    * The section for a pull request.
    *
    * @param repo the repo's name ({@code git-agent.repos} key)
@@ -79,8 +151,7 @@ public class ApiCompatNote {
    *     repo is not a listed library, or the public API is unchanged
    */
   public String note(String repo, String branch, String base) {
-    GitAgentProperties.ApiCompat cfg = props.getApiCompat();
-    if (!cfg.isEnabled() || cfg.getLibraries().stream().noneMatch(repo::equalsIgnoreCase)) {
+    if (!applies(repo)) {
       return "";
     }
     String run = GitWorkspace.newRunId();

@@ -275,6 +275,81 @@ class ApiCompatNoteTest {
   }
 
   @Test
+  void aRevisionsSectionReplacesTheOldOneWhereItStood() {
+    String old = "\n\n## API compatibility\n\nNot checked: the proposal did not compile";
+    String body = "## Fix applied\n\nreport" + old + "\n\nCloses #7\n\n<!-- git-agent issue=7 -->";
+    String fresh = note.note("mcp-api", "git-agent/fix/1", "master");
+
+    String refreshed = note.refreshed("mcp-api", "git-agent/fix/1", "master", body);
+
+    assertThat(refreshed)
+        .isEqualTo(
+            "## Fix applied\n\nreport" + fresh + "\n\nCloses #7\n\n<!-- git-agent issue=7 -->");
+    assertThat(fresh).startsWith("\n\n## API compatibility\n\n**This change breaks");
+    // A second refresh with the same result changes nothing.
+    assertThat(note.refreshed("mcp-api", "git-agent/fix/1", "master", refreshed))
+        .isEqualTo(refreshed);
+  }
+
+  @Test
+  void aRepoThatIsNotCheckedKeepsItsDescription() {
+    String body = "report\n\n## API compatibility\n\nold\n\nCloses #7";
+    assertThat(note.refreshed("spock", "b", "master", body)).isSameAs(body);
+    props.getApiCompat().setEnabled(false);
+    assertThat(note.refreshed("mcp-api", "b", "master", body)).isSameAs(body);
+    assertThat(note.applies("mcp-api")).isFalse();
+    props.getApiCompat().setEnabled(true);
+    assertThat(note.applies("MCP-API")).isTrue();
+    assertThat(note.applies("spock")).isFalse();
+    verifyNoInteractions(workspace, verifier);
+  }
+
+  @Test
+  void aSectionIsPutAboveTheClosingLinesOrAtTheEnd() {
+    String section = "\n\n## API compatibility\n\nnew";
+    assertThat(ApiCompatNote.withSection("report\n\nCloses #7\n\n<!-- git-agent x -->", section))
+        .isEqualTo("report\n\n## API compatibility\n\nnew\n\nCloses #7\n\n<!-- git-agent x -->");
+    assertThat(ApiCompatNote.withSection("report\n\n<!-- git-agent x -->", section))
+        .isEqualTo("report\n\n## API compatibility\n\nnew\n\n<!-- git-agent x -->");
+    assertThat(ApiCompatNote.withSection("report\n", section))
+        .isEqualTo("report\n\n## API compatibility\n\nnew");
+    assertThat(ApiCompatNote.withSection("", section)).isEqualTo("\n\n## API compatibility\n\nnew");
+  }
+
+  @Test
+  void anOldSectionEndsAtTheNextHeadingTheClosingLinesOrTheEnd() {
+    String section = "\n\n## API compatibility\n\nnew";
+    assertThat(
+            ApiCompatNote.withSection(
+                "a\n\n## API compatibility\n\nold\n\nmore old\n\n## Next\n\nb\n\nCloses #1",
+                section))
+        .isEqualTo("a\n\n## API compatibility\n\nnew\n\n## Next\n\nb\n\nCloses #1");
+    assertThat(
+            ApiCompatNote.withSection(
+                "a\n\n## API compatibility\n\nold\n\n<!-- git-agent x -->", section))
+        .isEqualTo("a\n\n## API compatibility\n\nnew\n\n<!-- git-agent x -->");
+    assertThat(ApiCompatNote.withSection("a\n\n## API compatibility\n\nold\nlines", section))
+        .isEqualTo("a\n\n## API compatibility\n\nnew");
+    // A "Closes" before the section is not where it ends.
+    assertThat(ApiCompatNote.withSection("Closes #1\n\n## API compatibility\n\nold", section))
+        .isEqualTo("Closes #1\n\n## API compatibility\n\nnew");
+  }
+
+  @Test
+  void anApiThatIsUnchangedNowSaysSoInPlaceOfAnOldSectionAndAddsNothingOtherwise() {
+    assertThat(ApiCompatNote.withSection("a\n\n## API compatibility\n\nold\n\nCloses #1", ""))
+        .isEqualTo(
+            "a\n\n## API compatibility\n\nAfter the latest revision the public API is the same"
+                + " as the base branch's.\n\nCloses #1");
+    assertThat(ApiCompatNote.withSection("a\n\nCloses #1", "")).isEqualTo("a\n\nCloses #1");
+    report = "x\nVerdict: SAME (no difference in the public API)";
+    assertThat(
+            note.refreshed(
+                "mcp-api", "git-agent/fix/1", "master", "a\n\n## API compatibility\n\nold"))
+        .isEqualTo("a\n\n## API compatibility\n\n" + ApiCompatNote.UNCHANGED_NOW);
+  }
+
+  @Test
   void theSettingsHaveDefaultsThatLeaveTheCheckOff() {
     GitAgentProperties.ApiCompat defaults = new GitAgentProperties().getApiCompat();
     assertThat(defaults.isEnabled()).isFalse();

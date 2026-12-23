@@ -210,7 +210,8 @@ src/main/java/net/blantz/gitagent/
 │   │                              builds base and proposal like any build check, compares their
 │   │                              classes (ApiCompatChecker; McpApiCompatChecker starts the
 │   │                              api-compat-mcp jar over stdio via mcpclient). A note, never a
-│   │                              gate; added by IssueQueue and ApplyChangeTool
+│   │                              gate; added by IssueQueue and ApplyChangeTool, refreshed by PullScanner after a
+│   │                              revision
 │   ├── PullReviser.java           Changes a PR's fork branch: merge the base, planner picks files,
 │   │                              coder rewrites, build check, one new commit pushed; a protected
 │   │                              path (planned or changed by the build) → needs-you

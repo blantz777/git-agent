@@ -152,10 +152,14 @@ no jar, a server that does not start) adds "Not checked: why".
 | `git-agent.api-compat.command` | `./gradlew classes -PskipFrontend --console=plain -q` | Compiles a branch's main classes |
 | `git-agent.api-compat.timeout` | `PT10M` | For each build and for the comparison |
 
-Not covered yet: a revision pushed to an open pull request (`PullReviser`) does not refresh the
-note, which then describes the first proposal; `git_apply_files` and the other write-back tools
-get the note too: `git_apply_files` opens its own pull request (`ApplyChangeTool`), the others become one in `IssueQueue`. A library with more than one
-module (classes outside the root's `build/classes/java/main`) is reported as not checked.
+After a revision is pushed to an open pull request (`PullScanner` → `ApiCompatNote.refreshed`),
+the check runs again on the branch as it is now and the description's section is replaced where it
+stood, so the note never describes a proposal that has since changed; when the revision leaves the
+public API unchanged, the old section becomes one line saying so. A refresh that fails is logged
+and leaves the revision and its answer as they are.
+
+Not covered: a library with more than one module (classes outside the root's
+`build/classes/java/main`) is reported as not checked.
 
 ### Skills
 

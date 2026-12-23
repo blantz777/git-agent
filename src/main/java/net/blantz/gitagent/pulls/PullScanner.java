@@ -83,6 +83,19 @@ public class PullScanner {
   /** Where each run is recorded; none until Spring sets it (tests). */
   private net.blantz.gitagent.status.RunRecords records;
 
+  private net.blantz.gitagent.tools.@org.jspecify.annotations.Nullable ApiCompatNote apiCompat;
+
+  /**
+   * Sets what keeps a library pull request's "API compatibility" section in step with its revisions
+   * (cluster-build#81).
+   *
+   * @param apiCompat the note writer
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setApiCompat(net.blantz.gitagent.tools.ApiCompatNote apiCompat) {
+    this.apiCompat = apiCompat;
+  }
+
   /**
    * Records how each pull request ended in the run that made it (git-agent#18).
    *
@@ -260,6 +273,9 @@ public class PullScanner {
                   : "git-agent looked at " + what + " and changed nothing.\n\n")
               + outcome[0].summary());
       AgentMeters.answer("ai", task.kind().name(), outcome[0].pushed() ? "revised" : "unchanged");
+      if (outcome[0].pushed()) {
+        refreshApiCompat(key, pr);
+      }
       if (outcome[0].needsYou()) {
         // A change git-agent won't make (a protected path): yours now, whatever the checks say.
         List<String> labels = new ArrayList<>(pr.labels());
@@ -275,6 +291,26 @@ public class PullScanner {
       log.warn("PullScanner: revising {}#{} failed", repo, pr.number(), e);
       reply(pr, task, "git-agent's revision for " + what + " failed: " + e.getMessage());
       AgentMeters.answer("ai", task.kind().name(), "failed");
+    }
+  }
+
+  // After a revision the description's "API compatibility" section must describe the branch as
+  // it is now. A note only: a refresh that fails leaves the revision as it is.
+  private void refreshApiCompat(String key, PullInfo pr) {
+    if (apiCompat == null) {
+      return;
+    }
+    try {
+      String body = apiCompat.refreshed(key, pr.branch(), pr.base(), pr.body());
+      if (!body.equals(pr.body())) {
+        forgejo.editIssueBody(pr.repo(), pr.number(), body);
+      }
+    } catch (RuntimeException e) {
+      log.warn(
+          "PullScanner: {}#{}: the API compatibility note was not refreshed",
+          pr.repo(),
+          pr.number(),
+          e);
     }
   }
 

@@ -172,6 +172,68 @@ class PullScannerTest {
   }
 
   @Test
+  void aPushedRevisionRefreshesTheCompatibilityNoteInTheDescription() {
+    net.blantz.gitagent.tools.ApiCompatNote compat =
+        org.mockito.Mockito.mock(net.blantz.gitagent.tools.ApiCompatNote.class);
+    when(compat.refreshed("spock", "git-agent/x", "master", "report")).thenReturn("report + note");
+    scanner.setApiCompat(compat);
+    comments.add(new Comment(140, "brian", "/git-agent rename it to Foo"));
+    when(reviser.revise("spock", PR, "rename it to Foo", "comment 140", "comment:140"))
+        .thenReturn(new PullReviser.Outcome(true, "**Changed:** `A.java`"));
+
+    scanner.workNext();
+
+    verify(forgejo).editIssueBody("spock", 8, "report + note");
+    assertThat(answers("revise", "revised")).isEqualTo(1);
+  }
+
+  @Test
+  void theDescriptionIsLeftAloneWhenTheNoteIsTheSameOrNothingWasPushed() {
+    net.blantz.gitagent.tools.ApiCompatNote compat =
+        org.mockito.Mockito.mock(net.blantz.gitagent.tools.ApiCompatNote.class);
+    when(compat.refreshed("spock", "git-agent/x", "master", "report")).thenReturn("report");
+    scanner.setApiCompat(compat);
+    comments.add(new Comment(140, "brian", "/git-agent rename it to Foo"));
+    when(reviser.revise("spock", PR, "rename it to Foo", "comment 140", "comment:140"))
+        .thenReturn(new PullReviser.Outcome(true, "**Changed:** `A.java`"));
+    scanner.workNext();
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
+
+    // Nothing pushed: the branch is as it was, so nothing is compared.
+    org.mockito.Mockito.clearInvocations(compat);
+    comments.clear();
+    comments.add(new Comment(141, "brian", "/git-agent do nothing"));
+    when(reviser.revise("spock", PR, "do nothing", "comment 141", "comment:141"))
+        .thenReturn(new PullReviser.Outcome(false, "no change"));
+    scanner.workNext();
+    org.mockito.Mockito.verifyNoInteractions(compat);
+  }
+
+  @Test
+  void aRefreshThatFailsLeavesTheRevisionAnswered() {
+    net.blantz.gitagent.tools.ApiCompatNote compat =
+        org.mockito.Mockito.mock(net.blantz.gitagent.tools.ApiCompatNote.class);
+    when(compat.refreshed(anyString(), anyString(), anyString(), anyString()))
+        .thenThrow(new IllegalStateException("no"));
+    scanner.setApiCompat(compat);
+    comments.add(new Comment(140, "brian", "/git-agent rename it to Foo"));
+    when(reviser.revise("spock", PR, "rename it to Foo", "comment 140", "comment:140"))
+        .thenReturn(new PullReviser.Outcome(true, "**Changed:** `A.java`"));
+
+    scanner.workNext();
+
+    verify(forgejo)
+        .comment(
+            "spock",
+            8,
+            "git-agent revised this pull request for comment 140.\n\n**Changed:** `A.java`\n\n"
+                + PullTriage.marker("comment:140"));
+    verify(forgejo, never()).editIssueBody(anyString(), anyInt(), anyString());
+    assertThat(answers("revise", "revised")).isEqualTo(1);
+    assertThat(answers("revise", "failed")).isZero();
+  }
+
+  @Test
   void aFailedCheckIsRepairedFromItsLog() throws Exception {
     when(forgejo.checks("spock", "abc1234")).thenReturn("failure");
     Files.writeString(logs.resolve("spock-abc1234.log"), "BUILD\nFooTest > bar() FAILED\n");
