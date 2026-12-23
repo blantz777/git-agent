@@ -59,7 +59,7 @@ downloads are thrown away with the clone.
 - *Process:* the build runs as an unprivileged guest user in a VM that is deleted afterwards;
   nothing it writes outside the shared folder survives. Inside the shared folder it can write
   anything, which is why the next guard checks what a revision commits.
-- *The ai repos' builds* (since 2026-11-22): their `com.lantz:*` snapshots come from the Forgejo
+- *The ai repos' builds* (since 2026-11-22): their `net.blantz:*` snapshots come from the Forgejo
   Maven registry on the NAS. `allow-cidrs=10.0.0.254/32:3000` opens only Forgejo's HTTP port on the
   NAS (the guest firewall takes the `:port`; Softnet the address), and
   `gradle-properties-dir=~/ai-env/git-agent/sandbox-gradle` holds a `gradle.properties` with a

@@ -60,7 +60,7 @@ app requests use) and `runs-dir/reports` are left alone.
 | `git-agent.verify.included-branch` | `master` | Branch of a sibling build a repo includes (`includeBuild '../build-logic'`). Before the check, `BuildVerifier` links `work/<repo>/<tool>/<name>` to a shared clone `{workspace}/included/<name>` (`GitWorkspace.includedBuild`: from the server, reset at most every 60 s). Without it every app repo's check failed with "Included build … does not exist" (found 2026-11-11) |
 
 The build check runs in the per-run clone with the service's own JDK and `~/.gradle`. A clone is
-a standalone build (not the composite), so for the cluster repos the `com.lantz:*` snapshots
+a standalone build (not the composite), so for the cluster repos the `net.blantz:*` snapshots
 come from the Forgejo Maven registry (the git-agent host needs `forgejoMavenUser` / `forgejoMavenToken`
 in `~/.gradle/gradle.properties`; a clone checks against the last snapshot CI published), and Spotless's `spotlessApply` will reformat generated files as part of
 `compileJava` — which is why files are staged after the check. That is with the sandbox off; with

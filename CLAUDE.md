@@ -18,7 +18,7 @@ about, run by run, is in `docs/HISTORY.md`.
 
 ## Build & run
 
-Build through the composite build in `~/git/ai/cluster-build`, which substitutes the `com.lantz:*`
+Build through the composite build in `~/git/ai/cluster-build`, which substitutes the `net.blantz:*`
 libraries (mcpserver, mcp-api) from source — no publish step:
 
 ```bash
@@ -119,8 +119,8 @@ easy without having read its file.
 ## Source layout
 
 ```
-src/main/java/com/lantz/gitagent/
-├── GitAgentApplication.java       Spring Boot entry; scans com.lantz.gitagent + com.lantz.mcp
+src/main/java/net/blantz/gitagent/
+├── GitAgentApplication.java       Spring Boot entry; scans net.blantz.gitagent + net.blantz.mcp
 ├── config/
 │   ├── GitAgentProperties.java    @ConfigurationProperties(prefix="git-agent") — workspace,
 │   │                              sshKey, repos map, commit identity, gitTimeout, report limits,

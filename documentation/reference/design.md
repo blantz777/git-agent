@@ -86,13 +86,13 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
   (`git-agent.create-app.spring-boot-version`, 4.2.0 since 2026-11-22) is set apart from git-agent's
   own; see "Generated apps on Spring Boot 4".
 - **LangChain4j BOM `1.24.1`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
-  is an MCP *server* via `com.lantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
+  is an MCP *server* via `net.blantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
   All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
-- **`com.lantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (built on the official MCP Java SDK);
+- **`net.blantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (built on the official MCP Java SDK);
   provides `McpController` (Streamable HTTP, JSON-RPC 2.0) and `McpToolProvider`, and brings
-  `com.lantz:mcp-api` (`ToolDefinition`, `ToolParameter`) transitively. Inside cluster-build it is
-  substituted from `~/git/ai/mcpserver` source. The component scan includes `com.lantz.mcp`
-  (`@ComponentScan({"com.lantz.gitagent", "com.lantz.mcp"})`) for this library's beans.
+  `net.blantz:mcp-api` (`ToolDefinition`, `ToolParameter`) transitively. Inside cluster-build it is
+  substituted from `~/git/ai/mcpserver` source. The component scan includes `net.blantz.mcp`
+  (`@ComponentScan({"net.blantz.gitagent", "net.blantz.mcp"})`) for this library's beans.
   `mcp.server.session-recovery=true` serves a client's stale `Mcp-Session-Id` on a fresh session
   after a restart instead of answering 404.
 - **Logback 1.6.6** (Boot 4.2.0's version) — force-pinned via `resolutionStrategy` to prevent
@@ -152,7 +152,7 @@ many minutes. To use git-agent directly from Claude Code instead, the `~/.claude
 per component, then build and repair) took 51 minutes for a backend + frontend before the build
 check was added. Set it generously; the router's own limit to git-agent is 3 hours.
 
-Both projects use `com.lantz:mcpserver:2.1.1-SNAPSHOT`. If the mcpserver library changes, run
+Both projects use `net.blantz:mcpserver:2.1.1-SNAPSHOT`. If the mcpserver library changes, run
 `./check-all.sh mcpserver` in cluster-build (it checks every dependent) and redeploy both.
 
 The ai-router's own repo (`Ai-router`) is registered in `git-agent.repos.Ai-router`, so git-agent
@@ -160,7 +160,7 @@ can review and propose changes to the router codebase directly.
 
 ## Adding a new tool
 
-1. Create `src/main/java/com/lantz/gitagent/tools/MyTool.java` — `@Component`, inject the
+1. Create `src/main/java/net/blantz/gitagent/tools/MyTool.java` — `@Component`, inject the
    `OllamaChatModel` beans you need via `@Qualifier`, plus `GitWorkspace`, `GitRunner`,
    `BuildVerifier` and `GitAgentProperties` as needed (scaffold tools like `CreateAppTool` only
    need `GitRunner` and `GitAgentProperties`).
@@ -184,5 +184,5 @@ can review and propose changes to the router codebase directly.
 7. For **scaffold** tools (new repo): create the directory under `{workspace}/new/` (refuse an
    existing one), write files, then `git init -b main`, `git add .`, `git commit`. No
    `GitWorkspace` needed.
-8. Add unit tests in `src/test/java/com/lantz/gitagent/tools/MyToolTest.java` — see the existing
+8. Add unit tests in `src/test/java/net/blantz/gitagent/tools/MyToolTest.java` — see the existing
    tool tests for the local-repo + mocked-model fixtures. Coverage must stay ≥ 95% line and branch.

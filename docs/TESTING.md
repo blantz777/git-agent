@@ -30,7 +30,7 @@ For the Spock features built on the git tools (projects, Apply to branch, Discar
 **Common rules:**
 
 - **References.** Most tools take a `ref` of the form `repo:branch[:path]`, for example
-  `spock:master:src/main/java/com/lantz/spock/ConfigController.java`. `repo` is a name from
+  `spock:master:src/main/java/net/blantz/spock/ConfigController.java`. `repo` is a name from
   `git-agent.repos.*`; all 15 `~/git/ai` repos are registered. The branch is read from the git
   server (the Synology), not from your local checkout, so push anything you want git-agent to see.
 - **Your branches are never modified.** With the PR flow on (since 2026-11-20), a write-back tool
@@ -55,7 +55,7 @@ Claude Code connects to the router's `/mcp` as the `private-cluster` server, and
 appear there.
 
 - **Ask for it in plain words:** for example, "use review_file on
-  spock:master:src/main/java/com/lantz/spock/ConfigController.java". Claude fills in the
+  spock:master:src/main/java/net/blantz/spock/ConfigController.java". Claude fills in the
   arguments and shows you the call before running it.
 - **Slash command:** each tool is also a slash command, such as
   `/mcp__private-cluster__review_file`, which asks for the arguments.
@@ -74,7 +74,7 @@ claude-local --cluster -p "Using git_cat_file, read src/main/resources/applicati
 and the answer `8083`, in under a minute.
 
 ```bash
-claude-local --cluster -p "Run review_file on src/main/java/com/lantz/spock/ConfigController.java in this repo's branch on the git server. Then list the three most important points, and say for each whether it is about the current file or the proposed rewrite." --allowedTools mcp__private-cluster__review_file
+claude-local --cluster -p "Run review_file on src/main/java/net/blantz/spock/ConfigController.java in this repo's branch on the git server. Then list the three most important points, and say for each whether it is about the current file or the proposed rewrite." --allowedTools mcp__private-cluster__review_file
 ```
 
 **Expected:** one `review_file` call (1–3 minutes). The critics review the coder's proposed
@@ -146,8 +146,8 @@ If a required argument isn't there, it asks for it instead of running.
 
 **Example messages:**
 
-- Review: `review the file spock:master:src/main/java/com/lantz/spock/ConfigController.java`
-- Fix: `fix issue in spock:master:src/main/java/com/lantz/spock/ConfigController.java: config() should return keys in a stable order`
+- Review: `review the file spock:master:src/main/java/net/blantz/spock/ConfigController.java`
+- Fix: `fix issue in spock:master:src/main/java/net/blantz/spock/ConfigController.java: config() should return keys in a stable order`
 - Scaffold: `create an app called todo-demo: a to-do list backend API`
 
 Claude Code and the script stay the most direct ways to call a tool: you give the exact arguments
@@ -182,7 +182,7 @@ diff (correctness and bugs; design and security). Nothing is committed.
 | `ref` | yes | `repo:branch:path` of one file |
 
 ```bash
-python3 mcp_call.py review_file '{"ref":"spock:master:src/main/java/com/lantz/spock/ConfigController.java"}'
+python3 mcp_call.py review_file '{"ref":"spock:master:src/main/java/net/blantz/spock/ConfigController.java"}'
 ```
 
 **Expected:** a Markdown report with the coder's diff, then a section from each critic. If the
@@ -207,7 +207,7 @@ again with a narrower path. A file that fails is reported and the run continues.
 | `ref` | yes | `repo:branch[:path]`: a file, a directory, or the whole repo |
 
 ```bash
-python3 mcp_call.py deep_code_review '{"ref":"spock:master:src/main/java/com/lantz/spock/repo"}'
+python3 mcp_call.py deep_code_review '{"ref":"spock:master:src/main/java/net/blantz/spock/repo"}'
 ```
 
 **Expected:** one combined report with a section per file (`RepoController.java`,
@@ -226,7 +226,7 @@ comment changes are committed.
 | `ref` | yes | `repo:branch[:path]`: a `.java` file or a directory (`src/test/` excluded) |
 
 ```bash
-python3 mcp_call.py document_file '{"ref":"spock:master:src/main/java/com/lantz/spock/conversations/Project.java"}'
+python3 mcp_call.py document_file '{"ref":"spock:master:src/main/java/net/blantz/spock/conversations/Project.java"}'
 ```
 
 **Expected:** a report naming the branch `git-agent/document-file/master/<run>`, plus a diff of
@@ -253,11 +253,11 @@ that already have a test are skipped.
 | `ref` | yes | `repo:branch[:path]`: a `.java` file, a directory, or the whole repo |
 
 ```bash
-python3 mcp_call.py add_unit_tests '{"ref":"spock:master:src/main/java/com/lantz/spock/conversations"}'
+python3 mcp_call.py add_unit_tests '{"ref":"spock:master:src/main/java/net/blantz/spock/conversations"}'
 ```
 
 **Expected:** `ConversationMessage`, `Project` and `AttachedFile` have no tests yet, so three new
-classes under `src/test/java/com/lantz/spock/conversations/`. The other classes in the package are
+classes under `src/test/java/net/blantz/spock/conversations/`. The other classes in the package are
 skipped because they have tests. The report shows the branch `git-agent/add-unit-tests/master/<run>`
 and a **Build check:** line.
 
@@ -288,7 +288,7 @@ build failure it retries once with the compiler output.
 | `description` | yes | The problem, in plain English |
 
 ```bash
-python3 mcp_call.py fix_issue '{"ref":"spock:master:src/main/java/com/lantz/spock/ConfigController.java","description":"config() should return the keys in a stable order; use a LinkedHashMap"}'
+python3 mcp_call.py fix_issue '{"ref":"spock:master:src/main/java/net/blantz/spock/ConfigController.java","description":"config() should return the keys in a stable order; use a LinkedHashMap"}'
 ```
 
 **Expected:** branch `git-agent/fix-issue/master/<run>`, the commit, a **Build check: passed**
@@ -318,7 +318,7 @@ The result is committed whatever the verdict, tagged `[max-retries]` if it never
 | `description` | yes | What to implement |
 
 ```bash
-python3 mcp_call.py generate_with_plan '{"ref":"spock:master:src/main/java/com/lantz/spock/VersionController.java","description":"A Spring @RestController with GET /api/version returning {\"version\": \"1.0.0\"} as JSON, in package com.lantz.spock, with Javadoc"}'
+python3 mcp_call.py generate_with_plan '{"ref":"spock:master:src/main/java/net/blantz/spock/VersionController.java","description":"A Spring @RestController with GET /api/version returning {\"version\": \"1.0.0\"} as JSON, in package com.lantz.spock, with Javadoc"}'
 ```
 
 **Expected:** a report with the plan, each attempt's build result and critics' findings, the final

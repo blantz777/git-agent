@@ -12,7 +12,7 @@ next to the router (refreshed 2026-10-28 to match the code)
 ## 1. Overview
 
 `git-agent` is a standalone Spring Boot service that exposes git-aware code operations as MCP
-tools. The router imports it as an external HTTP MCP server (`com.lantz:mcpclient`) and advertises
+tools. The router imports it as an external HTTP MCP server (`net.blantz:mcpclient`) and advertises
 its tools to Claude Code alongside the cluster's own tools. From the client's perspective, calling
 `review_file`, `add_unit_tests` or `fix_issue` is identical to calling any other MCP tool — the git
 operations, Ollama inference, build checks and diff generation are all inside the service.
@@ -235,7 +235,7 @@ Tools registered in `GitAgentMcpTools`, in this order:
 | `create_app` | `CreateAppTool` | Scaffold | `description`, `baseName`, `type` |
 
 `ref` is `repo:branch:path`, path relative to the repository root, e.g.
-`Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java`. Tools that accept a
+`Ai-router:main:src/main/java/net/blantz/airouter/service/ClusterService.java`. Tools that accept a
 directory or repo resolve files with `FileWalker`: a `.java` file → that file; a directory → every
 `.java` file under it, recursively and sorted; no path → the whole clone. `src/test/` is always
 excluded, at any depth.
@@ -531,7 +531,7 @@ Code that still fails is **committed anyway**, tagged `[does-not-compile]`, with
 `[max-retries]` approach: the human always gets the best attempt plus the reason.
 
 The build runs with the service's own JDK and `~/.gradle`. For the cluster repos that means the
-`com.lantz:*` snapshots come from the `ai` org's Maven registry on Forgejo, where CI publishes them
+`net.blantz:*` snapshots come from the `ai` org's Maven registry on Forgejo, where CI publishes them
 (credentials in `~/.gradle/gradle.properties` on `defiant`; a per-run clone is a standalone build,
 not the composite). Spotless's
 `spotlessApply` reformats generated files as part of `compileJava`, which is why files are staged
@@ -640,7 +640,7 @@ router's MCP client has timed out on it, which is when the page is most useful.
 git-agent/
 ├── build.gradle
 │     Spring Boot 4.2.0 (starter-webmvc, starter-actuator)
-│     com.lantz:mcpserver:2.1.1-SNAPSHOT  ← MCP server library on the official MCP SDK (same as the router)
+│     net.blantz:mcpserver:2.1.1-SNAPSHOT  ← MCP server library on the official MCP SDK (same as the router)
 │     langchain4j-ollama (BOM 1.24.0)
 │     lantz.app-conventions (build-logic): Java 27, Spotless, PMD 7.29.0,
 │       JaCoCo (LINE and BRANCH ≥ 0.95) in ./gradlew check
@@ -649,8 +649,8 @@ git-agent/
 │   ├── application.properties
 │   └── static/index.html           status page served at /
 │
-└── src/main/java/com/lantz/gitagent/
-    ├── GitAgentApplication.java     scans com.lantz.gitagent + com.lantz.mcp
+└── src/main/java/net/blantz/gitagent/
+    ├── GitAgentApplication.java     scans net.blantz.gitagent + net.blantz.mcp
     ├── config/
     │   ├── GitAgentProperties.java  @ConfigurationProperties("git-agent"): workspace, sshKey, repos,
     │   │                            commit identity, gitTimeout, report limits, newRepoUrlTemplate,

@@ -52,12 +52,12 @@ and the build output in the report.
   SSH identity if the dedicated key file is absent)
 - A writable workspace directory (default `~/ai-env/git-agent-workspace`, created on startup)
 - For the build check on the cluster repos: read access to the `ai` org's Maven registry on Forgejo,
-  where CI publishes the `com.lantz:*` library snapshots (`forgejoMavenUser` and
+  where CI publishes the `net.blantz:*` library snapshots (`forgejoMavenUser` and
   `forgejoMavenToken` in `~/.gradle/gradle.properties`)
 
 ## Build
 
-Build through the cluster's composite build, which uses the `com.lantz:*` libraries from source:
+Build through the cluster's composite build, which uses the `net.blantz:*` libraries from source:
 
 ```bash
 cd ~/git/ai/cluster-build
@@ -224,12 +224,12 @@ All tools take a `ref` parameter in the form `repo:branch:path`:
 Examples:
 
 ```
-review_file         ref=Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java
-deep_code_review    ref=Ai-router:main:src/main/java/com/lantz/airouter/service
-add_unit_tests      ref=Ai-router:main:src/main/java/com/lantz/airouter/tools
-fix_issue           ref=Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java
+review_file         ref=Ai-router:main:src/main/java/net/blantz/airouter/service/ClusterService.java
+deep_code_review    ref=Ai-router:main:src/main/java/net/blantz/airouter/service
+add_unit_tests      ref=Ai-router:main:src/main/java/net/blantz/airouter/tools
+fix_issue           ref=Ai-router:main:src/main/java/net/blantz/airouter/service/ClusterService.java
                     description=Fix the NPE when the backend list is empty
-generate_with_plan  ref=Ai-router:main:src/main/java/com/lantz/airouter/service/NewService.java
+generate_with_plan  ref=Ai-router:main:src/main/java/net/blantz/airouter/service/NewService.java
                     description=Implement a service that rate-limits requests per client IP
 ```
 
