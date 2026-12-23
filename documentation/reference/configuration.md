@@ -145,10 +145,10 @@ no jar, a server that does not start) adds "Not checked: why".
 
 | Property | Default | Meaning |
 |---|---|---|
-| `git-agent.api-compat.enabled` | `false` | The switch. Off until a jar is deployed |
-| `git-agent.api-compat.jar` | (blank) | The api-compat-mcp boot jar to start |
+| `git-agent.api-compat.enabled` | `true` (since 2026-12-23) | The switch |
+| `git-agent.api-compat.jar` | `~/ai-env/api-compat-mcp/api-compat-mcp.jar` | The api-compat-mcp boot jar to start (built from `blantz/api-compat-mcp`, copied there by hand) |
 | `git-agent.api-compat.libraries` | the seven shared libraries | Repos (`git-agent.repos` keys, any case) whose pull requests are checked |
-| `git-agent.api-compat.workspace` | (blank) | A folder of checkouts searched for uses of what breaks; its `cluster-build/check-all.sh` names each library's dependents. Blank: nothing is searched and the note says only what breaks. On defiant `~/git/ai`: your checkouts as they are, uncommitted work included |
+| `git-agent.api-compat.workspace` | `~/git/ai` | A folder of checkouts searched for uses of what breaks; its `cluster-build/check-all.sh` names each library's dependents. Blank: nothing is searched and the note says only what breaks. On defiant `~/git/ai`: your checkouts as they are, uncommitted work included |
 | `git-agent.api-compat.command` | `./gradlew classes -PskipFrontend --console=plain -q` | Compiles a branch's main classes |
 | `git-agent.api-compat.timeout` | `PT10M` | For each build and for the comparison |
 
