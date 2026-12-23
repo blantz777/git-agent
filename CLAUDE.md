@@ -45,7 +45,7 @@ review the diff.
 ./run.sh -d 5006       # remote debug on custom port
 ```
 
-Deployed as the launchd system daemon `com.lantz.git-agent` on defiant (plist in `deploy/`, runs
+Deployed as the launchd system daemon `net.blantz.git-agent` on defiant (plist in `deploy/`, runs
 `run.sh` from this checkout, which starts `~/ai-env/git-agent/git-agent-*.jar`, or `build/libs` if
 that is missing). `./deploy.sh` runs `check-all.sh git-agent`, rebuilds the jar and hands it to
 `cluster-build/ops/activate.sh`: the jar is kept as a release in `~/ai-env/git-agent/releases` (newest 3)
@@ -303,7 +303,7 @@ the build output.
 `./gradlew check` runs:
 - **Spotless** (google-java-format) — `compileJava` depends on `spotlessApply`; sources are
   auto-formatted on every build.
-- **PMD 7.29.0** (shared `lantz-pmd-ruleset.xml` from build-logic) — `pmdMain` runs after `test`;
+- **PMD 7.29.0** (shared `blantz-pmd-ruleset.xml` from build-logic) — `pmdMain` runs after `test`;
   `pmdTest` is disabled.
 - **JUnit 6 tests** — unit tests per class; the git layer and tools are tested end-to-end against
   throwaway local repos (a bare "server" repo on disk used as the configured remote URL) with

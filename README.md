@@ -71,8 +71,8 @@ quality gates.
 
 ## Deploy
 
-git-agent runs on defiant as the launchd system daemon `com.lantz.git-agent`
-(`deploy/com.lantz.git-agent.plist`, which runs `run.sh` from this checkout). `./deploy.sh` checks
+git-agent runs on defiant as the launchd system daemon `net.blantz.git-agent`
+(`deploy/net.blantz.git-agent.plist`, which runs `run.sh` from this checkout). `./deploy.sh` checks
 and rebuilds through cluster-build, then calls `./restart.sh`, which kickstarts the daemon and waits
 for `/actuator/health`.
 

@@ -97,7 +97,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
   after a restart instead of answering 404.
 - **Logback 1.6.6** (Boot 4.2.0's version) — force-pinned via `resolutionStrategy` to prevent
   transitive downgrades that cause `AbstractMethodError`.
-- **Java 27**, Spotless, PMD and JaCoCo all come from the `lantz.app-conventions` plugin
+- **Java 27**, Spotless, PMD and JaCoCo all come from the `net.blantz.app-conventions` plugin
   (`~/git/ai/build-logic`).
 - **No Lombok** — manual getters/setters in `GitAgentProperties`; no annotation processors.
 - **No ONNX, no gRPC, no native libs** — no JVM flags required.

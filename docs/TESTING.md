@@ -318,7 +318,7 @@ The result is committed whatever the verdict, tagged `[max-retries]` if it never
 | `description` | yes | What to implement |
 
 ```bash
-python3 mcp_call.py generate_with_plan '{"ref":"spock:master:src/main/java/net/blantz/spock/VersionController.java","description":"A Spring @RestController with GET /api/version returning {\"version\": \"1.0.0\"} as JSON, in package com.lantz.spock, with Javadoc"}'
+python3 mcp_call.py generate_with_plan '{"ref":"spock:master:src/main/java/net/blantz/spock/VersionController.java","description":"A Spring @RestController with GET /api/version returning {\"version\": \"1.0.0\"} as JSON, in package net.blantz.spock, with Javadoc"}'
 ```
 
 **Expected:** a report with the plan, each attempt's build result and critics' findings, the final

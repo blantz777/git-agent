@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   launchd daemon for git-agent (port 8082) on the router host (defiant). Same pattern as
-  Ai-router's deploy/com.lantz.ai-router.plist: a system daemon running as brian, so macOS Local
+  Ai-router's deploy/net.blantz.ai-router.plist: a system daemon running as brian, so macOS Local
   Network privacy doesn't drop its LAN connections (to the Ollama nodes) once the SSH or terminal
   session that started it ends.
 
@@ -10,19 +10,19 @@
     ~/git/ai/git-agent/deploy.sh      (checks, builds, restarts via restart.sh)
 
   Install (once):
-    sudo cp ~/git/ai/git-agent/deploy/com.lantz.git-agent.plist /Library/LaunchDaemons/
-    sudo chown root:wheel /Library/LaunchDaemons/com.lantz.git-agent.plist
-    sudo chmod 644 /Library/LaunchDaemons/com.lantz.git-agent.plist
+    sudo cp ~/git/ai/git-agent/deploy/net.blantz.git-agent.plist /Library/LaunchDaemons/
+    sudo chown root:wheel /Library/LaunchDaemons/net.blantz.git-agent.plist
+    sudo chmod 644 /Library/LaunchDaemons/net.blantz.git-agent.plist
     (stop any git-agent started by hand first)
-    sudo launchctl bootstrap system /Library/LaunchDaemons/com.lantz.git-agent.plist
+    sudo launchctl bootstrap system /Library/LaunchDaemons/net.blantz.git-agent.plist
   Restart: ~/git/ai/git-agent/restart.sh
   Stop / uninstall:
-    sudo launchctl bootout system/com.lantz.git-agent
+    sudo launchctl bootout system/net.blantz.git-agent
 -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.lantz.git-agent</string>
+  <string>net.blantz.git-agent</string>
 
   <key>UserName</key>
   <string>brian</string>
