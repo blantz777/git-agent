@@ -88,7 +88,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 - **LangChain4j BOM `1.24.1`** — only `langchain4j-ollama` is used (no `langchain4j-mcp` — git-agent
   is an MCP *server* via `net.blantz:mcpserver`, not an MCP client). No `@AiService` interfaces.
   All LLM calls are direct `OllamaChatModel.chat(UserMessage.from(…)).aiMessage().text()`.
-- **`net.blantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (built on the official MCP Java SDK);
+- **`net.blantz:mcpserver:2.1.2`** — the MCP server library (built on the official MCP Java SDK);
   provides `McpController` (Streamable HTTP, JSON-RPC 2.0) and `McpToolProvider`, and brings
   `net.blantz:mcp-api` (`ToolDefinition`, `ToolParameter`) transitively. Inside cluster-build it is
   substituted from `~/git/ai/mcpserver` source. The component scan includes `net.blantz.mcp`
@@ -152,7 +152,7 @@ many minutes. To use git-agent directly from Claude Code instead, the `~/.claude
 per component, then build and repair) took 51 minutes for a backend + frontend before the build
 check was added. Set it generously; the router's own limit to git-agent is 3 hours.
 
-Both projects use `net.blantz:mcpserver:2.1.1-SNAPSHOT`. If the mcpserver library changes, run
+Both projects use `net.blantz:mcpserver:2.1.2`. If the mcpserver library changes, run
 `./check-all.sh mcpserver` in cluster-build (it checks every dependent) and redeploy both.
 
 The ai-router's own repo (`Ai-router`) is registered in `git-agent.repos.Ai-router`, so git-agent

@@ -640,7 +640,7 @@ router's MCP client has timed out on it, which is when the page is most useful.
 git-agent/
 ├── build.gradle
 │     Spring Boot 4.2.0 (starter-webmvc, starter-actuator)
-│     net.blantz:mcpserver:2.1.1-SNAPSHOT  ← MCP server library on the official MCP SDK (same as the router)
+│     net.blantz:mcpserver:2.1.2  ← MCP server library on the official MCP SDK (same as the router)
 │     langchain4j-ollama (BOM 1.24.0)
 │     net.blantz.app-conventions (build-logic): Java 27, Spotless, PMD 7.29.0,
 │       JaCoCo (LINE and BRANCH ≥ 0.95) in ./gradlew check
