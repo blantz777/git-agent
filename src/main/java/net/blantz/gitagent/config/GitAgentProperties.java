@@ -52,6 +52,7 @@ public class GitAgentProperties {
   private int editMinLines = 300;
   private String newRepoUrlTemplate = "ssh://git@synology.blantz.net:2222/brian/{name}.git";
   private Verify verify = new Verify();
+  private ApiCompat apiCompat = new ApiCompat();
   private Context context = new Context();
   private CreateApp createApp = new CreateApp();
   private Queue queue = new Queue();
@@ -467,6 +468,24 @@ public class GitAgentProperties {
     public void setLookupChars(int lookupChars) {
       this.lookupChars = lookupChars;
     }
+  }
+
+  /**
+   * Returns the API compatibility check's settings ({@code git-agent.api-compat.*}).
+   *
+   * @return the settings
+   */
+  public ApiCompat getApiCompat() {
+    return apiCompat;
+  }
+
+  /**
+   * Sets the API compatibility check's settings.
+   *
+   * @param apiCompat the settings
+   */
+  public void setApiCompat(ApiCompat apiCompat) {
+    this.apiCompat = apiCompat;
   }
 
   /**
@@ -1924,6 +1943,134 @@ public class GitAgentProperties {
      */
     public void setExtraPath(String extraPath) {
       this.extraPath = extraPath;
+    }
+  }
+
+  /**
+   * Binds {@code git-agent.api-compat.*}: before a pull request into a shared library is opened,
+   * the proposal's public API is compared with the base branch's by the api-compat-mcp server
+   * (cluster-build#81) and the result is noted in the pull request.
+   */
+  public static class ApiCompat {
+
+    /** Creates the settings with defaults; Spring binds overrides after construction. */
+    public ApiCompat() {}
+
+    private boolean enabled;
+    private String jar = "";
+    private List<String> libraries = new ArrayList<>();
+    private String workspace = "";
+    private String command = "./gradlew classes -PskipFrontend --console=plain -q";
+    private Duration timeout = Duration.ofMinutes(10);
+
+    /**
+     * Returns whether pull requests into the listed libraries get a compatibility note.
+     *
+     * @return {@code true} if on
+     */
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    /**
+     * Turns the compatibility note on or off.
+     *
+     * @param enabled {@code true} to check
+     */
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    /**
+     * Returns the api-compat-mcp jar git-agent starts for a comparison.
+     *
+     * @return the jar's path, or blank when none is set
+     */
+    public String getJar() {
+      return jar;
+    }
+
+    /**
+     * Sets the api-compat-mcp jar.
+     *
+     * @param jar the jar's path
+     */
+    public void setJar(String jar) {
+      this.jar = jar;
+    }
+
+    /**
+     * Returns the repos whose pull requests are checked: the shared libraries.
+     *
+     * @return the repo names, as in {@code git-agent.repos}
+     */
+    public List<String> getLibraries() {
+      return libraries;
+    }
+
+    /**
+     * Sets the repos whose pull requests are checked.
+     *
+     * @param libraries the repo names
+     */
+    public void setLibraries(List<String> libraries) {
+      this.libraries = libraries;
+    }
+
+    /**
+     * Returns the folder of checkouts whose sources are searched for uses of what breaks; its
+     * {@code cluster-build/check-all.sh} names each library's dependents.
+     *
+     * @return the folder, or blank to search nothing
+     */
+    public String getWorkspace() {
+      return workspace;
+    }
+
+    /**
+     * Sets the folder of checkouts searched for uses.
+     *
+     * @param workspace the folder, or blank
+     */
+    public void setWorkspace(String workspace) {
+      this.workspace = workspace;
+    }
+
+    /**
+     * Returns the command that compiles a library's main classes, run like every build check (in
+     * the sandbox when that is on).
+     *
+     * @return the shell command
+     */
+    public String getCommand() {
+      return command;
+    }
+
+    /**
+     * Sets the command that compiles a library's main classes.
+     *
+     * @param command the shell command
+     */
+    public void setCommand(String command) {
+      this.command = command;
+    }
+
+    /**
+     * Returns how long each build, and the comparison itself, may take.
+     *
+     * @return the limit
+     */
+    public Duration getTimeout() {
+      return timeout;
+    }
+
+    /**
+     * Sets how long each build and the comparison may take.
+     *
+     * @param timeout the limit
+     */
+    public void setTimeout(Duration timeout) {
+      this.timeout = timeout;
     }
   }
 }

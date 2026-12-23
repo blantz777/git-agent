@@ -60,6 +60,7 @@ public class ApplyChangeTool {
   private final GitRunner git;
   private final BuildVerifier verifier;
   private final net.blantz.gitagent.forgejo.@Nullable PullRequests pulls;
+  private final @Nullable ApiCompatNote apiCompat;
 
   /** One file to write: its path, new content, and the blob it was based on (or null if new). */
   record Change(String path, String content, @Nullable String base) {}
@@ -84,16 +85,35 @@ public class ApplyChangeTool {
    * @param verifier the build check
    * @param pulls opens the pull request, or null for none
    */
-  @org.springframework.beans.factory.annotation.Autowired
   public ApplyChangeTool(
       GitWorkspace workspace,
       GitRunner git,
       BuildVerifier verifier,
       net.blantz.gitagent.forgejo.@Nullable PullRequests pulls) {
+    this(workspace, git, verifier, pulls, null);
+  }
+
+  /**
+   * Creates the tool.
+   *
+   * @param workspace checks out the working clone
+   * @param git runs git in it
+   * @param verifier the build check
+   * @param pulls opens the pull request, or {@code null} to leave a proposal branch only
+   * @param apiCompat writes a library pull request's compatibility section, or {@code null}
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  public ApplyChangeTool(
+      GitWorkspace workspace,
+      GitRunner git,
+      BuildVerifier verifier,
+      net.blantz.gitagent.forgejo.@Nullable PullRequests pulls,
+      @Nullable ApiCompatNote apiCompat) {
     this.workspace = workspace;
     this.git = git;
     this.verifier = verifier;
     this.pulls = pulls;
+    this.apiCompat = apiCompat;
   }
 
   /**
@@ -197,6 +217,10 @@ public class ApplyChangeTool {
     StringBuilder body = new StringBuilder(subject).append("\n\nApplied from Spock:\n");
     changes.forEach(c -> body.append("- `").append(c.path()).append("`\n"));
     body.append('\n').append(build.summary());
+    if (apiCompat != null) {
+      // For a shared library: what the change does to the apps built on it (cluster-build#81).
+      body.append(apiCompat.note(r.repo(), branch, r.branch()));
+    }
     try {
       net.blantz.gitagent.forgejo.ForgejoClient.Pull pull =
           Objects.requireNonNull(pulls, "viaPull checked it")

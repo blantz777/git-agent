@@ -36,6 +36,8 @@ dependencies {
     implementation 'io.micrometer:micrometer-registry-prometheus'   // gitagent_* metrics (git-agent#18)
     implementation 'dev.langchain4j:langchain4j-ollama'
     implementation 'net.blantz:mcpserver:2.1.1-SNAPSHOT'
+    // Calls the api-compat-mcp server before a library's pull request is opened (cluster-build#81)
+    implementation 'net.blantz:mcpclient:2.0.1-SNAPSHOT'
     // HomeNetwork (is a request from this machine) and the Host check (cluster-build#44)
     implementation 'net.blantz:app-commons:1.0.0-SNAPSHOT'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'

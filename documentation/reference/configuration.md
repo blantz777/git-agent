@@ -129,6 +129,34 @@ under "Sandbox" ("Not covered").
 | `git-agent.apps.enabled` / `.org` / `.request-repo` / `.repo-url-template` / `.branch` | `true` / `apps` / `app-requests` / `ssh://…/apps/{name}.git` / `master` | App requests (git-agent#8) and app issues (git-agent#11); `branch` is each app repo's default branch |
 | `git-agent.pulls.review-issues` / `.review-label` | `true` / `git-agent-review` | Reviews filed as review issues whose findings can be picked for fixing (git-agent#9) |
 
+### API compatibility note (`git-agent.api-compat.*`, cluster-build#81)
+
+Before a pull request into a listed library is opened (`IssueQueue` and `ApplyChangeTool` → `ApiCompatNote`), the
+base branch and the proposal (from git-agent's fork) are each checked out under
+`work/<repo>/api-compat/`, compiled with `command` through `BuildVerifier.run` (so in the sandbox
+VM when that is on), and their `build/classes/java/main` folders are compared by the
+[api-compat-mcp](../../../api-compat-mcp/README.md) server, which `McpApiCompatChecker` starts from
+its jar for that one call (stdio, through `mcpclient`) with only those two folders as roots. The
+server reads class files and builds nothing. The result goes into the pull request's description
+as a section "API compatibility": one sentence for the verdict and the report
+folded under "Report". **A note, never a gate**: the pull request is opened whatever the verdict;
+an unchanged public API adds nothing; a check that cannot be made (a branch that does not compile,
+no jar, a server that does not start) adds "Not checked: why".
+
+| Property | Default | Meaning |
+|---|---|---|
+| `git-agent.api-compat.enabled` | `false` | The switch. Off until a jar is deployed |
+| `git-agent.api-compat.jar` | (blank) | The api-compat-mcp boot jar to start |
+| `git-agent.api-compat.libraries` | the seven shared libraries | Repos (`git-agent.repos` keys, any case) whose pull requests are checked |
+| `git-agent.api-compat.workspace` | (blank) | A folder of checkouts searched for uses of what breaks; its `cluster-build/check-all.sh` names each library's dependents. Blank: nothing is searched and the note says only what breaks. On defiant `~/git/ai`: your checkouts as they are, uncommitted work included |
+| `git-agent.api-compat.command` | `./gradlew classes -PskipFrontend --console=plain -q` | Compiles a branch's main classes |
+| `git-agent.api-compat.timeout` | `PT10M` | For each build and for the comparison |
+
+Not covered yet: a revision pushed to an open pull request (`PullReviser`) does not refresh the
+note, which then describes the first proposal; `git_apply_files` and the other write-back tools
+get the note too: `git_apply_files` opens its own pull request (`ApplyChangeTool`), the others become one in `IssueQueue`. A library with more than one
+module (classes outside the root's `build/classes/java/main`) is reported as not checked.
+
 ### Skills
 
 | Property | Default | Notes |

@@ -238,6 +238,32 @@ class IssueQueueTest {
   }
 
   @Test
+  void aLibrarysPullRequestCarriesTheCompatibilityNoteBeforeItsClosingLine() {
+    net.blantz.gitagent.tools.ApiCompatNote compat =
+        mock(net.blantz.gitagent.tools.ApiCompatNote.class);
+    when(compat.note("spock", "git-agent/fix-issue/master/20261120-1", "master"))
+        .thenReturn("\n\n## API compatibility\n\nNot checked: why");
+    queue = new IssueQueue(props, forgejo, tracker, job -> report, view, compat);
+    when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));
+    when(forgejo.openIssues("Ai-router", "git-agent")).thenReturn(List.of());
+    when(forgejo.createPull(anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenReturn(new ForgejoClient.Pull(4, "https://f/ai/spock/pulls/4"));
+
+    queue.workNext();
+
+    verify(forgejo)
+        .createPull(
+            eq("spock"),
+            eq("git-agent/fix-issue/master/20261120-1"),
+            eq("master"),
+            eq("Fix the null"),
+            eq(
+                "## Fix applied\n\n**Proposal branch:** `git-agent/fix-issue/master/20261120-1`\n"
+                    + "\n\n## API compatibility\n\nNot checked: why"
+                    + "\n\nCloses #7\n\n<!-- git-agent issue=7 tool=fix_issue -->"));
+  }
+
+  @Test
   void aFailedRunGoesBackToYou() {
     report = null;
     when(forgejo.openIssues("spock", "git-agent")).thenReturn(List.of(issue("spock", 7, FORM)));

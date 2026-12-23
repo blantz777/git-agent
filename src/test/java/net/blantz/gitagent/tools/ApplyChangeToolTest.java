@@ -88,9 +88,15 @@ class ApplyChangeToolTest {
             org.mockito.ArgumentMatchers.startsWith("git-agent/apply/main/"),
             org.mockito.ArgumentMatchers.eq("main"),
             org.mockito.ArgumentMatchers.eq("Return zero"),
-            org.mockito.ArgumentMatchers.contains(FOO_PATH)))
+            org.mockito.ArgumentMatchers.endsWith("\n\n## API compatibility\n\nNot checked: why")))
         .thenReturn(new net.blantz.gitagent.forgejo.ForgejoClient.Pull(12, "https://f/pulls/12"));
-    ApplyChangeTool withPulls = new ApplyChangeTool(ai.workspace, ai.git, verifier, pulls);
+    ApiCompatNote compat = mock(ApiCompatNote.class);
+    when(compat.note(
+            org.mockito.ArgumentMatchers.eq("demo"),
+            org.mockito.ArgumentMatchers.startsWith("git-agent/apply/main/"),
+            org.mockito.ArgumentMatchers.eq("main")))
+        .thenReturn("\n\n## API compatibility\n\nNot checked: why");
+    ApplyChangeTool withPulls = new ApplyChangeTool(ai.workspace, ai.git, verifier, pulls, compat);
     String blob = ai.serverGit("rev-parse", "main:" + FOO_PATH).strip();
 
     JsonNode out =

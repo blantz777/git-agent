@@ -92,7 +92,7 @@ before working in its area**; a section this file or the code comments name in q
 | `documentation/reference/pulls.md` | changing the issue queue, the worker, the PR scanner and revisions, review issues, app requests or app issues | Pull-request flow (enhancement #4, phases B and C; on since 2026-11-20) |
 | `documentation/reference/sandbox.md` | changing how a build runs (`BuildVerifier.run`, the Tart VM), what the planners may not change, or which npm packages a repair may add | Sandbox (git-agent#12) |
 | `documentation/reference/runs-and-alerts.md` | changing what is recorded per run, a `gitagent_*` metric, or how a Grafana alert becomes an issue | A record of each run (git-agent#18); Alerts into issues (cluster-build#13) |
-| `documentation/reference/configuration.md` | adding, renaming or looking up a property; changing a model bean, the repo context or lookups in prompts, edit blocks, or the cut-off check | Configuration reference (Service, Git workspace, Disk prune (`git-agent.prune.*`, git-agent#19), Reports and build check, Sandbox and protected paths (`git-agent.sandbox.*`, `git-agent.protected-paths.*`), create_app / enhance_app (`git-agent.create-app.*`), Run queue (`git-agent.queue.*`), Pull-request flow (`git-agent.forgejo.*`, `git-agent.pulls.*`), Skills, Ollama models) |
+| `documentation/reference/configuration.md` | adding, renaming or looking up a property; changing a model bean, the repo context or lookups in prompts, edit blocks, or the cut-off check | Configuration reference (Service, Git workspace, Disk prune (`git-agent.prune.*`, git-agent#19), Reports and build check, Sandbox and protected paths (`git-agent.sandbox.*`, `git-agent.protected-paths.*`), create_app / enhance_app (`git-agent.create-app.*`), Run queue (`git-agent.queue.*`), Pull-request flow (`git-agent.forgejo.*`, `git-agent.pulls.*`), API compatibility note (`git-agent.api-compat.*`, cluster-build#81), Skills, Ollama models) |
 | `documentation/reference/design.md` | adding a tool, changing a dependency, the MCP link to the router, how skills reach prompts, or questioning why something is built the way it is | Architectural decisions; Key dependency notes; Agent Skills; Integration with ai-router; Adding a new tool |
 
 ## Rules that hold everywhere
@@ -206,6 +206,11 @@ src/main/java/net/blantz/gitagent/
 │   │                              (globs from git-agent.protected-paths.patterns; git-agent#12)
 │   ├── RepoReadTools.java         git_ls_tree / git_cat_file: JSON reads of the
 │   │                              bare cache (Spock)
+│   ├── ApiCompatNote.java         A library PR's "API compatibility" section (cluster-build#81):
+│   │                              builds base and proposal like any build check, compares their
+│   │                              classes (ApiCompatChecker; McpApiCompatChecker starts the
+│   │                              api-compat-mcp jar over stdio via mcpclient). A note, never a
+│   │                              gate; added by IssueQueue and ApplyChangeTool
 │   ├── PullReviser.java           Changes a PR's fork branch: merge the base, planner picks files,
 │   │                              coder rewrites, build check, one new commit pushed; a protected
 │   │                              path (planned or changed by the build) → needs-you

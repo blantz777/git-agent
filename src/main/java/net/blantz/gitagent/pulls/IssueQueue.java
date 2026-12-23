@@ -29,8 +29,11 @@ import net.blantz.gitagent.forgejo.ForgejoException;
 import net.blantz.gitagent.forgejo.RepoNames;
 import net.blantz.gitagent.git.GitRef;
 import net.blantz.gitagent.status.ToolRunTracker;
+import net.blantz.gitagent.tools.ApiCompatNote;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -67,6 +70,7 @@ public class IssueQueue {
   private final JobRunner runner;
   private final net.blantz.gitagent.forgejo.PullRequests pullRequests;
   private final QueueView view;
+  private final @Nullable ApiCompatNote apiCompat;
 
   /**
    * Creates the queue.
@@ -83,11 +87,33 @@ public class IssueQueue {
       ToolRunTracker tracker,
       JobRunner runner,
       QueueView view) {
+    this(props, forgejo, tracker, runner, view, null);
+  }
+
+  /**
+   * Creates the queue.
+   *
+   * @param props the repos and the {@code git-agent.pulls.*} settings
+   * @param forgejo the Forgejo API, as git-agent
+   * @param tracker records each run for the status page
+   * @param runner runs a job's write-back tool
+   * @param view keeps the waiting issues for the status page
+   * @param apiCompat writes a library pull request's compatibility section, or {@code null}
+   */
+  @Autowired
+  public IssueQueue(
+      GitAgentProperties props,
+      ForgejoClient forgejo,
+      ToolRunTracker tracker,
+      JobRunner runner,
+      QueueView view,
+      @Nullable ApiCompatNote apiCompat) {
     this.props = props;
     this.forgejo = forgejo;
     this.tracker = tracker;
     this.runner = runner;
     this.view = view;
+    this.apiCompat = apiCompat;
     this.pullRequests = new net.blantz.gitagent.forgejo.PullRequests(props, forgejo);
   }
 
@@ -214,13 +240,17 @@ public class IssueQueue {
         giveBack(issue, "git-agent finished without a change to propose:\n\n" + report);
         return;
       }
+      String base = GitRef.parse(job.ref()).branch();
+      // For a shared library: what the change does to the apps built on it (cluster-build#81).
+      String compat = apiCompat == null ? "" : apiCompat.note(repo, branch, base);
       Pull pull =
           pullRequests.open(
               repo,
               branch,
-              GitRef.parse(job.ref()).branch(),
+              base,
               issue.title(),
               pullBody(report)
+                  + compat
                   + "\n\nCloses #"
                   + issue.number()
                   + "\n\n<!-- git-agent issue="
